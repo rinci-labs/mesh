@@ -291,9 +291,7 @@ mesh trust`,
                 {section.intro ?? (
                   <>
                     Found a hole? Write to{" "}
-                    <a href={`${mailto}?subject=security`} class="inline-link">
-                      {site.email}
-                    </a>{" "}
+                    <a href={`${mailto}?subject=security`} class="inline-link" set:text={site.email} />{" "}
                     with “security” in the subject.
                   </>
                 )}
