@@ -5,7 +5,7 @@ import { MeshClient, type Peer } from "./client";
 import { cleanName, cleanText } from "./guard";
 import { serveMcp } from "./mcp";
 import { checkPrograms } from "./setup";
-import { openTunnel, reachable, serveRoom, type Tunnel } from "./serve";
+import { findNetwork, openTunnel, reachable, serveRoom, type Tunnel } from "./serve";
 import { fingerprint, folderKey, newInvite, normalizeRelay, openInvite, readInvite, Store } from "./store";
 
 const HELP = `mesh: live messages between AI agents on any machine
@@ -14,7 +14,11 @@ const HELP = `mesh: live messages between AI agents on any machine
 
 Rooms
   mesh relay LABEL --tunnel       run a room's relay on this machine, through a Cloudflare
-                                  quick tunnel; --url URL for a tunnel of your own, [--port N]
+                                  quick tunnel
+             --on NETWORK         instead of a tunnel: on a VPN or local network, by name
+                                  or address, such as --on tailscale
+             --url URL            instead: behind a tunnel of your own
+             --port N             the port to listen on (7480)
   mesh create LABEL --relay URL   make a room on a relay (create key: MESH_CREATE_KEY, or asked)
   mesh join LABEL                 join with an invite (asked, or on stdin); again if it moved
   mesh use LABEL                  the room new agents join
@@ -67,6 +71,10 @@ function forget(label: string): void {
 
 async function relayRequest(method: "POST" | "DELETE", invite: string): Promise<void> {
   const room = await openInvite(invite);
+  const { protocol, hostname: host } = new URL(room.relay);
+  if (protocol !== "https:" && host !== "localhost" && host !== "127.0.0.1") {
+    throw new Error("A create key is only sent over https://. A relay started with `mesh relay` needs none.");
+  }
   // The key goes to the relay the invite names, so say which. Only "create",
   // where you typed the address yourself, takes it without asking.
   const key = (method === "POST" && process.env.MESH_CREATE_KEY) || (await ask(`Create key of ${room.relay}:`));
@@ -107,18 +115,19 @@ async function withClient<T>(use: (client: MeshClient) => Promise<T>): Promise<T
 }
 
 /** Runs this machine's relay for a room until it is stopped. */
-async function relay(label: string, options: { tunnel: boolean; url?: string; port: number }): Promise<void> {
-  if (options.tunnel && options.url) throw new Error("Use --tunnel or --url, not both");
+async function relay(label: string, options: { tunnel: boolean; url?: string; on?: string; port: number }): Promise<void> {
+  if ([options.tunnel, options.url, options.on].filter(Boolean).length > 1) throw new Error("Use one of --tunnel, --on and --url");
   const { rooms, hosted } = store.config();
   const existing = rooms[label];
   if (existing && !hosted.includes(label)) throw new Error(`"${label}" is a room on another relay. Pick a new label.`);
 
   const own = options.url && normalizeRelay(options.url);
+  const network = options.on ? findNetwork(options.on) : undefined;
   const { secret } = readInvite(existing ?? newInvite("http://127.0.0.1"));
   const stopped = Promise.withResolvers<string>();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => stopped.resolve("Stopped."));
 
-  const server = await serveRoom(await openInvite(newInvite("http://127.0.0.1", secret)), options.port).catch((error: unknown) => {
+  const server = await serveRoom(await openInvite(newInvite("http://127.0.0.1", secret)), options.port, network?.address).catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "EADDRINUSE") {
       throw new Error(`Port ${options.port} is in use. Is this relay already running? If not, pick another with --port.`);
     }
@@ -141,9 +150,14 @@ async function relay(label: string, options: { tunnel: boolean; url?: string; po
     });
     console.log(`The relay for "${label}" runs at ${address}. Keep this open; Ctrl+C stops it.`);
     if (store.currentLabel() !== label) console.log(`New agents here still join "${store.currentLabel()}". To change that: mesh use ${label}`);
-    if (address === server.address) console.log("Only this machine can reach it. For other machines, add --tunnel or --url.");
-    else if (moved) console.log(`The address changed. On your other machines run "mesh join ${label}" again, with the invite from "mesh invite ${label}".`);
-    else console.log(`To add another machine: "mesh invite ${label}" here, "mesh join ${label}" there.`);
+    if (!network && address === server.address) {
+      console.log("Only this machine can reach it. For other machines, add --tunnel, --on or --url.");
+    } else {
+      if (network) console.log(`Machines on "${network.name}" can reach it. If one cannot, allow port ${options.port} in this machine's firewall.`);
+      console.log(moved
+        ? `The address changed. On your other machines run "mesh join ${label}" again, with the invite from "mesh invite ${label}".`
+        : `To add another machine: "mesh invite ${label}" here, "mesh join ${label}" there.`);
+    }
     console.log(await stopped.promise);
   } finally {
     tunnel?.stop();
@@ -208,6 +222,7 @@ async function main(): Promise<void> {
       relay: { type: "string" },
       tunnel: { type: "boolean", default: false },
       url: { type: "string" },
+      on: { type: "string" },
       port: { type: "string", default: "7480" },
       wait: { type: "string" },
       channel: { type: "boolean", default: false },
@@ -225,7 +240,7 @@ async function main(): Promise<void> {
     case "relay": {
       const port = Number(values.port);
       if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("--port takes a number from 1 to 65535");
-      return relay(need(args[0], "a label"), { tunnel: values.tunnel, url: values.url, port });
+      return relay(need(args[0], "a label"), { tunnel: values.tunnel, url: values.url, on: values.on, port });
     }
     case "use": {
       const label = need(args[0], "a label");

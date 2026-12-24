@@ -1,8 +1,8 @@
 /** One agent session's connection to a room. */
 import { assertSendable, cleanName } from "./guard";
 import {
-  ackStatement, AUTH_HEADER, authStatement, fromBase64Url, isEnvelope, isSealedMeta, KEY_PATTERN, LIMITS, messageStatement, metaStatement,
-  PEER_PATTERN, sign, toBase64Url, utf8, verify,
+  accessProof, ackStatement, AUTH_HEADER, authStatement, fromBase64Url, isEnvelope, isSealedMeta, KEY_PATTERN, LIMITS, messageStatement, metaStatement,
+  PEER_PATTERN, sha256, sign, toBase64Url, utf8, verify,
   type AuthHeader, type Bytes, type ClientFrame, type Envelope, type RelayFrame, type SealedMeta, type WirePeer,
 } from "./protocol";
 import { fingerprint, type Device, type RoomKeys } from "./store";
@@ -144,6 +144,8 @@ export class MeshClient {
   private readonly seen = new Map<string, number>();
   private backlog = 0;
   private socket: WebSocket | null = null;
+  /** Of the last attempt, to ask the relay why it was refused. */
+  private headers: Record<string, string> = {};
   private stopped = false;
   private attempts = 0;
   private lastPong = 0;
@@ -301,9 +303,10 @@ export class MeshClient {
     let url = "";
     try {
       url = `${this.options.relay?.() ?? room.relay}/v2/rooms/${room.id}`;
-      const socket = new WebSocket(url.replace(/^http/, "ws"), {
-        headers: { authorization: `Bearer ${room.access}`, [AUTH_HEADER]: await this.authHeader() },
-      } as unknown as string[]);
+      const auth = await this.authHeader();
+      const headers = { authorization: await accessProof(await sha256(room.access), auth), [AUTH_HEADER]: auth };
+      this.headers = headers;
+      const socket = new WebSocket(url.replace(/^http/, "ws"), { headers });
       if (this.stopped) return socket.close();
       this.socket = socket;
       let opened = false;
@@ -354,11 +357,13 @@ export class MeshClient {
     let why = reason;
     if (why === undefined) {
       const response = await fetch(url, {
-        headers: { authorization: `Bearer ${this.options.room.access}` },
+        headers: this.headers,
         signal: AbortSignal.timeout(5_000),
       }).catch(() => null);
       if (!response) why = "the relay cannot be reached";
-      else if (response.status !== 426) {
+      // The relay accepts this machine now: whatever refused it has passed.
+      else if (response.status === 426) why = "the connection was cut off; trying again shortly";
+      else {
         why = REFUSALS[response.status] ?? `the relay answered HTTP ${response.status}`;
         final = response.status === 401;
       }

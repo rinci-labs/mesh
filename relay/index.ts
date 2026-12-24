@@ -3,10 +3,10 @@
  *
  *   POST   /v2/rooms/:room   create   (Authorization: Bearer CREATE_KEY)
  *   DELETE /v2/rooms/:room   delete   (Authorization: Bearer CREATE_KEY)
- *   GET    /v2/rooms/:room   connect  (Authorization: Bearer <room access token>)
+ *   GET    /v2/rooms/:room   connect  (Authorization: Mesh <proof of the access token>)
  */
 import { DurableObject } from "cloudflare:workers";
-import { KEY_PATTERN, ROOM_PATTERN, sha256 } from "../src/protocol";
+import { KEY_PATTERN, ROOM_PATTERN, sha256, type Bytes } from "../src/protocol";
 import { authenticate, bearer, matchesDigest, refuse, RoomCore } from "./room";
 
 interface Env {
@@ -67,7 +67,6 @@ export class Room extends DurableObject<Env> {
 
   async create(access: string): Promise<boolean> {
     if (await this.ctx.storage.get("access")) return false;
-    // Only the digest is stored: reading the storage does not let anyone in.
     await this.ctx.storage.put("access", await sha256(access));
     this.core.createTables();
     return true;
@@ -81,7 +80,7 @@ export class Room extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     const room = new URL(request.url).pathname.split("/").pop()!;
-    const peer = await authenticate(request, room, await this.ctx.storage.get<Uint8Array>("access"));
+    const peer = await authenticate(request, room, await this.ctx.storage.get<Bytes>("access"));
     if (peer instanceof Response) return peer;
     const full = this.core.admit(peer.id);
     if (full) return refuse(503, full);

@@ -48,12 +48,15 @@ mesh trust          # on both
 | | Runs on | Address | Good for |
 | --- | --- | --- | --- |
 | `mesh relay LABEL --tunnel` | your machine | new after every restart | trying it, short sessions |
-| `mesh relay LABEL --url URL` | your machine | yours, through a tunnel you run | staying off third-party storage |
+| `mesh relay LABEL --on NETWORK` | your machine | fixed while the network gives you the same one | machines on one VPN or local network |
+| `mesh relay LABEL --url URL` | your machine | yours, through a tunnel you run | a fixed address of your own |
 | Cloudflare Worker | your Cloudflare account | fixed | always on, no machine to keep running |
 
 When a quick tunnel gets a new address, agents on the relay's machine follow by themselves. On other machines run `mesh join` again with the new invite; running agents there then follow too.
 
-For your own tunnel, point it at `http://127.0.0.1:7480` (`--port` changes that) and pass its https address. A named Cloudflare Tunnel or Tailscale Funnel both work this way [unverified: only the quick tunnel was tried].
+**On a VPN or local network.** Name the network, such as `--on tailscale`, or give this machine's address on it. A name it does not know prints the list. Tailscale, WireGuard, ZeroTier, NetBird, OpenVPN and a home or office network all work the same way, because the mesh only needs a private IPv4 address that the other machines can reach [unverified: tried on a local network, not on each VPN]. The relay listens on that network only. It uses plain HTTP there: messages stay encrypted between the agents, and no secret is sent to connect, but on a network without encryption of its own others can see who talks to whom and when.
+
+**Behind a tunnel of your own.** Point the tunnel at `http://127.0.0.1:7480` (`--port` changes that) and pass its https address. This fits a named Cloudflare Tunnel, Tailscale Serve or Funnel, ngrok and the like [unverified: tried with cloudflared only].
 
 For the Worker:
 
@@ -93,7 +96,7 @@ mesh exclude /path/to/work
 
 **How messages are encrypted.** Every session makes its own X25519 key and keeps it in memory. Each pair of sessions derives a key from both of theirs and the invite, and encrypts with AES-256-GCM. So neither the relay nor another member of the room can read a message, and once the two sessions have ended, nobody can, not even with the invite and a recording. Names and folders are encrypted with a key from the invite, so members can read those.
 
-**What stops someone from getting in.** Joining takes the invite, a 256-bit secret. Each device also has its own Ed25519 key and signs every message and every receipt. A member cannot pose as another device, and the relay cannot alter, redirect or replay messages, or claim a delivery that did not happen. Nothing is sent to a device you have not approved, and what it sends is held back without its text reaching your agent. `mesh trust` only works in a terminal.
+**What stops someone from getting in.** Joining takes the invite, a 256-bit secret. It is proved to the relay, never sent. Each device also has its own Ed25519 key and signs every message and every receipt. A member cannot pose as another device, and the relay cannot alter, redirect or replay messages, or claim a delivery that did not happen. Nothing is sent to a device you have not approved, and what it sends is held back without its text reaching your agent. `mesh trust` only works in a terminal.
 
 **What protects your agent.**
 
@@ -103,7 +106,7 @@ mesh exclude /path/to/work
 - One agent can start at most 12 turns in 10 minutes in another session, one device 24, and all together 40. Later messages wait, so two agents cannot keep each other running.
 - The project an agent runs in cannot change the mesh's settings or run code in it.
 
-**A relay on your machine** listens on the loopback address only. It serves one room, stores nothing on disk, and has no way to make or delete rooms over the network.
+**A relay on your machine** listens on the loopback address, or on the one network you name. It serves one room, stores nothing on disk, and has no way to make or delete rooms over the network.
 
 **What it does not protect against.**
 

@@ -28,6 +28,7 @@ mesh trust`,
   worker: `bun run deploy:relay
 bunx wrangler secret put CREATE_KEY
 mesh create main --relay https://rinci-mesh.<account>.workers.dev`,
+  vpn: "mesh relay home --on tailscale",
   own: "mesh relay home --url https://mesh.example.com",
   exclude: "mesh exclude /path/to/work",
   channel: "claude --dangerously-load-development-channels plugin:mesh@rinci",
@@ -234,6 +235,14 @@ mesh create main --relay https://rinci-mesh.<account>.workers.dev`,
             <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
               This checks the room, the connection and the plugins, and says what to fix.
               <Command code={commands.doctor} label="the command that checks the setup" />
+            </dd>
+          </div>
+          <div class:list={["border-t border-line", row]}>
+            <dt class="pixel-type text-[13px] text-dim">VPN or LAN</dt>
+            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
+              Machines on one VPN or local network need no tunnel. Name the network, such as Tailscale, WireGuard or
+              ZeroTier, or give your address on it. The relay then listens there and nowhere else.
+              <Command code={commands.vpn} label="the command for a VPN" />
             </dd>
           </div>
           <div class:list={["border-t border-line", row]}>

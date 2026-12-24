@@ -1,16 +1,17 @@
 /**
  * The relay on your own machine, for one room. It listens on the loopback
- * address only; a tunnel makes it reachable and adds TLS. Nothing is written
- * to disk, and unlike the Cloudflare relay it has no way to make or delete
+ * address, for a tunnel to make reachable, or on one network you name, such as
+ * a VPN. Never on all of them. Nothing is written to disk, and unlike the Cloudflare relay it has no way to make or delete
  * rooms over the network.
  */
 import { Database } from "bun:sqlite";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { ServerWebSocket, Subprocess } from "bun";
 import { authenticate, refuse, RoomCore } from "../relay/room";
 import { LIMITS, sha256, type SealedMeta } from "./protocol";
-import type { RoomKeys } from "./store";
+import { isPrivateAddress, type RoomKeys } from "./store";
 
 interface Connection {
   id: string;
@@ -22,7 +23,35 @@ export interface LocalRelay {
   stop(): Promise<void>;
 }
 
-export async function serveRoom(room: Pick<RoomKeys, "id" | "access">, port: number): Promise<LocalRelay> {
+export interface Network {
+  name: string;
+  address: string;
+}
+
+/** The private networks this machine is on: VPNs, home, office. */
+export function privateNetworks(): Network[] {
+  return Object.entries(networkInterfaces()).flatMap(([name, addresses]) =>
+    (addresses ?? [])
+      .filter(({ family, internal, address }) => family === "IPv4" && !internal && isPrivateAddress(address))
+      .map(({ address }) => ({ name, address })));
+}
+
+/** By name, such as "tailscale", or by address. Never guesses: a wrong network can be somebody else's. */
+export function findNetwork(wanted: string, networks = privateNetworks()): Network {
+  const matches = networks.filter(({ name, address }) => name.toLowerCase() === wanted.toLowerCase() || address === wanted);
+  if (matches.length === 1) return matches[0]!;
+  const list = networks.map(({ name, address }) => `  ${address}  ${name}`).join("\n");
+  throw new Error(
+    `${matches.length ? `"${wanted}" has several addresses. Use one of them` : `This machine is not on a network called "${wanted}"`}.\n` +
+    (list ? `Networks here, by address and name:\n${list}` : "It is not on a private network or VPN now. Is the VPN connected?"),
+  );
+}
+
+export async function serveRoom(
+  room: Pick<RoomKeys, "id" | "access">,
+  port: number,
+  hostname = "127.0.0.1",
+): Promise<LocalRelay> {
   const database = new Database(":memory:");
   const sockets = new Set<ServerWebSocket<Connection>>();
   const core = new RoomCore<ServerWebSocket<Connection>>({
@@ -33,7 +62,7 @@ export async function serveRoom(room: Pick<RoomKeys, "id" | "access">, port: num
   const digest = await sha256(room.access);
 
   const server = Bun.serve<Connection>({
-    hostname: "127.0.0.1",
+    hostname,
     port,
     async fetch(request, server) {
       const { pathname } = new URL(request.url);
@@ -67,7 +96,7 @@ export async function serveRoom(room: Pick<RoomKeys, "id" | "access">, port: num
   const sweep = setInterval(() => core.sweep(), 3600_000);
 
   return {
-    address: `http://127.0.0.1:${server.port}`,
+    address: `http://${hostname}:${server.port}`,
     async stop() {
       clearInterval(sweep);
       // Not core.end(): the room is not over, agents reconnect when it is back.

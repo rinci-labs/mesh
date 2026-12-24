@@ -45,12 +45,27 @@ export function folderKey(path: string): string {
   return process.platform === "win32" ? real.toLowerCase() : real;
 }
 
-/** The relay must use TLS; plain HTTP only on this machine, for development. */
+/** This machine, a home or office network, or a VPN. Never an address on the internet. */
+export function isPrivateAddress(host: string): boolean {
+  const v6 = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (v6.includes(":")) return v6 === "::1" || /^f[cd][0-9a-f]{2}:/.test(v6);
+  const match = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (!match) return false;
+  const [a, b] = [Number(match[1]), Number(match[2])];
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
+    || (a === 100 && b >= 64 && b <= 127); // Tailscale and other mesh VPNs
+}
+
+/**
+ * Over the internet the relay must use TLS. On a private network or a VPN
+ * plain HTTP will do: messages are encrypted either way, and no secret is sent
+ * to connect. Names do not count, since anyone can point one anywhere.
+ */
 export function normalizeRelay(input: string): string {
   const url = new URL(input.includes("://") ? input : `https://${input}`);
-  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
-    throw new Error("The relay address must start with https://");
+  const nearby = url.hostname === "localhost" || isPrivateAddress(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && nearby)) {
+    throw new Error("The relay address must start with https://, or be http:// with a private or VPN address");
   }
   return url.origin;
 }

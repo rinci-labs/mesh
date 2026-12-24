@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { MeshClient, type ClientOptions, type Message } from "../src/client";
 import { assertSendable, cleanName, cleanText, renderMessage, WakeBudget } from "../src/guard";
 import { RoomCore } from "../relay/room";
-import { fromBase64Url, LIMITS } from "../src/protocol";
-import { serveRoom, type LocalRelay } from "../src/serve";
+import { accessProof, AUTH_HEADER, fromBase64Url, LIMITS, sha256 } from "../src/protocol";
+import { findNetwork, privateNetworks, serveRoom, type LocalRelay } from "../src/serve";
 import { MeshSession } from "../src/session";
 import { dropProjectOverrides, folderKey, newDevice, newInvite, normalizeRelay, openInvite, Store, type Device, type RoomKeys } from "../src/store";
 
@@ -33,6 +33,17 @@ const manage = (method: string, room: RoomKeys, key = CREATE_KEY) =>
     headers: { authorization: `Bearer ${key}` },
     ...(method === "POST" ? { body: room.access } : {}),
   });
+
+interface Knock {
+  method?: string;
+  headers?: Record<string, string>;
+}
+
+/** Asks for a room the way a client does, but without a WebSocket. */
+async function knock(relay: string, id: string, access: string, { method = "GET", headers = {} }: Knock = {}) {
+  const authorization = await accessProof(await sha256(access), "x");
+  return fetch(`${relay}/v2/rooms/${id}`, { method, headers: { authorization, [AUTH_HEADER]: "x", ...headers } });
+}
 
 async function newRoom(): Promise<RoomKeys> {
   const room = await openInvite(newInvite(RELAY));
@@ -242,8 +253,7 @@ describe("the relay on this machine", () => {
   test("gives strangers, browsers and other rooms nothing, and cannot make or delete rooms", async () => {
     const room = await newLocalRoom();
     const other = await openInvite(newInvite("http://127.0.0.1"));
-    const ask = (id: string, access: string, init: RequestInit = {}) =>
-      fetch(`${room.relay}/v2/rooms/${id}`, { ...init, headers: { authorization: `Bearer ${access}`, ...(init.headers as object) } });
+    const ask = (id: string, access: string, init?: Knock) => knock(room.relay, id, access, init);
     const [wrong, elsewhere] = await Promise.all([ask(room.id, other.access), ask(other.id, room.access)]);
     expect([wrong.status, elsewhere.status]).toEqual([401, 401]);
     expect(await wrong.text()).toBe(await elsewhere.text());
@@ -252,6 +262,44 @@ describe("the relay on this machine", () => {
     expect((await ask(room.id, room.access)).status).toBe(426);
     expect(new URL(room.relay).hostname).toBe("127.0.0.1");
   });
+
+  test("the access token itself is never sent", async () => {
+    const seen: string[] = [];
+    const room = await openInvite(newInvite("http://127.0.0.1"));
+    const spy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => (seen.push(JSON.stringify([...request.headers])), new Response(null, { status: 401 })) });
+    const client = new MeshClient({
+      room: { ...room, relay: `http://127.0.0.1:${spy.port}` }, device: await device(), name: "x", kind: "x", folder: "x",
+      isTrusted: () => true, onMessage() {},
+    });
+    running.push(client);
+    client.start();
+    await until(() => seen.length >= 2 && client.status === "offline");
+    expect(seen.join()).toContain("Mesh ");
+    expect(seen.join()).not.toContain(room.access);
+    await spy.stop(true);
+  });
+
+  test("on a named network it is reachable there and nowhere else", async () => {
+    const networks = [{ name: "Tailscale", address: "100.101.1.2" }, { name: "work", address: "10.0.0.5" }, { name: "work", address: "10.9.0.5" }];
+    expect(findNetwork("tailscale", networks).address).toBe("100.101.1.2");
+    expect(findNetwork("10.9.0.5", networks).name).toBe("work");
+    expect(() => findNetwork("work", networks)).toThrow("several addresses");
+    expect(() => findNetwork("vpn", networks)).toThrow("10.0.0.5  work");
+    expect(() => findNetwork("vpn", [])).toThrow("Is the VPN connected?");
+
+    const here = privateNetworks()[0];
+    if (!here) return; // A machine without any private network.
+    const room = await openInvite(newInvite("http://127.0.0.1"));
+    const local = await serveRoom(room, 0, here.address);
+    localRelays.push(local);
+    const placed = { ...room, relay: normalizeRelay(local.address) };
+    const a = await join_(placed, await device(), "a");
+    const b = await join_(placed, await device(), "b");
+    await until(() => a.client.peers().length === 1);
+    expect((await a.client.send(b.client.id, "over the network")).state).toBe("delivered");
+    const { port } = new URL(local.address);
+    expect(await fetch(`http://127.0.0.1:${port}/health`).then(() => "open", () => "closed")).toBe("closed");
+  }, 20_000);
 
   test("agents follow a relay that comes back at another address", async () => {
     const room = await newLocalRoom();
@@ -391,8 +439,7 @@ describe("access", () => {
   test("a wrong invite is refused, stops retrying, and does not reveal whether the room exists", async () => {
     const room = await newRoom();
     const other = await openInvite(newInvite(RELAY));
-    const probe = (id: string, access: string) =>
-      fetch(`${RELAY}/v2/rooms/${id}`, { headers: { authorization: `Bearer ${access}` } });
+    const probe = (id: string, access: string) => knock(RELAY, id, access);
     const [exists, missing] = await Promise.all([probe(room.id, other.access), probe(other.id, other.access)]);
     expect([exists.status, missing.status]).toEqual([401, 401]);
     expect(await exists.text()).toBe(await missing.text());
@@ -418,9 +465,7 @@ describe("access", () => {
 
   test("browsers are refused", async () => {
     const room = await newRoom();
-    const response = await fetch(`${RELAY}/v2/rooms/${room.id}`, {
-      headers: { authorization: `Bearer ${room.access}`, origin: "https://evil.example" },
-    });
+    const response = await knock(RELAY, room.id, room.access, { headers: { origin: "https://evil.example" } });
     expect(response.status).toBe(403);
   });
 
@@ -432,10 +477,16 @@ describe("access", () => {
     expect(a.client.reason).toBe("the room was deleted");
   }, 20_000);
 
-  test("only TLS relays, except on this machine", () => {
+  test("only TLS relays over the internet", () => {
     expect(() => normalizeRelay("http://relay.example")).toThrow("https");
     expect(normalizeRelay("relay.example/x")).toBe("https://relay.example");
     expect(normalizeRelay("http://localhost:8787")).toBe("http://localhost:8787");
+    for (const near of ["100.64.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "[fd7a::1]"]) {
+      expect(normalizeRelay(`http://${near}:7480`)).toBe(`http://${near}:7480`);
+    }
+    for (const far of ["8.8.8.8", "100.128.0.1", "172.32.0.1", "10.evil.example", "192.168.1.1.nip.io", "[2606:4700::1]"]) {
+      expect(() => normalizeRelay(`http://${far}:7480`)).toThrow("https");
+    }
   });
 });
 

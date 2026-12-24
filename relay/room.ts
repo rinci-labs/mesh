@@ -4,8 +4,8 @@
  * and keeps messages until they are acknowledged. It never holds a key.
  */
 import {
-  AUTH_HEADER, authStatement, isEnvelope, LIMITS, MESSAGE_ID_PATTERN, metaStatement, parseAuth, sha256, verify,
-  type ClientFrame, type Envelope, type RelayFrame, type SealedMeta, type WirePeer,
+  accessProof, AUTH_HEADER, authStatement, isEnvelope, LIMITS, MESSAGE_ID_PATTERN, metaStatement, parseAuth, sha256, verify,
+  type Bytes, type ClientFrame, type Envelope, type RelayFrame, type SealedMeta, type WirePeer,
 } from "../src/protocol";
 
 export interface RoomSocket {
@@ -44,14 +44,16 @@ export async function matchesDigest(given: string, digest: Uint8Array): Promise<
 export async function authenticate(
   request: Request,
   room: string,
-  accessDigest: Uint8Array | undefined,
+  accessDigest: Bytes | undefined,
 ): Promise<{ id: string; meta: SealedMeta } | Response> {
-  // One answer for "no such room" and "wrong token".
-  if (!accessDigest || !(await matchesDigest(bearer(request), accessDigest))) {
+  const header = request.headers.get(AUTH_HEADER) ?? "";
+  // One answer for "no such room" and "wrong invite".
+  const expected = accessDigest && (await sha256(await accessProof(accessDigest, header)));
+  if (!expected || !(await matchesDigest(request.headers.get("authorization") ?? "", expected))) {
     return refuse(401, "Unknown room or wrong invite");
   }
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return refuse(426, "Expected a WebSocket upgrade");
-  const auth = parseAuth(request.headers.get(AUTH_HEADER));
+  const auth = parseAuth(header);
   if (!auth) return refuse(400, "Bad auth header");
   if (Math.abs(Date.now() - auth.ts) > LIMITS.authSkewMs) return refuse(400, "Clock is off: check this machine's time");
   const id = `${auth.pub}.${auth.session}`;

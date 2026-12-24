@@ -116,6 +116,16 @@ export async function sha256(text: string): Promise<Bytes> {
 }
 
 /**
+ * Shows the relay that this client knows the room's access token, without
+ * sending it: on a network without TLS, whoever listens learns nothing they
+ * can use later. The proof covers the auth header, which carries the time.
+ */
+export async function accessProof(accessDigest: Bytes, authHeader: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", accessDigest, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return `Mesh ${toBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, utf8(authHeader))))}`;
+}
+
+/**
  * The exact bytes a signature covers. The first field names the purpose, so a
  * signature made for one kind of statement never passes as another; JSON
  * keeps field boundaries unambiguous.
