@@ -1,0 +1,25 @@
+---
+/** A command to run, with a copy button once scripts are running. */
+interface Props {
+  code: string
+  /** What to call it for screen readers, such as "the relay commands". */
+  label: string
+}
+
+const { code, label } = Astro.props
+---
+
+<div class="relative mt-4 border border-line bg-ink-2" data-command>
+  <pre
+    tabindex="0"
+    aria-label={label}
+    class="overflow-x-auto py-3 pr-20 pl-4 font-mono text-[12.5px] leading-relaxed text-paper"><code>{code}</code></pre>
+  <button
+    type="button"
+    hidden
+    aria-label={`Copy ${label}`}
+    class="pixel-type absolute top-0 right-0 h-10 cursor-pointer border-b border-l border-line bg-ink-2 px-3 text-[10px] text-dim transition-colors duration-150 hover:text-signal"
+  >
+    Copy
+  </button>
+</div>

@@ -47,8 +47,9 @@ omp plugin link /path/to/mesh
 
 Claude Code. This repository is also a plugin marketplace:
 
-```
-/plugin install mesh --marketplace rinci-labs/mesh
+```sh
+claude plugin marketplace add rinci-labs/mesh
+claude plugin install mesh@rinci
 ```
 
 The tools work from the next session on. To let messages wake a session, start it with the channel on:
@@ -121,3 +122,6 @@ bun run build    # plugin/mesh.js; commit it with the change, CI compares it
 | `src/session.ts` | Tools and inbox, shared by all agents |
 | `src/omp.ts`, `src/mcp.ts`, `src/cli.ts` | omp extension, MCP server, command line |
 | `plugin/` | Claude Code and Tern plugin, with the bundled command line |
+| `site/` | The page at mesh.rin.ci. Its text restates this file, so change this first |
+
+The site has its own `package.json`. In `site/`: `bun install`, `bun run dev`, `bun run check`, and `bun run deploy` to publish it. A push does not publish it. While building, it asks GitHub whether this repository is public and words the page to match, so deploy again after changing that.
