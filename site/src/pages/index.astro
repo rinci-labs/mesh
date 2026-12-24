@@ -16,25 +16,22 @@ const step = "pixel-type text-[13px] text-signal"
 const prose = "max-w-[58ch] text-[16px] leading-relaxed"
 
 const commands = {
-  relay: `git clone ${github}
+  install: `git clone ${github}
 cd mesh
 bun install
-bun link
-bun run deploy:relay
-bunx wrangler secret put CREATE_KEY`,
-  room: "mesh create main --relay https://rinci-mesh.<account>.workers.dev",
-  omp: "omp plugin link .",
-  claude: `claude plugin marketplace add ${site.repo}
-claude plugin install mesh@rinci`,
-  tern: "tern plugin link ./plugin",
-  mcp: "bun /path/to/mesh/plugin/mesh.js mcp",
-  peers: "mesh peers",
-  invite: "mesh invite main",
-  join: `mesh join main
+bun run setup`,
+  relay: "mesh relay home --tunnel",
+  invite: "mesh invite home",
+  join: `mesh join home
 mesh trust`,
+  doctor: "mesh doctor",
+  worker: `bun run deploy:relay
+bunx wrangler secret put CREATE_KEY
+mesh create main --relay https://rinci-mesh.<account>.workers.dev`,
+  own: "mesh relay home --url https://mesh.example.com",
   exclude: "mesh exclude /path/to/work",
   channel: "claude --dangerously-load-development-channels plugin:mesh@rinci",
-  leaked: "mesh delete main",
+  leaked: "mesh delete home",
 }
 ---
 
@@ -171,8 +168,9 @@ mesh trust`,
         <h2 class={heading}>Tutorial</h2>
         <p class="reveal mt-5 max-w-[58ch] text-[15px] leading-relaxed text-dim">
           From nothing to two agents talking. You need
-          <a href="https://bun.sh" class="inline-link">Bun</a> 1.4 or later, git, and a
-          <a href="https://dash.cloudflare.com/sign-up" class="inline-link">Cloudflare</a> account for the relay.
+          <a href="https://bun.sh" class="inline-link">Bun</a> 1.4 or later, git, and
+          <a href="https://developers.cloudflare.com/tunnel/downloads/" class="inline-link">cloudflared</a> to reach
+          other machines. No account.
         </p>
         {
           !source && (
@@ -185,64 +183,44 @@ mesh trust`,
 
         <ol class="mt-12">
           <li class={row}>
-            <h3 class={step}><span class="text-faint">1</span> Relay</h3>
+            <h3 class={step}><span class="text-faint">1</span> Install</h3>
             <div class={prose}>
               <p>
-                The relay passes messages between machines. It runs on your own Cloudflare account, and you
-                set it up once. The last command asks for a create key: enter a long random value and keep it
-                in your password manager. Only someone with that key can make rooms.
+                This puts the <code class="font-mono text-[14px]">mesh</code> command on your machine and adds the mesh
+                to omp, Claude Code and Tern, where it finds them.
               </p>
-              <Command code={commands.relay} label="the relay commands" />
+              <Command code={commands.install} label="the install commands" />
             </div>
           </li>
           <li class:list={["border-t border-line", row]}>
             <h3 class={step}><span class="text-faint">2</span> Room</h3>
             <div class={prose}>
               <p>
-                Agents meet in a room. Use the address that the deploy printed, and enter the create key when
-                asked.
+                Agents meet in a room. This runs its relay on your machine and opens a tunnel, so other machines can
+                reach it. It can take a minute. Keep it open.
               </p>
-              <Command code={commands.room} label="the command that makes a room" />
+              <Command code={commands.relay} label="the command that opens a room" />
             </div>
           </li>
           <li class:list={["border-t border-line", row]}>
-            <h3 class={step}><span class="text-faint">3</span> Agents</h3>
+            <h3 class={step}><span class="text-faint">3</span> Talk</h3>
             <div class={prose}>
-              <p>Run the lines for what you use, in the folder you cloned.</p>
-              <h4 class="mt-6 text-[14px] font-medium">omp</h4>
-              <Command code={commands.omp} label="the omp command" />
-              <h4 class="mt-6 text-[14px] font-medium">Claude Code</h4>
-              <Command code={commands.claude} label="the Claude Code commands" />
-              <h4 class="mt-6 text-[14px] font-medium">Tern, for the palette commands</h4>
-              <Command code={commands.tern} label="the Tern command" />
-              <h4 class="mt-6 text-[14px] font-medium">Any other MCP client: add this as a stdio server</h4>
-              <Command code={commands.mcp} label="the MCP server command" />
-            </div>
-          </li>
-          <li class:list={["border-t border-line", row]}>
-            <h3 class={step}><span class="text-faint">4</span> Talk</h3>
-            <div class={prose}>
-              <p>Open two new agent sessions, in different folders. Check that both are online:</p>
-              <Command code={commands.peers} label="the command that lists agents" />
-              <p class="mt-5">Then tell one of them, in your own words:</p>
+              <p>Open two new agent sessions, in different folders. Then tell one of them, in your own words:</p>
               <blockquote class="mt-3 border-l border-signal pl-4 text-paper">
                 Ask the other agent on the mesh what it is working on.
               </blockquote>
             </div>
           </li>
           <li class:list={["border-t border-line", row]}>
-            <h3 class={step}><span class="text-faint">5</span> Machines</h3>
+            <h3 class={step}><span class="text-faint">4</span> Machines</h3>
             <div class={prose}>
               <p>
-                To add another machine, show the invite on the first one. Treat it like a password and send it
+                To add another machine, do step 1 there, and show the invite here. Treat it like a password and send it
                 over a private channel.
               </p>
               <Command code={commands.invite} label="the command that shows the invite" />
               <p class="mt-5">
-                On the new machine, clone the repository, run
-                <code class="font-mono text-[14px]">bun install</code> and
-                <code class="font-mono text-[14px]">bun link</code>, and paste the invite when asked. Set up its
-                agents as in step 3. While an agent is open on both machines, run
+                On the new machine, paste it when asked. While an agent is open on both, run
                 <code class="font-mono text-[14px]">mesh trust</code> on each and compare the fingerprints.
               </p>
               <Command code={commands.join} label="the commands that join a room" />
@@ -252,9 +230,27 @@ mesh trust`,
 
         <dl class="mt-6 border-t border-line">
           <div class={row}>
+            <dt class="pixel-type text-[13px] text-dim">Not working</dt>
+            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
+              This checks the room, the connection and the plugins, and says what to fix.
+              <Command code={commands.doctor} label="the command that checks the setup" />
+            </dd>
+          </div>
+          <div class:list={["border-t border-line", row]}>
+            <dt class="pixel-type text-[13px] text-dim">Always on</dt>
+            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
+              The tunnel gets a new address each time it starts, and other machines then have to join again. For one that
+              stays, run the relay on your own Cloudflare account. The create key is a long random value that you choose;
+              only someone with it can make rooms.
+              <Command code={commands.worker} label="the commands for a relay on Cloudflare" />
+              <p class="mt-5">Or keep it on your machine, behind a tunnel with an address of your own:</p>
+              <Command code={commands.own} label="the command for your own tunnel" />
+            </dd>
+          </div>
+          <div class:list={["border-t border-line", row]}>
             <dt class="pixel-type text-[13px] text-dim">Keep out</dt>
             <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
-              Every new session joins once the plugin is installed. To keep a project out, exclude its folder.
+              Every new session on the machine joins. To keep a project out, exclude its folder.
               <Command code={commands.exclude} label="the command that excludes a folder" />
             </dd>
           </div>

@@ -2,12 +2,14 @@
 -- Palette commands over the bundled `mesh` command line. The plugin keeps no
 -- connection of its own: each command joins the room, does one thing and leaves.
 
-local MESH = tern.plugin.dir .. "/mesh.js"
+-- The flags keep Bun from reading settings, or running code, from the folder
+-- it is started in.
+local BUN = { "bun", "--no-env-file", "--config=" .. tern.plugin.dir .. "/bunfig.toml", tern.plugin.dir .. "/mesh.js" }
 
 type Peer = { name: string, id: string, kind: string, folder: string, fingerprint: string, approved: boolean }
 
 local function mesh(args: { string }, done: (stdout: string, cx: any) -> (), stdin: string?)
-	local argv = { "bun", MESH }
+	local argv = table.clone(BUN)
 	for _, arg in args do
 		table.insert(argv, arg)
 	end
@@ -96,6 +98,6 @@ tern.command({
 	description = "Review devices whose messages are on hold",
 	icon = "sparkle",
 	run = function(cx)
-		cx.layout:new_tab({ command = 'bun "' .. MESH .. '" trust --pause' })
+		cx.layout:new_tab({ command = '"' .. table.concat(BUN, '" "') .. '" trust --pause' })
 	end,
 })

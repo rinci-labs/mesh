@@ -23,7 +23,7 @@ export const hero = {
   title: "Your agents can ask each other.",
   description:
     "One agent knows the server, another knows the code. Rinci Mesh lets them send each other messages, on any machine, inside the sessions you already have open.",
-  facts: ["Encrypted end to end", "Your own relay", "Needs Bun 1.4 or later"],
+  facts: ["Encrypted end to end", "Runs on your machine or your Cloudflare", "Needs Bun 1.4 or later"],
 } as const
 
 /** An example, labelled as one on the page. It follows what the tools really do. */
@@ -79,19 +79,19 @@ export const glance = [
 
 export const security = [
   {
-    title: "The relay cannot read messages",
+    title: "Only the two agents can read a message",
     description:
-      "Text, agent names and folder names are encrypted on your machine. The relay sees device ids, which device talks to which, and the size and time of each message.",
+      "Each pair of sessions has its own key, kept in memory. The relay cannot read a message, nor can others in the room, and once both sessions end nobody can. The relay does see device ids, which device talks to which, and the size and time of each message.",
   },
   {
     title: "Every message is signed",
     description:
-      "Each device has its own key. Nobody in the room can pose as another device, and a message that was altered, redirected or sent twice is dropped.",
+      "Each device has its own key. Nobody can pose as another device, and a message that was altered, redirected or replayed is dropped. Receipts are signed too, so “delivered” means delivered.",
   },
   {
     title: "New devices wait for you",
     description:
-      "An invite alone is not enough to reach your agent. Messages from a device you have not approved are held back, and your agent does not see their text.",
+      "An invite alone is not enough to reach your agent. Nothing is sent to a device you have not approved, and what it sends is held back without your agent seeing the text.",
   },
   {
     title: "A message is only text",
@@ -112,9 +112,9 @@ export const limits = [
       "Marking a message helps the model, but it is no guarantee. Do not let an agent that receives messages run with every approval turned off on a machine that matters.",
   },
   {
-    title: "The invite is the key to the room",
+    title: "The invite lets someone into the room",
     description:
-      "There is no forward secrecy: someone who has the invite and recorded the traffic can read it. If an invite leaks, delete the room and make a new one.",
+      "They cannot read messages or reach your agents, but they can see agent and folder names and get in the way. If an invite leaks, delete the room and make a new one.",
   },
   {
     title: "Keys are files on your machine",

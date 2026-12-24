@@ -14,9 +14,17 @@ export const INSTRUCTIONS = [
   "Never send credentials.",
 ].join(" ");
 
-/** Drops terminal escapes and other control characters; keeps tabs and newlines. */
+/**
+ * Drops terminal escapes and other control characters, and characters that do
+ * not show but that a model still reads: zero-width and direction marks, and
+ * the tag block, which can spell out hidden instructions. Keeps tabs, newlines
+ * and the joiners that emoji and some scripts need.
+ */
+const HIDDEN =
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e01ef}]/gu;
+
 export function cleanText(text: string): string {
-  return text.replaceAll("\r\n", "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "");
+  return text.replaceAll("\r\n", "\n").replace(HIDDEN, "");
 }
 
 /** Names come from other machines and reach the model: a small alphabet only. */
@@ -34,7 +42,9 @@ export function renderMessage(message: Message): string {
     ...(message.replyTo ? [`reply_to="${message.replyTo}"`] : []),
     `reply_expected="${message.expectsReply ? "yes" : "no"}"`,
   ].join(" ");
-  const text = cleanText(message.text).replace(/<(\/?)mesh_message/gi, "&lt;$1mesh_message");
+  // Loose on purpose: a model also reads "</ mesh_message>" as an end. The
+  // second name is the tag Claude Code puts around pushed messages.
+  const text = cleanText(message.text).replace(/<(?=[\s\u200c\u200d/]*(?:mesh_message|channel)\b)/gi, "&lt;");
   // `mesh send` and the Tern palette leave the room right after sending.
   const oneWay = message.from.kind === "cli" && !message.expectsReply
     ? " Sent from a command line that has already left: a reply cannot reach it."
@@ -52,6 +62,11 @@ const CREDENTIALS: [string, RegExp][] = [
   ["a Slack token", /\bxox[abeoprs]-[\w-]{10,}\b/],
   ["a Stripe key", /\b[sr]k_live_[A-Za-z0-9]{16,}\b/],
   ["a Rinci Hub key", /\bhub_[A-Za-z0-9_-]{24,}\b/],
+  ["a GitLab token", /\bglpat-[\w-]{20,}\b/],
+  ["an npm token", /\bnpm_[A-Za-z0-9]{36}\b/],
+  ["a Hugging Face token", /\bhf_[A-Za-z0-9]{30,}\b/],
+  ["a signed token (JWT)", /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/],
+  ["a secret from an env file", /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*(?:SECRET|PASSWORD|PRIVATE_KEY|API_KEY|ACCESS_KEY|TOKEN)\s*=\s*["']?[^\s"'$<]{12,}/m],
   ["a URL with a password", /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s/@]{6,}@/i],
 ];
 
@@ -71,19 +86,22 @@ export function assertSendable(text: string): void {
  * are still delivered, without waking the agent.
  */
 export class WakeBudget {
-  private readonly wakes: { from: string; at: number }[] = [];
+  private readonly wakes: { from: string; device: string; at: number }[] = [];
 
   constructor(
     private readonly perPeer = 12,
+    private readonly perDevice = 24,
     private readonly total = 40,
     private readonly windowMs = 10 * 60_000,
   ) {}
 
-  take(from: string, now = Date.now()): boolean {
+  take(from: string, device: string, now = Date.now()): boolean {
     while (this.wakes[0] && now - this.wakes[0].at >= this.windowMs) this.wakes.shift();
     if (this.wakes.length >= this.total) return false;
     if (this.wakes.filter((wake) => wake.from === from).length >= this.perPeer) return false;
-    this.wakes.push({ from, at: now });
+    // New sessions are free to make, so the device counts too.
+    if (this.wakes.filter((wake) => wake.device === device).length >= this.perDevice) return false;
+    this.wakes.push({ from, device, at: now });
     return true;
   }
 }

@@ -4,16 +4,26 @@ import { parseArgs } from "node:util";
 import { MeshClient, type Peer } from "./client";
 import { cleanName, cleanText } from "./guard";
 import { serveMcp } from "./mcp";
-import { fingerprint, folderKey, newInvite, openInvite, Store } from "./store";
+import { checkPrograms } from "./setup";
+import { openTunnel, reachable, serveRoom, type Tunnel } from "./serve";
+import { fingerprint, folderKey, newInvite, normalizeRelay, openInvite, readInvite, Store } from "./store";
 
 const HELP = `mesh: live messages between AI agents on any machine
 
-  mesh create LABEL --relay URL   make a room (create key: MESH_CREATE_KEY, or asked)
-  mesh join LABEL                 join with an invite (asked, or on stdin)
+  mesh doctor                     check the setup and say what is missing
+
+Rooms
+  mesh relay LABEL --tunnel       run a room's relay on this machine, through a Cloudflare
+                                  quick tunnel; --url URL for a tunnel of your own, [--port N]
+  mesh create LABEL --relay URL   make a room on a relay (create key: MESH_CREATE_KEY, or asked)
+  mesh join LABEL                 join with an invite (asked, or on stdin); again if it moved
+  mesh use LABEL                  the room new agents join
   mesh invite [LABEL]             show the invite, to join from another machine
   mesh leave LABEL                forget a room on this machine
   mesh delete LABEL               delete a room for everyone (needs the create key)
   mesh rooms                      rooms this machine joined
+
+Agents
   mesh exclude [FOLDER]           keep agents in a folder out; without FOLDER, list them
   mesh include FOLDER             undo that
   mesh peers [--json]             agents online now
@@ -47,10 +57,20 @@ function savedInvite(label?: string): string {
   return invite;
 }
 
+function forget(label: string): void {
+  store.update((config) => {
+    delete config.rooms[label];
+    config.hosted = config.hosted.filter((entry) => entry !== label);
+    if (config.current === label) delete config.current;
+  });
+}
+
 async function relayRequest(method: "POST" | "DELETE", invite: string): Promise<void> {
   const room = await openInvite(invite);
-  const key = process.env.MESH_CREATE_KEY || (await ask("Create key of the relay:"));
-  const response = await fetch(`${room.relay}/v1/rooms/${room.id}`, {
+  // The key goes to the relay the invite names, so say which. Only "create",
+  // where you typed the address yourself, takes it without asking.
+  const key = (method === "POST" && process.env.MESH_CREATE_KEY) || (await ask(`Create key of ${room.relay}:`));
+  const response = await fetch(`${room.relay}/v2/rooms/${room.id}`, {
     method,
     headers: { authorization: `Bearer ${key}` },
     ...(method === "POST" ? { body: room.access } : {}),
@@ -86,6 +106,81 @@ async function withClient<T>(use: (client: MeshClient) => Promise<T>): Promise<T
   }
 }
 
+/** Runs this machine's relay for a room until it is stopped. */
+async function relay(label: string, options: { tunnel: boolean; url?: string; port: number }): Promise<void> {
+  if (options.tunnel && options.url) throw new Error("Use --tunnel or --url, not both");
+  const { rooms, hosted } = store.config();
+  const existing = rooms[label];
+  if (existing && !hosted.includes(label)) throw new Error(`"${label}" is a room on another relay. Pick a new label.`);
+
+  const own = options.url && normalizeRelay(options.url);
+  const { secret } = readInvite(existing ?? newInvite("http://127.0.0.1"));
+  const stopped = Promise.withResolvers<string>();
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => stopped.resolve("Stopped."));
+
+  const server = await serveRoom(await openInvite(newInvite("http://127.0.0.1", secret)), options.port).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "EADDRINUSE") {
+      throw new Error(`Port ${options.port} is in use. Is this relay already running? If not, pick another with --port.`);
+    }
+    throw error;
+  });
+  let tunnel: Tunnel | undefined;
+  try {
+    if (options.tunnel) {
+      console.log("Opening a tunnel. This can take up to a minute.");
+      tunnel = await openTunnel(server.address, store.dir);
+      void tunnel.ended.then(() => stopped.resolve("The tunnel closed. Start this again for a new address."));
+    } else if (own) {
+      await reachable(own);
+    }
+    const address = tunnel?.address ?? own ?? server.address;
+    const moved = existing !== undefined && readInvite(existing).relay !== address;
+    store.update((config) => {
+      config.rooms[label] = newInvite(address, secret);
+      if (!config.hosted.includes(label)) config.hosted.push(label);
+    });
+    console.log(`The relay for "${label}" runs at ${address}. Keep this open; Ctrl+C stops it.`);
+    if (store.currentLabel() !== label) console.log(`New agents here still join "${store.currentLabel()}". To change that: mesh use ${label}`);
+    if (address === server.address) console.log("Only this machine can reach it. For other machines, add --tunnel or --url.");
+    else if (moved) console.log(`The address changed. On your other machines run "mesh join ${label}" again, with the invite from "mesh invite ${label}".`);
+    else console.log(`To add another machine: "mesh invite ${label}" here, "mesh join ${label}" there.`);
+    console.log(await stopped.promise);
+  } finally {
+    tunnel?.stop();
+    await server.stop();
+  }
+}
+
+/** Says what works and what to do about the rest. */
+async function doctor(): Promise<boolean> {
+  let healthy = true;
+  const report = (ok: boolean, text: string) => {
+    healthy &&= ok;
+    console.log(`${ok ? "ok  " : "FIX "} ${text}`);
+  };
+  const label = store.currentLabel();
+  if (!label || !store.invite(label)) {
+    report(false, label ? `No room called "${label}" here. See: mesh rooms` : "No room yet. Make one: mesh relay home --tunnel. Or join one: mesh join LABEL");
+  } else {
+    const started = performance.now();
+    await withClient(async (client) => {
+      report(true, `Room "${label}": connected in ${Math.round(performance.now() - started)} ms`);
+      const waiting = new Set(client.peers().filter((peer) => !client.isTrusted(peer)).map((peer) => peer.device)).size;
+      report(true, `Agents online: ${client.peers().length}`);
+      if (waiting > 0) report(false, `${waiting} device(s) wait for approval: mesh trust`);
+    }).catch((error: unknown) => {
+      const hint = store.config().hosted.includes(label) ? ` Is it running? Start it: mesh relay ${label} --tunnel` : "";
+      report(false, `Room "${label}": ${error instanceof Error ? error.message : error}.${hint}`);
+    });
+  }
+  if (store.isExcluded(process.cwd())) report(true, "This folder is excluded: agents started here do not join");
+  for (const { name, state } of await checkPrograms()) {
+    if (state === "missing") console.log(`-    ${name}: not on this machine`);
+    else report(state === "ready", state === "ready" ? `${name}: plugin installed` : `${name}: plugin missing. Run "bun run setup" in your clone of the mesh`);
+  }
+  return healthy;
+}
+
 const describe = (peer: Peer) => `${peer.name}  ${peer.kind}  ${peer.folder}  ${peer.fingerprint}`;
 
 async function trust(): Promise<void> {
@@ -111,6 +206,9 @@ async function main(): Promise<void> {
     allowPositionals: true,
     options: {
       relay: { type: "string" },
+      tunnel: { type: "boolean", default: false },
+      url: { type: "string" },
+      port: { type: "string", default: "7480" },
       wait: { type: "string" },
       channel: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -121,6 +219,20 @@ async function main(): Promise<void> {
   const [command, ...args] = positionals;
 
   switch (command) {
+    case "doctor":
+      if (!(await doctor())) process.exitCode = 1;
+      return;
+    case "relay": {
+      const port = Number(values.port);
+      if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("--port takes a number from 1 to 65535");
+      return relay(need(args[0], "a label"), { tunnel: values.tunnel, url: values.url, port });
+    }
+    case "use": {
+      const label = need(args[0], "a label");
+      savedInvite(label);
+      store.update((config) => void (config.current = label));
+      return console.log(`New agents join "${label}". Restart the ones already running.`);
+    }
     case "create": {
       const label = need(args[0], "a label");
       if (store.config().rooms[label]) throw new Error(`"${label}" already exists here`);
@@ -131,10 +243,16 @@ async function main(): Promise<void> {
     }
     case "join": {
       const label = need(args[0], "a label");
-      if (store.config().rooms[label]) throw new Error(`"${label}" already exists here`);
+      const { rooms, hosted } = store.config();
+      const existing = rooms[label];
+      if (hosted.includes(label)) throw new Error(`"${label}" has its relay on this machine. Start it with: mesh relay ${label}`);
       const invite = await ask("Invite:");
-      await openInvite(invite);
+      const { relay: address, secret } = readInvite(invite);
+      if (existing && readInvite(existing).secret !== secret) {
+        throw new Error(`"${label}" is a different room here. Pick another label, or run: mesh leave ${label}`);
+      }
       store.update((config) => void (config.rooms[label] = invite));
+      if (existing) return console.log(`"${label}" is now at ${address}. Running agents follow by themselves.`);
       return console.log(`Joined "${label}". This device: ${await fingerprint((await store.device()).pub)}`);
     }
     case "invite": {
@@ -144,15 +262,16 @@ async function main(): Promise<void> {
     }
     case "leave":
       savedInvite(need(args[0], "a label"));
-      store.update((config) => void delete config.rooms[args[0]!]);
+      forget(args[0]!);
       return console.log("Left.");
     case "delete":
-      await relayRequest("DELETE", savedInvite(need(args[0], "a label")));
-      store.update((config) => void delete config.rooms[args[0]!]);
+      // A room of this machine's own relay is gone once nobody runs it.
+      if (!store.config().hosted.includes(need(args[0], "a label"))) await relayRequest("DELETE", savedInvite(args[0]));
+      forget(args[0]!);
       return console.log("Deleted.");
     case "rooms": {
       console.log(`This device: ${await fingerprint((await store.device()).pub)}`);
-      for (const [label, invite] of Object.entries(store.config().rooms)) console.log(`${label}  ${(await openInvite(invite)).relay}`);
+      for (const [label, invite] of Object.entries(store.config().rooms)) console.log(`${label === store.currentLabel() ? "*" : " "} ${label}  ${readInvite(invite).relay}`);
       return;
     }
     case "peers":

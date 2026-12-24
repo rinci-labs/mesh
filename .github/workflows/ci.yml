@@ -29,6 +29,8 @@ jobs:
         run: bun run check
       - name: Tests, against a local relay
         run: bun test
+      - name: Known vulnerabilities in what ships
+        run: bun audit --prod
       - name: The committed plugin bundle matches the source
         run: bun run build && git diff --exit-code --stat plugin/mesh.js
 

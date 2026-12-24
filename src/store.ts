@@ -1,5 +1,8 @@
 /** Invites, room keys, this device's key and the local config files. */
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync,
+  statSync, writeFileSync,
+} from "node:fs";
 import type { webcrypto } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -11,8 +14,10 @@ export interface RoomKeys {
   id: string;
   /** Proves membership to the relay. */
   access: string;
-  /** Encrypts content. Never sent anywhere. */
+  /** Encrypts presence: names, folders and session keys. Never sent anywhere. */
   box: CryptoKey;
+  /** Mixed into the key of every pair of sessions. Never sent anywhere. */
+  salt: Bytes;
 }
 
 export interface Device {
@@ -21,8 +26,12 @@ export interface Device {
 }
 
 export interface Config {
-  /** Label to invite. The first one is the default. */
+  /** Label to invite. */
   rooms: Record<string, string>;
+  /** The room new agents join. Without it, the first one. */
+  current?: string;
+  /** Labels of rooms whose relay runs on this machine. */
+  hosted: string[];
   /** Device public keys whose messages may reach agents here, with a note. */
   trusted: Record<string, string>;
   /** Folders whose agents never join, with everything below them. */
@@ -46,17 +55,21 @@ export function normalizeRelay(input: string): string {
   return url.origin;
 }
 
-export function newInvite(relay: string): string {
-  const secret = crypto.getRandomValues(new Uint8Array(32));
-  return `mesh1.${toBase64Url(utf8(normalizeRelay(relay)))}.${toBase64Url(secret)}`;
+export function newInvite(relay: string, secret = toBase64Url(crypto.getRandomValues(new Uint8Array(32)))): string {
+  return `mesh1.${toBase64Url(utf8(normalizeRelay(relay)))}.${secret}`;
 }
 
-/** Everything a member needs comes from the invite's 256-bit secret. */
-export async function openInvite(invite: string): Promise<RoomKeys> {
+export function readInvite(invite: string): { relay: string; secret: string } {
   const [version, relay, secret, extra] = invite.trim().split(".");
   if (version !== "mesh1" || !relay || !secret || extra !== undefined || !KEY_PATTERN.test(secret)) {
     throw new Error("That is not a mesh invite");
   }
+  return { relay: normalizeRelay(new TextDecoder().decode(fromBase64Url(relay))), secret };
+}
+
+/** Everything a member needs comes from the invite's 256-bit secret. */
+export async function openInvite(invite: string): Promise<RoomKeys> {
+  const { relay, secret } = readInvite(invite);
   const root = await crypto.subtle.importKey("raw", fromBase64Url(secret), "HKDF", false, ["deriveBits", "deriveKey"]);
   const params = (purpose: string) => ({
     name: "HKDF", hash: "SHA-256", salt: utf8("rinci-mesh/1"), info: utf8(purpose),
@@ -64,8 +77,9 @@ export async function openInvite(invite: string): Promise<RoomKeys> {
   const bits = async (purpose: string, length: number): Promise<Bytes> =>
     new Uint8Array(await crypto.subtle.deriveBits(params(purpose), root, length));
   return {
-    relay: normalizeRelay(new TextDecoder().decode(fromBase64Url(relay))),
+    relay,
     id: toBase64Url(await bits("room", 128)),
+    salt: await bits("pair", 256),
     access: toBase64Url(await bits("access", 256)),
     box: await crypto.subtle.deriveKey(params("box"), root, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]),
   };
@@ -88,6 +102,21 @@ export async function fingerprint(pub: string): Promise<string> {
   return digest.subarray(0, 10).toHex().match(/.{4}/g)!.join("-");
 }
 
+/**
+ * omp and Bun read .env files of the project they start in. A repository must
+ * not decide where this machine keeps its keys or which room it joins, so
+ * settings that such a file mentions are ignored.
+ */
+export function dropProjectOverrides(folders: string[]): void {
+  for (const folder of new Set(folders)) {
+    for (const name of existsSync(folder) ? readdirSync(folder) : []) {
+      if (!name.startsWith(".env") || !statSync(join(folder, name), { throwIfNoEntry: false })?.isFile()) continue;
+      if (!/\bMESH_[A-Z]+\s*=/.test(readFileSync(join(folder, name), "utf8"))) continue;
+      for (const variable of ["MESH_HOME", "MESH_ROOM", "MESH_NAME"]) delete process.env[variable];
+    }
+  }
+}
+
 export class Store {
   constructor(readonly dir = process.env.MESH_HOME || join(homedir(), ".rinci-mesh")) {}
 
@@ -95,16 +124,15 @@ export class Store {
   async device(): Promise<Device> {
     const file = join(this.dir, "device.json");
     if (existsSync(file)) return openDevice(JSON.parse(readFileSync(file, "utf8")) as webcrypto.JsonWebKey);
-    const { device, jwk } = await newDevice();
-    this.write("device.json", jwk);
-    return device;
+    this.write("device.json", (await newDevice()).jwk, true);
+    // Read back: another agent starting at the same moment may have been first.
+    return openDevice(JSON.parse(readFileSync(file, "utf8")) as webcrypto.JsonWebKey);
   }
 
   config(): Config {
     const file = join(this.dir, "config.json");
-    if (!existsSync(file)) return { rooms: {}, trusted: {}, excluded: [] };
-    const stored = JSON.parse(readFileSync(file, "utf8")) as Partial<Config>;
-    return { rooms: stored.rooms ?? {}, trusted: stored.trusted ?? {}, excluded: stored.excluded ?? [] };
+    const stored = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Partial<Config>) : {};
+    return { rooms: {}, trusted: {}, excluded: [], hosted: [], ...stored };
   }
 
   isExcluded(folder: string): boolean {
@@ -112,26 +140,60 @@ export class Store {
     return this.config().excluded.some((entry) => key === entry || key.startsWith(entry.endsWith(sep) ? entry : entry + sep));
   }
 
+  /** One writer at a time, so that two commands at once cannot undo each other. */
   update(change: (config: Config) => void): void {
-    const config = this.config();
-    change(config);
-    this.write("config.json", config);
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    const lock = join(this.dir, "config.lock");
+    const giveUp = Date.now() + 5_000;
+    for (;;) {
+      try {
+        closeSync(openSync(lock, "wx", 0o600));
+        break;
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && (error.code === "EEXIST" || error.code === "EPERM"))) throw error;
+        // Held for milliseconds. One this old was left by a process that died.
+        const age = Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+        if (age > 10_000) rmSync(lock, { force: true });
+        else if (Date.now() > giveUp) throw new Error(`The mesh settings are locked: ${lock}`);
+        else Bun.sleepSync(20);
+      }
+    }
+    try {
+      const config = this.config();
+      change(config);
+      this.write("config.json", config);
+    } finally {
+      rmSync(lock, { force: true });
+    }
   }
 
-  /** The invite of the room named by MESH_ROOM or `label`, else the first room. */
-  invite(label = process.env.MESH_ROOM): string | null {
-    const { rooms } = this.config();
-    if (label) return rooms[label] ?? null;
-    return Object.values(rooms)[0] ?? null;
+  /** The room agents join: MESH_ROOM, else the one picked with `mesh use`, else the first. */
+  currentLabel(): string | undefined {
+    const { rooms, current } = this.config();
+    return process.env.MESH_ROOM || (current && current in rooms ? current : Object.keys(rooms)[0]);
+  }
+
+  invite(label = this.currentLabel()): string | null {
+    return (label && this.config().rooms[label]) || null;
   }
 
   /** Owner-only on POSIX. On Windows the user profile's ACL applies. */
-  private write(name: string, value: unknown): void {
+  private write(name: string, value: unknown, keepExisting = false): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const file = join(this.dir, name);
     const temporary = `${file}.${process.pid}.tmp`;
     writeFileSync(temporary, JSON.stringify(value, null, 2), { mode: 0o600 });
-    renameSync(temporary, file);
+    if (keepExisting) {
+      try {
+        linkSync(temporary, file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      } finally {
+        rmSync(temporary);
+      }
+    } else {
+      renameSync(temporary, file);
+    }
     chmodSync(file, 0o600);
   }
 }

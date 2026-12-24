@@ -1,7 +1,7 @@
 /** One agent session's connection to a room. */
 import { assertSendable, cleanName } from "./guard";
 import {
-  AUTH_HEADER, authStatement, fromBase64Url, isEnvelope, isSealedMeta, LIMITS, messageStatement, metaStatement,
+  ackStatement, AUTH_HEADER, authStatement, fromBase64Url, isEnvelope, isSealedMeta, KEY_PATTERN, LIMITS, messageStatement, metaStatement,
   PEER_PATTERN, sign, toBase64Url, utf8, verify,
   type AuthHeader, type Bytes, type ClientFrame, type Envelope, type RelayFrame, type SealedMeta, type WirePeer,
 } from "./protocol";
@@ -48,6 +48,8 @@ export type Status = "connecting" | "online" | "offline";
 
 export interface ClientOptions {
   room: RoomKeys;
+  /** Where the relay is now. A relay behind a quick tunnel moves when it restarts. */
+  relay?(): string;
   device: Device;
   name: string;
   kind: string;
@@ -60,7 +62,26 @@ export interface ClientOptions {
   onStatus?(status: Status, reason?: string): void;
 }
 
+/**
+ * What this side says about the relay's answers. The relay's own words are
+ * never shown: they would reach the model without a signature or an approval.
+ */
+const RELAY_ERRORS: Record<string, string> = {
+  rate_limited: "This device is sending too fast. Wait a few seconds.",
+  unknown_peer: "That agent is no longer in the room.",
+  queue_full: "Too many messages are waiting to be read. Try again later.",
+};
+const REFUSALS: Record<number, string> = {
+  400: "the relay refused this machine: check that its clock is right and that the mesh is up to date",
+  401: "the relay does not know this room or invite",
+  410: "this mesh is out of date: update it, then restart the agent",
+  429: "too many connections from here; trying again shortly",
+  503: "the room is full",
+};
+const ROOM_ENDED = "the room was deleted";
+
 interface Pending {
+  to: string;
   /** The relay has stored it: from here on it can only be delivered or queued. */
   stored: boolean;
   resolve(state: SendResult["state"]): void;
@@ -72,9 +93,34 @@ interface Waiter {
   resolve(reply: Message): void;
 }
 
+async function newSessionKey(): Promise<{ key: CryptoKey; pub: string }> {
+  const pair = (await crypto.subtle.generateKey("X25519", false, ["deriveBits"])) as CryptoKeyPair;
+  return { key: pair.privateKey, pub: toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))) };
+}
+
+async function seal(key: CryptoKey, plain: Bytes): Promise<{ n: string; c: string }> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain);
+  return { n: toBase64Url(iv), c: toBase64Url(new Uint8Array(sealed)) };
+}
+
+async function open(key: CryptoKey, box: { n: string; c: string }): Promise<string | null> {
+  try {
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64Url(box.n) }, key, fromBase64Url(box.c));
+    return new TextDecoder().decode(plain);
+  } catch {
+    return null;
+  }
+}
+
+const KEYS_MAX = 1024;
+/** Far above an honest relay's largest frame, the list of everyone online. */
+const FRAME_MAX = 1024 * 1024;
+const BACKLOG_MAX = 1_000;
+/** How long the relay may take to say it stored a message. */
+const STORE_WAIT_MS = 10_000;
 const PING_MS = 30_000;
 const HELD_MAX = 100;
-const SEEN_MAX = 5_000;
 /** How long send() waits for the other side's acknowledgement before answering "queued". */
 const ACK_WAIT_MS = 4_000;
 
@@ -85,11 +131,18 @@ export class MeshClient {
   reason: string | undefined;
 
   private readonly session = crypto.getRandomValues(new Uint8Array(8)).toHex();
+  /** Lives only in this process: once it ends, its messages cannot be decrypted. */
+  private readonly sessionKey = newSessionKey();
+  /** Session keys of peers seen in this room, those that dropped off included. */
+  private readonly peerKeys = new Map<string, string>();
+  private readonly pairKeys = new Map<string, Promise<CryptoKey>>();
   private readonly roster = new Map<string, Peer>();
   private readonly pending = new Map<string, Pending>();
   private readonly waiters = new Map<string, Waiter>();
   private readonly held = new Map<string, Message>();
-  private readonly seen = new Set<string>();
+  /** Accepted messages by id, for as long as a copy of them would still be accepted. */
+  private readonly seen = new Map<string, number>();
+  private backlog = 0;
   private socket: WebSocket | null = null;
   private stopped = false;
   private attempts = 0;
@@ -143,12 +196,20 @@ export class MeshClient {
     const byId = this.roster.get(target);
     if (byId) return byId;
     const wanted = target.trim().toLowerCase();
+    // Approved devices first: a stranger can copy a name, but not get in its way.
     const exact = this.peers().filter((peer) => peer.name === wanted);
-    // "beta" for "beta-1f2e", but only among approved devices: a stranger must
-    // not receive messages by picking a familiar name.
-    const matches = exact.length ? exact : this.peers().filter((peer) => peer.name.slice(0, -5) === wanted && this.isTrusted(peer));
+    const approved = this.peers().filter((peer) => this.isTrusted(peer));
+    const matches = [
+      approved.filter((peer) => peer.name === wanted),
+      exact,
+      // "beta" for "beta-1f2e".
+      approved.filter((peer) => peer.name.slice(0, -5) === wanted),
+    ].find((found) => found.length > 0) ?? [];
     if (matches.length === 1) return matches[0]!;
     if (matches.length > 1) throw new Error(`Several agents are called "${target}". Use the peer id from mesh_peers.`);
+    if (this.peers().some((peer) => peer.name.slice(0, -5) === wanted)) {
+      throw new Error(`"${target}" is online, but its device is not approved here. Ask the user to run \`mesh trust\`.`);
+    }
     throw new Error(`No agent called "${target}" is online. Use mesh_peers to see who is.`);
   }
 
@@ -160,6 +221,12 @@ export class MeshClient {
     options.signal?.throwIfAborted();
     // A reply may go to a peer that just dropped off: the relay still knows it.
     const to = PEER_PATTERN.test(target) ? target : this.find(target).id;
+    const device = to.split(".")[0]!;
+    if (device !== this.options.device.pub && !this.options.isTrusted(device)) {
+      throw new Error(`Not sent: the device ${await fingerprint(device)} is not approved here. Ask the user to run \`mesh trust\`.`);
+    }
+    const peerKey = this.peerKeys.get(to);
+    if (!peerKey) throw new Error("That agent is not in the room. Use mesh_peers to see who is.");
     const id = crypto.getRandomValues(new Uint8Array(16)).toHex();
     const waitMs = options.waitMs ?? 0;
     const body = JSON.stringify({
@@ -169,11 +236,13 @@ export class MeshClient {
     });
     const { promise, resolve, reject } = Promise.withResolvers<SendResult["state"]>();
     const transmit = async () => {
-      const unsigned = { id, from: this.id, to, ts: Date.now(), ...(await this.seal(utf8(body))) };
+      const { pub } = await this.sessionKey;
+      const key = await this.pairKey(this.id, pub, to, peerKey);
+      const unsigned = { id, from: this.id, to, ts: Date.now(), k: pub, ...(await seal(key, utf8(body))) };
       const env: Envelope = { ...unsigned, s: await sign(this.options.device.key, messageStatement(this.options.room.id, unsigned)) };
       // The connection may have dropped meanwhile; nothing would answer then.
       if (this.socket?.readyState !== WebSocket.OPEN) throw new Error("The mesh connection dropped before the message was sent");
-      this.pending.set(id, { stored: false, resolve, reject });
+      this.pending.set(id, { to, stored: false, resolve, reject });
       this.push({ t: "send", env });
     };
 
@@ -181,13 +250,30 @@ export class MeshClient {
     const reply = waitMs > 0 ? this.waitForReply(id, to, waitMs, options.signal) : undefined;
     try {
       this.outbox = this.outbox.then(transmit).catch(reject);
-      const state = await promise;
+      const state = await this.settled(promise, options.signal);
       return { id, state, reply: await reply };
     } catch (error) {
       this.waiters.delete(id);
       throw error;
     } finally {
       this.pending.delete(id);
+    }
+  }
+
+  /** A relay that goes silent must not leave an agent's tool call hanging. */
+  private async settled<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+    const { promise, reject } = Promise.withResolvers<never>();
+    const timer = setTimeout(
+      () => reject(new Error("The relay did not confirm the message in time; it may not have arrived")),
+      STORE_WAIT_MS,
+    );
+    const onAbort = () => reject(new Error("Cancelled; the message may still arrive"));
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      return await Promise.race([work, promise]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -212,8 +298,9 @@ export class MeshClient {
     if (this.stopped) return;
     this.setStatus("connecting");
     const { room } = this.options;
-    const url = `${room.relay}/v1/rooms/${room.id}`;
+    let url = "";
     try {
+      url = `${this.options.relay?.() ?? room.relay}/v2/rooms/${room.id}`;
       const socket = new WebSocket(url.replace(/^http/, "ws"), {
         headers: { authorization: `Bearer ${room.access}`, [AUTH_HEADER]: await this.authHeader() },
       } as unknown as string[]);
@@ -229,14 +316,22 @@ export class MeshClient {
           this.lastPong = Date.now();
           return;
         }
-        this.work = this.work.then(() => this.handle(String(event.data))).catch(() => {
+        const data = String(event.data);
+        if (data.length > FRAME_MAX || this.backlog >= BACKLOG_MAX) {
+          if (this.socket === socket) this.drop("the relay sent more than it should");
+          return;
+        }
+        this.backlog++;
+        this.work = this.work
+          .then(() => this.handle(data))
           // A frame that cannot be handled must not stop the ones after it.
-        });
+          .catch(() => {})
+          .finally(() => void this.backlog--);
       };
-      socket.onclose = (event) => {
+      socket.onclose = () => {
         if (this.socket !== socket) return;
         this.socket = null;
-        void this.lost(url, opened ? event.reason : undefined);
+        void this.lost(url, opened ? "the connection closed" : undefined);
       };
     } catch (error) {
       void this.lost(url, error instanceof Error ? error.message : String(error));
@@ -264,7 +359,7 @@ export class MeshClient {
       }).catch(() => null);
       if (!response) why = "the relay cannot be reached";
       else if (response.status !== 426) {
-        why = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${response.status}`;
+        why = REFUSALS[response.status] ?? `the relay answered HTTP ${response.status}`;
         final = response.status === 401;
       }
     }
@@ -288,8 +383,9 @@ export class MeshClient {
 
   private async authHeader(): Promise<string> {
     const { device, room, kind, folder } = this.options;
-    const presence = { name: this.name, kind: cleanName(kind, 24), folder: cleanName(folder, 40) };
-    const sealed = await this.seal(utf8(JSON.stringify(presence)));
+    const { pub: key } = await this.sessionKey;
+    const presence = { name: this.name, kind: cleanName(kind, 24), folder: cleanName(folder, 40), key };
+    const sealed = await seal(room.box, utf8(JSON.stringify(presence)));
     const meta: SealedMeta = { ...sealed, s: await sign(device.key, metaStatement(room.id, this.id, sealed)) };
     const unsigned: Omit<AuthHeader, "sig"> = { pub: device.pub, session: this.session, ts: Date.now(), meta };
     return toBase64Url(utf8(JSON.stringify({ ...unsigned, sig: await sign(device.key, authStatement(room.id, unsigned)) })));
@@ -323,13 +419,21 @@ export class MeshClient {
         setTimeout(() => pending.resolve("queued"), ACK_WAIT_MS);
         return;
       }
-      case "acked":
-        this.pending.get(frame.id)?.resolve("delivered");
+      case "acked": {
+        const pending = this.pending.get(frame.id);
+        if (!pending || typeof frame.s !== "string") return;
+        // Signed by the recipient: the relay alone cannot claim a delivery.
+        const statement = ackStatement(this.options.room.id, frame.id, this.id, pending.to);
+        if (await verify(pending.to.split(".")[0]!, statement, frame.s)) pending.resolve("delivered");
         return;
+      }
       case "end":
-        return this.drop(frame.reason, true);
+        return this.drop(ROOM_ENDED, true);
       case "error":
-        if (frame.id) this.pending.get(frame.id)?.reject(new Error(frame.message));
+        if (!frame.id) return;
+        this.pending.get(frame.id)?.reject(new Error(
+          Object.hasOwn(RELAY_ERRORS, frame.code) ? RELAY_ERRORS[frame.code] : "The relay refused the message.",
+        ));
         return;
       case "msg":
         return this.receive(frame.env);
@@ -339,14 +443,17 @@ export class MeshClient {
   /** The relay is not trusted: everything it hands over is checked here. */
   private async receive(env: Envelope): Promise<void> {
     if (!isEnvelope(env) || env.to !== this.id) return;
-    if (this.seen.has(env.id)) return this.push({ t: "ack", id: env.id });
     if (this.held.has(env.id)) return;
     const device = env.from.split(".")[0]!;
     const { room } = this.options;
     const authentic = await verify(device, messageStatement(room.id, env), env.s);
-    const body = authentic ? await this.open(env.n, env.c) : null;
+    const body = authentic
+      ? await this.pairKey(env.from, env.k, this.id, (await this.sessionKey).pub).then((key) => open(key, env), () => null)
+      : null;
     // Forged, damaged, or far too old to be honest: clear it from the queue.
-    if (!body || Date.now() - env.ts > LIMITS.retainMs * 2) return this.push({ t: "ack", id: env.id });
+    if (!body || Date.now() - env.ts > LIMITS.acceptMs) return this.push({ t: "ack", id: env.id });
+    // Its acknowledgement was lost: repeat that, but not the message.
+    if (this.seen.has(env.id)) return this.acknowledge(env.id, env.from);
 
     const content = JSON.parse(body) as { text?: unknown; replyTo?: unknown; expectsReply?: unknown };
     if (typeof content.text !== "string") return this.push({ t: "ack", id: env.id });
@@ -361,16 +468,25 @@ export class MeshClient {
       expectsReply: content.expectsReply === true,
     };
     if (this.isTrusted(message.from)) return this.accept(message);
-    // Not acknowledged, so the sender sees "queued" and nothing is lost.
-    if (this.held.size >= HELD_MAX) return;
+    // Set aside, not acknowledged: the sender sees "queued".
+    this.push({ t: "hold", id: message.id });
+    if (this.held.size >= HELD_MAX) this.held.delete(this.held.keys().next().value!);
     this.held.set(message.id, message);
     this.guarded(() => this.options.onHeld?.(message.from));
   }
 
+  private async acknowledge(id: string, from: string): Promise<void> {
+    this.push({ t: "ack", id, s: await sign(this.options.device.key, ackStatement(this.options.room.id, id, from, this.id)) });
+  }
+
   private accept(message: Message): void {
-    this.seen.add(message.id);
-    if (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value!);
-    this.push({ t: "ack", id: message.id });
+    const now = Date.now();
+    for (const [id, at] of this.seen) {
+      if (now - at <= LIMITS.acceptMs + LIMITS.authSkewMs) break;
+      this.seen.delete(id);
+    }
+    this.seen.set(message.id, now);
+    void this.acknowledge(message.id, message.from.id);
     const waiter = message.replyTo ? this.waiters.get(message.replyTo) : undefined;
     // Only the agent that was asked can answer the question.
     if (waiter?.to === message.from.id) waiter.resolve(message);
@@ -391,9 +507,20 @@ export class MeshClient {
     if (!PEER_PATTERN.test(wire.id) || !isSealedMeta(wire.meta)) return null;
     const device = wire.id.split(".")[0]!;
     if (!(await verify(device, metaStatement(this.options.room.id, wire.id, wire.meta), wire.meta.s))) return null;
-    const body = await this.open(wire.meta.n, wire.meta.c);
+    const body = await open(this.options.room.box, wire.meta);
     if (!body) return null;
-    const meta = JSON.parse(body) as { name?: unknown; kind?: unknown; folder?: unknown };
+    const meta = JSON.parse(body) as { name?: unknown; kind?: unknown; folder?: unknown; key?: unknown };
+    if (typeof meta.key !== "string" || !KEY_PATTERN.test(meta.key)) return null;
+    if (this.peerKeys.size >= KEYS_MAX) {
+      // The oldest that is not online.
+      for (const id of this.peerKeys.keys()) {
+        if (this.roster.has(id)) continue;
+        this.peerKeys.delete(id);
+        break;
+      }
+    }
+    this.peerKeys.delete(wire.id); // Moves it to the end: the oldest goes first.
+    this.peerKeys.set(wire.id, meta.key);
     return {
       id: wire.id,
       device,
@@ -406,19 +533,30 @@ export class MeshClient {
 
   // ---------------------------------------------------------------- helpers
 
-  private async seal(plain: Bytes): Promise<{ n: string; c: string }> {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, this.options.room.box, plain);
-    return { n: toBase64Url(iv), c: toBase64Url(new Uint8Array(sealed)) };
+  /**
+   * The key for messages in one direction between two sessions. It takes both
+   * a session's private key and the room secret, so neither the relay nor
+   * another member of the room can derive it.
+   */
+  private pairKey(from: string, fromKey: string, to: string, toKey: string): Promise<CryptoKey> {
+    const info = JSON.stringify([from, fromKey, to, toKey]);
+    let key = this.pairKeys.get(info);
+    if (!key) {
+      key = this.derivePairKey(info, from === this.id ? toKey : fromKey);
+      key.catch(() => this.pairKeys.delete(info));
+      if (this.pairKeys.size >= KEYS_MAX) this.pairKeys.delete(this.pairKeys.keys().next().value!);
+      this.pairKeys.set(info, key);
+    }
+    return key;
   }
 
-  private async open(n: string, c: string): Promise<string | null> {
-    try {
-      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64Url(n) }, this.options.room.box, fromBase64Url(c));
-      return new TextDecoder().decode(plain);
-    } catch {
-      return null;
-    }
+  private async derivePairKey(info: string, theirs: string): Promise<CryptoKey> {
+    const { key } = await this.sessionKey;
+    const peer = await crypto.subtle.importKey("raw", fromBase64Url(theirs), "X25519", false, []);
+    const shared = await crypto.subtle.deriveBits({ name: "X25519", public: peer }, key, 256);
+    const root = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    const params = { name: "HKDF", hash: "SHA-256", salt: this.options.room.salt, info: utf8(info) };
+    return crypto.subtle.deriveKey(params, root, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   }
 
   private push(frame: ClientFrame): void {

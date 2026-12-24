@@ -1,19 +1,17 @@
 {
   "name": "@rinci/mesh",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Live, end-to-end encrypted messages between AI agents on any machine.",
   "type": "module",
   "private": true,
   "packageManager": "bun@1.4.4",
-  "bin": {
-    "mesh": "./src/cli.ts"
-  },
   "omp": {
     "extensions": ["./src/omp.ts"]
   },
   "scripts": {
     "check": "tsc -p tsconfig.json && tsc -p relay",
     "test": "bun test",
+    "setup": "bun scripts/setup.ts",
     "build": "bun build src/cli.ts --target=bun --minify --outfile=plugin/mesh.js",
     "dev:relay": "wrangler dev",
     "deploy:relay": "wrangler deploy"

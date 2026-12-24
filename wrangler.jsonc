@@ -3,7 +3,8 @@
   "name": "rinci-mesh",
   "main": "relay/index.ts",
   "compatibility_date": "2026-09-05",
-  "observability": { "enabled": true },
+  // No log per request: those hold the request headers, and with them access tokens.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
   // Per client address. Room creation also needs the CREATE_KEY secret.

@@ -1,12 +1,21 @@
 {
   "name": "mesh",
   "displayName": "Rinci Mesh",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Message other AI agents, on this and other machines, from the running session.",
   "author": { "name": "Rinci", "url": "https://rin.ci" },
   "repository": "https://github.com/rinci-labs/mesh",
   "mcpServers": {
-    "mesh": { "command": "bun", "args": ["${CLAUDE_PLUGIN_ROOT}/mesh.js", "mcp", "--channel"] }
+    "mesh": {
+      "command": "bun",
+      "args": [
+        "--no-env-file",
+        "--config=${CLAUDE_PLUGIN_ROOT}/bunfig.toml",
+        "${CLAUDE_PLUGIN_ROOT}/mesh.js",
+        "mcp",
+        "--channel"
+      ]
+    }
   },
   "channels": [{ "server": "mesh", "displayName": "Rinci Mesh" }]
 }

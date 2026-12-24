@@ -8,17 +8,25 @@ export const LIMITS = {
   textBytes: 32 * 1024,
   /** One WebSocket frame or auth header. */
   frameBytes: 64 * 1024,
-  peersOnline: 64,
-  peersKnown: 256,
+  peersOnline: 128,
+  peersKnown: 512,
   queuedPerPeer: 100,
   queuedPerRoom: 2_000,
+  /** What one device may take of the above, over all its sessions. */
+  onlinePerDevice: 48,
+  knownPerDevice: 128,
+  queuedPerDevice: 500,
+  /** Messages set aside for a recipient that has not approved the sender. The oldest make way. */
+  heldPerPeer: 50,
   /** How long the relay keeps an unacknowledged message or a disconnected peer. */
   retainMs: 24 * 3600_000,
   /** Accepted difference between a connecting client's clock and the relay's. */
   authSkewMs: 2 * 60_000,
-  /** Messages one connection may send: a burst, refilled per second. */
-  sendBurst: 30,
-  sendPerSecond: 1,
+  /** How old a message may be on arrival: what the relay keeps, and some slack. */
+  acceptMs: 25 * 3600_000,
+  /** Messages one device may send: a burst, refilled per second. */
+  sendBurst: 40,
+  sendPerSecond: 2,
 } as const;
 
 export type Bytes = Uint8Array<ArrayBuffer>;
@@ -42,6 +50,8 @@ export interface Envelope {
   from: string;
   to: string;
   ts: number;
+  /** The sender's session key, public part (X25519). */
+  k: string;
   n: string;
   c: string;
   s: string;
@@ -55,7 +65,13 @@ export interface AuthHeader {
   sig: string;
 }
 
-export type ClientFrame = { t: "send"; env: Envelope } | { t: "ack"; id: string } | { t: "bye" };
+export type ClientFrame =
+  | { t: "send"; env: Envelope }
+  /** Takes a message off the queue. `s` proves to the sender that the recipient has it. */
+  | { t: "ack"; id: string; s?: string }
+  /** Sets a message from an unapproved device aside, so it does not take up the queue. */
+  | { t: "hold"; id: string }
+  | { t: "bye" };
 
 export type RelayFrame =
   | { t: "ready"; peers: WirePeer[] }
@@ -63,7 +79,7 @@ export type RelayFrame =
   | { t: "leave"; id: string }
   | { t: "msg"; env: Envelope }
   | { t: "sent"; id: string }
-  | { t: "acked"; id: string }
+  | { t: "acked"; id: string; s?: string }
   /** The room was deleted. Sent ahead of the close, whose event may never come. */
   | { t: "end"; reason: string }
   | { t: "error"; id?: string; code: string; message: string };
@@ -104,20 +120,27 @@ export async function sha256(text: string): Promise<Bytes> {
  * signature made for one kind of statement never passes as another; JSON
  * keeps field boundaries unambiguous.
  */
-export type Statement = readonly ["auth" | "meta" | "msg", ...(string | number)[]];
+export type Statement = readonly ["auth" | "meta" | "msg" | "ack", ...(string | number)[]];
 
 function statementBytes(statement: Statement): Bytes {
-  return utf8(JSON.stringify(["rinci-mesh/1", ...statement]));
+  return utf8(JSON.stringify(["rinci-mesh/2", ...statement]));
 }
 
 export async function sign(key: CryptoKey, statement: Statement): Promise<string> {
   return toBase64Url(new Uint8Array(await crypto.subtle.sign("Ed25519", key, statementBytes(statement))));
 }
 
+const verifiers = new Map<string, CryptoKey>();
+
 /** False for a bad signature and for malformed input alike. */
 export async function verify(pub: string, statement: Statement, signature: string): Promise<boolean> {
   try {
-    const key = await crypto.subtle.importKey("raw", fromBase64Url(pub), "Ed25519", false, ["verify"]);
+    let key = verifiers.get(pub);
+    if (!key) {
+      key = await crypto.subtle.importKey("raw", fromBase64Url(pub), "Ed25519", false, ["verify"]);
+      if (verifiers.size >= 256) verifiers.clear();
+      verifiers.set(pub, key);
+    }
     return await crypto.subtle.verify("Ed25519", key, fromBase64Url(signature), statementBytes(statement));
   } catch {
     return false;
@@ -133,8 +156,11 @@ export const metaStatement = (room: string, peerId: string, meta: { n: string; c
 ];
 
 export const messageStatement = (room: string, env: Omit<Envelope, "s">): Statement => [
-  "msg", room, env.id, env.from, env.to, env.ts, env.n, env.c,
+  "msg", room, env.id, env.from, env.to, env.ts, env.k, env.n, env.c,
 ];
+
+/** Signed by the recipient. */
+export const ackStatement = (room: string, id: string, from: string, to: string): Statement => ["ack", room, id, from, to];
 
 const isString = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= max;
@@ -152,6 +178,7 @@ export function isEnvelope(value: unknown): value is Envelope {
     && isString(env.from, 60) && PEER_PATTERN.test(env.from)
     && isString(env.to, 60) && PEER_PATTERN.test(env.to)
     && Number.isSafeInteger(env.ts)
+    && isString(env.k, 43) && KEY_PATTERN.test(env.k)
     && isString(env.n, 16) && isString(env.c, LIMITS.frameBytes) && isString(env.s, 86);
 }
 

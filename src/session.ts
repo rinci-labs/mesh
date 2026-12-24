@@ -2,7 +2,7 @@
 import { basename } from "node:path";
 import { MeshClient, type Message } from "./client";
 import { renderMessage, WakeBudget } from "./guard";
-import { openInvite, Store } from "./store";
+import { dropProjectOverrides, openInvite, readInvite, Store } from "./store";
 
 export interface SessionOptions {
   kind: string;
@@ -47,14 +47,23 @@ export class MeshSession {
 
   /** Null when this machine has not joined a room or the folder is excluded. */
   static async open(options: SessionOptions): Promise<MeshSession | null> {
+    dropProjectOverrides([process.cwd(), options.cwd]);
     const store = options.store ?? new Store();
-    const invite = store.invite();
+    const label = store.currentLabel();
+    const invite = store.invite(label);
     if (!invite || store.isExcluded(options.cwd)) return null;
+    const { relay, secret } = readInvite(invite);
     const [room, device] = await Promise.all([openInvite(invite), store.device()]);
     const folder = basename(options.cwd) || "root";
     const session = new MeshSession(
       (self) => new MeshClient({
         room,
+        // The same room may have moved to a new address since this agent started.
+        relay() {
+          const now = store.invite(label);
+          const read = now ? readInvite(now) : null;
+          return read?.secret === secret ? read.relay : relay;
+        },
         device,
         name: process.env.MESH_NAME || `${options.kind}-${folder}`,
         kind: options.kind,
@@ -117,7 +126,7 @@ export class MeshSession {
     const text = renderMessage(message);
     this.recent.push(text);
     if (this.recent.length > RECENT_MAX) this.recent.shift();
-    const wake = this.budget.take(message.from.id);
+    const wake = this.budget.take(message.from.id, message.from.device);
     if (!wake) this.options.notify(`Mesh: many messages from ${message.from.name}; they no longer start turns for a while.`);
     if (this.options.deliver(text, wake)) return;
     this.inbox.set(message.id, text);

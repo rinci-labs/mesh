@@ -1,0 +1,2 @@
+# Empty on purpose. The plugins start Bun with this file, because without one Bun
+# reads bunfig.toml from the folder the agent runs in, and that file can run code.
