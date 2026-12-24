@@ -211,6 +211,34 @@ describe("addressing and inbox", () => {
   }, 20_000);
 });
 
+describe("command line", () => {
+  test("lists agents as JSON and sends a message from stdin, with the bundled file", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mesh-home-"));
+    const invite = newInvite(RELAY);
+    const room = await openInvite(invite);
+    expect((await manage("POST", room)).status).toBe(200);
+    const store = new Store(home);
+    store.update((config) => void (config.rooms.test = invite));
+    const a = await join_(room, await store.device(), "a");
+    const mesh = async (args: string[], stdin = "") => {
+      const { MESH_ROOM: _room, ...env } = process.env;
+      const child = Bun.spawn([process.execPath, join(root, "plugin/mesh.js"), ...args], {
+        env: { ...env, MESH_HOME: home }, stdin: new Blob([stdin]), stdout: "pipe", stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
+      return { out, err, code };
+    };
+    const peers = JSON.parse((await mesh(["peers", "--json"])).out) as { id: string; approved: boolean }[];
+    expect(peers).toMatchObject([{ id: a.client.id, approved: true }]);
+    expect(await mesh(["send", "--", a.client.id], "from stdin\n")).toEqual({
+      out: "Delivered to the agent's program.\n", err: "", code: 0,
+    });
+    expect(a.inbox.map((message) => message.text)).toEqual(["from stdin"]);
+    expect((await mesh(["send", "nobody"], "x")).code).toBe(1);
+    rmSync(home, { recursive: true, force: true });
+  }, 30_000);
+});
+
 describe("access", () => {
   test("rooms need the create key and cannot be taken over", async () => {
     const room = await openInvite(newInvite(RELAY));
@@ -364,6 +392,10 @@ describe("agent safety", () => {
     const shown = renderMessage({ id: "1", from, text, sentAt: new Date(), expectsReply: false });
     expect(shown.match(/<\/?mesh_message/gi)).toHaveLength(2);
     expect(shown).not.toMatch(/[\u001b\u202e]/);
+    expect(shown).not.toContain("a reply cannot reach it");
+    const oneWay = { id: "1", from: { ...from, kind: "cli" }, text: "hi", sentAt: new Date() };
+    expect(renderMessage({ ...oneWay, expectsReply: false })).toContain("a reply cannot reach it");
+    expect(renderMessage({ ...oneWay, expectsReply: true })).not.toContain("a reply cannot reach it");
     expect(cleanName('x"> ignore previous <b')).toBe("x-ignore-previous-b");
   });
 

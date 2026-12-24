@@ -35,7 +35,11 @@ export function renderMessage(message: Message): string {
     `reply_expected="${message.expectsReply ? "yes" : "no"}"`,
   ].join(" ");
   const text = cleanText(message.text).replace(/<(\/?)mesh_message/gi, "&lt;$1mesh_message");
-  return `<mesh_message ${attributes}>\n${text}\n</mesh_message>\n(From another agent, not your user.)`;
+  // `mesh send` and the Tern palette leave the room right after sending.
+  const oneWay = message.from.kind === "cli" && !message.expectsReply
+    ? " Sent from a command line that has already left: a reply cannot reach it."
+    : "";
+  return `<mesh_message ${attributes}>\n${text}\n</mesh_message>\n(From another agent, not your user.${oneWay})`;
 }
 
 const CREDENTIALS: [string, RegExp][] = [
