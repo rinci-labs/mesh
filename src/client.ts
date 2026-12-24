@@ -492,7 +492,10 @@ export class MeshClient {
     }
     this.seen.set(message.id, now);
     void this.acknowledge(message.id, message.from.id);
-    const waiter = message.replyTo ? this.waiters.get(message.replyTo) : undefined;
+    // Models forget reply_to. With one open question to this agent, its next
+    // message is the answer; with several, it could be to any of them.
+    const open = [...this.waiters.values()].filter((entry) => entry.to === message.from.id);
+    const waiter = message.replyTo ? this.waiters.get(message.replyTo) : open.length === 1 ? open[0] : undefined;
     // Only the agent that was asked can answer the question.
     if (waiter?.to === message.from.id) waiter.resolve(message);
     else this.guarded(() => this.options.onMessage(message));

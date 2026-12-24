@@ -138,6 +138,22 @@ describe.each(RELAYS)("messages, with the relay %s", (_name, newRoom) => {
     expect(a.inbox).toHaveLength(0);
   }, 20_000);
 
+  test("an answer that forgets reply_to still counts, unless it could answer two questions", async () => {
+    const room = await newRoom();
+    const a = await join_(room, await device(), "a");
+    const b = await join_(room, await device(), "b");
+    await until(() => a.client.peers().length === 1);
+    const one = a.client.send(b.client.id, "one?", { waitMs: 5_000 });
+    await until(() => b.inbox.length === 1);
+    await b.client.send(a.client.id, "answer");
+    expect((await one).reply?.text).toBe("answer");
+    const two = [a.client.send(b.client.id, "two?", { waitMs: 1_500 }), a.client.send(b.client.id, "three?", { waitMs: 1_500 })];
+    await until(() => b.inbox.length === 3);
+    await b.client.send(a.client.id, "to which?");
+    expect((await Promise.all(two)).map((result) => result.reply)).toEqual([undefined, undefined]);
+    expect(a.inbox.map((message) => message.text)).toEqual(["to which?"]);
+  }, 20_000);
+
   test("messages sent during a dropped connection arrive once, in order", async () => {
     const room = await newRoom();
     const a = await join_(room, await device(), "a");
