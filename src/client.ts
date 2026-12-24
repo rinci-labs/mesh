@@ -98,6 +98,8 @@ export class MeshClient {
   private readonly timers: NodeJS.Timeout[] = [];
   /** Frames are handled one at a time: decrypting must not reorder them. */
   private work: Promise<void> = Promise.resolve();
+  /** The same for sending: messages leave in the order send() was called. */
+  private outbox: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: ClientOptions) {
     this.id = `${options.device.pub}.${this.session}`;
@@ -165,16 +167,20 @@ export class MeshClient {
       ...(options.replyTo ? { replyTo: options.replyTo } : {}),
       expectsReply: options.expectsReply ?? waitMs > 0,
     });
-    const sealed = await this.seal(utf8(body));
-    const unsigned = { id, from: this.id, to, ts: Date.now(), ...sealed };
-    const env: Envelope = { ...unsigned, s: await sign(this.options.device.key, messageStatement(this.options.room.id, unsigned)) };
+    const { promise, resolve, reject } = Promise.withResolvers<SendResult["state"]>();
+    const transmit = async () => {
+      const unsigned = { id, from: this.id, to, ts: Date.now(), ...(await this.seal(utf8(body))) };
+      const env: Envelope = { ...unsigned, s: await sign(this.options.device.key, messageStatement(this.options.room.id, unsigned)) };
+      // The connection may have dropped meanwhile; nothing would answer then.
+      if (this.socket?.readyState !== WebSocket.OPEN) throw new Error("The mesh connection dropped before the message was sent");
+      this.pending.set(id, { stored: false, resolve, reject });
+      this.push({ t: "send", env });
+    };
 
     // Registered before sending: a fast peer can answer before the ack is handled.
     const reply = waitMs > 0 ? this.waitForReply(id, to, waitMs, options.signal) : undefined;
     try {
-      const { promise, resolve, reject } = Promise.withResolvers<SendResult["state"]>();
-      this.pending.set(id, { stored: false, resolve, reject });
-      this.push({ t: "send", env });
+      this.outbox = this.outbox.then(transmit).catch(reject);
       const state = await promise;
       return { id, state, reply: await reply };
     } catch (error) {
