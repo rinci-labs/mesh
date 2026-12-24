@@ -31,7 +31,8 @@ export const MAX_WAIT_SECONDS = 50;
 const RECENT_MAX = 50;
 const INBOX_MAX = 200;
 
-export const NOT_JOINED = "This machine has not joined a mesh room. Ask the user to run `mesh join` in a terminal.";
+export const NOT_JOINED =
+  "This session is not in a mesh room: the machine has not joined one (`mesh join`), or the user excluded this folder (`mesh exclude`). Tell the user; do not change it yourself.";
 
 export class MeshSession {
   readonly client: MeshClient;
@@ -44,11 +45,11 @@ export class MeshSession {
     this.client = client(this);
   }
 
-  /** Null when this machine has not joined a room. */
+  /** Null when this machine has not joined a room or the folder is excluded. */
   static async open(options: SessionOptions): Promise<MeshSession | null> {
     const store = options.store ?? new Store();
     const invite = store.invite();
-    if (!invite) return null;
+    if (!invite || store.isExcluded(options.cwd)) return null;
     const [room, device] = await Promise.all([openInvite(invite), store.device()]);
     const folder = basename(options.cwd) || "root";
     const session = new MeshSession(

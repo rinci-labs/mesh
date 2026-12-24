@@ -78,7 +78,10 @@ export default function mesh(pi: ExtensionAPI) {
   pi.registerCommand("mesh", {
     description: "Show who is online in the mesh",
     handler: async (_args, ctx) => {
-      ctx.ui.notify(session ? session.peers() : "Not in a mesh room. Run `mesh join` in a terminal, then restart omp.", "info");
+      ctx.ui.notify(
+        session ? session.peers() : "Not in a mesh room: run `mesh join`, or `mesh include` if this folder is excluded, then restart omp.",
+        "info",
+      );
     },
   });
 }

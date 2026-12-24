@@ -1,12 +1,12 @@
 /** Real clients against the real relay, run locally by wrangler. */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MeshClient, type ClientOptions, type Message } from "../src/client";
 import { assertSendable, cleanName, renderMessage, WakeBudget } from "../src/guard";
 import { MeshSession } from "../src/session";
-import { newDevice, newInvite, normalizeRelay, openInvite, Store, type Device, type RoomKeys } from "../src/store";
+import { folderKey, newDevice, newInvite, normalizeRelay, openInvite, Store, type Device, type RoomKeys } from "../src/store";
 
 const PORT = 18_787;
 const RELAY = `http://127.0.0.1:${PORT}`;
@@ -108,11 +108,22 @@ describe("messages", () => {
     await until(() => a.client.peers().length === 1);
     inside(b.client).socket!.close();
     await until(() => a.client.peers().length === 0);
-    await Promise.all(["1", "2", "3"].map((text) => a.client.send(b.client.id, text)));
-    await until(() => b.inbox.length >= 3);
+    const texts = Array.from({ length: 20 }, (_, i) => String(i));
+    await Promise.all(texts.map((text) => a.client.send(b.client.id, text)));
+    await until(() => b.inbox.length >= texts.length);
     await Bun.sleep(200);
-    expect(b.inbox.map((message) => message.text)).toEqual(["1", "2", "3"]);
+    expect(b.inbox.map((message) => message.text)).toEqual(texts);
   }, 30_000);
+
+  test("sending while the connection drops fails instead of hanging", async () => {
+    const room = await newRoom();
+    const a = await join_(room, await device(), "a");
+    const b = await join_(room, await device(), "b");
+    await until(() => a.client.peers().length === 1);
+    const sending = a.client.send(b.client.id, "x");
+    inside(a.client).socket!.close();
+    await expect(sending).rejects.toThrow("dropped before the message was sent");
+  }, 20_000);
 
   test("a stopped agent leaves and can no longer be messaged", async () => {
     const room = await newRoom();
@@ -152,6 +163,25 @@ describe("addressing and inbox", () => {
     await until(() => a.client.peers().length === 3);
     expect(() => a.client.find("beta")).toThrow("Several agents");
   }, 20_000);
+
+  test("agents in an excluded folder never join, whatever the spelling; its neighbours do", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mesh-home-"));
+    const [work, inner, neighbour] = ["work", "work/client/app", "work-notes"].map((name) => join(home, name));
+    for (const folder of [inner!, neighbour!]) mkdirSync(folder, { recursive: true });
+    const store = new Store(home);
+    store.update((config) => {
+      config.rooms.test = newInvite(RELAY);
+      config.excluded.push(folderKey(join(work!, "..", "work")));
+    });
+    const options = { kind: "test", store, notify() {}, deliver: () => true };
+    expect(await MeshSession.open({ ...options, cwd: work! })).toBeNull();
+    expect(await MeshSession.open({ ...options, cwd: inner! })).toBeNull();
+    if (process.platform === "win32") expect(await MeshSession.open({ ...options, cwd: inner!.toUpperCase() })).toBeNull();
+    const session = await MeshSession.open({ ...options, cwd: neighbour! });
+    expect(session).not.toBeNull();
+    session!.stop();
+    rmSync(home, { recursive: true, force: true });
+  });
 
   test("a push that may have been lost stays in the inbox until read or answered", async () => {
     const home = mkdtempSync(join(tmpdir(), "mesh-home-"));

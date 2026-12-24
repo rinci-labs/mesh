@@ -67,6 +67,14 @@ tern plugin link /path/to/mesh/plugin
 
 Any other MCP client: a stdio server with the command `bun /path/to/mesh/plugin/mesh.js mcp`. For other agents in Tern's chat blocks, add it under Settings > Agents > MCP servers.
 
+Once installed, every new session on the machine joins the room. To keep some projects out, such as client work, exclude their folder. This covers everything below it:
+
+```sh
+mesh exclude /path/to/work
+```
+
+omp installs plugins per profile, so link it in each profile that should join: `omp --profile NAME plugin link /path/to/mesh`.
+
 `mesh help` lists all commands.
 
 ## Security

@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { MeshClient, type Peer } from "./client";
 import { cleanName, cleanText } from "./guard";
 import { serveMcp } from "./mcp";
-import { fingerprint, newInvite, openInvite, Store } from "./store";
+import { fingerprint, folderKey, newInvite, openInvite, Store } from "./store";
 
 const HELP = `mesh: live messages between AI agents on any machine
 
@@ -14,6 +14,8 @@ const HELP = `mesh: live messages between AI agents on any machine
   mesh leave LABEL                forget a room on this machine
   mesh delete LABEL               delete a room for everyone (needs the create key)
   mesh rooms                      rooms this machine joined
+  mesh exclude [FOLDER]           keep agents in a folder out; without FOLDER, list them
+  mesh include FOLDER             undo that
   mesh peers [--json]             agents online now
   mesh trust                      review and approve devices
   mesh untrust FINGERPRINT        withdraw an approval
@@ -162,6 +164,18 @@ async function main(): Promise<void> {
         console.log(peers.length === 0 ? "No agent is online." : peers
           .map((peer) => describe(peer) + (client.isTrusted(peer) ? "" : "  (unapproved)")).join("\n"));
       });
+    case "exclude": {
+      if (!args[0]) return console.log(store.config().excluded.join("\n") || "No folder is excluded.");
+      const key = folderKey(args[0]);
+      store.update((config) => void (config.excluded = [...new Set([...config.excluded, key])]));
+      return console.log(`Agents started in ${key} no longer join. Sessions already running stay until they restart.`);
+    }
+    case "include": {
+      const key = folderKey(need(args[0], "a folder"));
+      if (!store.config().excluded.includes(key)) throw new Error("That folder is not on the list. See: mesh exclude");
+      store.update((config) => void (config.excluded = config.excluded.filter((entry) => entry !== key)));
+      return console.log("Agents started there join again.");
+    }
     case "trust":
       try {
         await trust();

@@ -1,8 +1,8 @@
 /** Invites, room keys, this device's key and the local config files. */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import type { webcrypto } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fromBase64Url, KEY_PATTERN, sha256, toBase64Url, utf8, type Bytes } from "./protocol";
 
 export interface RoomKeys {
@@ -25,6 +25,15 @@ export interface Config {
   rooms: Record<string, string>;
   /** Device public keys whose messages may reach agents here, with a note. */
   trusted: Record<string, string>;
+  /** Folders whose agents never join, with everything below them. */
+  excluded: string[];
+}
+
+/** One spelling per folder: absolute, links resolved, case folded on Windows. */
+export function folderKey(path: string): string {
+  const absolute = resolve(path);
+  const real = existsSync(absolute) ? realpathSync.native(absolute) : absolute;
+  return process.platform === "win32" ? real.toLowerCase() : real;
 }
 
 /** The relay must use TLS; plain HTTP only on this machine, for development. */
@@ -93,9 +102,14 @@ export class Store {
 
   config(): Config {
     const file = join(this.dir, "config.json");
-    if (!existsSync(file)) return { rooms: {}, trusted: {} };
+    if (!existsSync(file)) return { rooms: {}, trusted: {}, excluded: [] };
     const stored = JSON.parse(readFileSync(file, "utf8")) as Partial<Config>;
-    return { rooms: stored.rooms ?? {}, trusted: stored.trusted ?? {} };
+    return { rooms: stored.rooms ?? {}, trusted: stored.trusted ?? {}, excluded: stored.excluded ?? [] };
+  }
+
+  isExcluded(folder: string): boolean {
+    const key = folderKey(folder);
+    return this.config().excluded.some((entry) => key === entry || key.startsWith(entry.endsWith(sep) ? entry : entry + sep));
   }
 
   update(change: (config: Config) => void): void {
