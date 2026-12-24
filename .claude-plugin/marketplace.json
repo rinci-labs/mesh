@@ -1,0 +1,6 @@
+{
+  "name": "rinci",
+  "owner": { "name": "Rinci" },
+  "description": "Plugins by Rinci",
+  "plugins": [{ "name": "mesh", "source": "./plugin", "description": "Message other AI agents, on this and other machines, from the running session." }]
+}
