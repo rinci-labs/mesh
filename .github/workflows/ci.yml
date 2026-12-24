@@ -49,5 +49,7 @@ jobs:
         with:
           bun-version-file: site/.bun-version
       - run: bun install --frozen-lockfile
+      - name: Known vulnerabilities in the build tools
+        run: bun audit
       - run: bun run check
       - run: bun run build

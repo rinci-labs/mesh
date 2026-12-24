@@ -299,6 +299,11 @@ describe("the relay on this machine", () => {
     const networks = [{ name: "Tailscale", address: "100.101.1.2" }, { name: "work", address: "10.0.0.5" }, { name: "work", address: "10.9.0.5" }];
     expect(findNetwork("tailscale", networks).address).toBe("100.101.1.2");
     expect(findNetwork("10.9.0.5", networks).name).toBe("work");
+    const linux = [{ name: "tailscale0", address: "100.64.0.1" }, { name: "wg0", address: "10.0.0.5" }, { name: "wg1", address: "10.9.0.5" }];
+    expect(findNetwork("Tailscale", linux).address).toBe("100.64.0.1");
+    expect(findNetwork("wg1", linux).address).toBe("10.9.0.5");
+    expect(() => findNetwork("wg", linux)).toThrow("several addresses");
+    expect(() => findNetwork("tail", linux)).toThrow("not on a network");
     expect(() => findNetwork("work", networks)).toThrow("several addresses");
     expect(() => findNetwork("vpn", networks)).toThrow("10.0.0.5  work");
     expect(() => findNetwork("vpn", [])).toThrow("Is the VPN connected?");

@@ -38,7 +38,10 @@ export function privateNetworks(): Network[] {
 
 /** By name, such as "tailscale", or by address. Never guesses: a wrong network can be somebody else's. */
 export function findNetwork(wanted: string, networks = privateNetworks()): Network {
-  const matches = networks.filter(({ name, address }) => name.toLowerCase() === wanted.toLowerCase() || address === wanted);
+  const name = wanted.toLowerCase();
+  let matches = networks.filter((network) => network.name.toLowerCase() === name || network.address === wanted);
+  // Linux numbers them: tailscale0, wg0.
+  if (!matches.length) matches = networks.filter((network) => network.name.toLowerCase().replace(/\d+$/, "") === name);
   if (matches.length === 1) return matches[0]!;
   const list = networks.map(({ name, address }) => `  ${address}  ${name}`).join("\n");
   throw new Error(
