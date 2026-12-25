@@ -10,8 +10,6 @@ local SETTLE_S = 10
 -- A chat comes within a second or two, or its program does not send it.
 local CHAT_S = 6
 local STALE_S = 60
--- Below this many columns the list and the chat take turns.
-local NARROW = 90
 
 type Limit = { label: string, used: number, resetsAt: number? }
 type Usage = { model: string, tokens: number?, window: number?, cost: number?, account: string?, limits: { Limit } }
@@ -364,6 +362,17 @@ local function edit(draft: Draft, key: any): boolean
 	return true
 end
 
+-- A chat opens at its newest message. Only once it is drawn: until then there is
+-- nothing to scroll.
+local function to_end(state: State, cx: any)
+	local id = state.open
+	tern.timer(100, function()
+		if id and id == state.open and running(cx.pane) then
+			cx:frame({ { "scroll", "main.split.chat.log-" .. string.gsub(id, "%.", "~"), "end" } })
+		end
+	end)
+end
+
 -- Runs `mesh watch` for as long as the pane is there.
 local function connect(state: State, cx: any)
 	if not running(cx.pane) then
@@ -423,6 +432,9 @@ local function connect(state: State, cx: any)
 						break
 					end
 				elseif data.chat and data.chat.id == state.open then
+					if not state.chat then
+						to_end(state, cx)
+					end
 					state.chat = data.chat
 					settle(state)
 				elseif data.detail and data.detail.id == state.open then
@@ -430,6 +442,9 @@ local function connect(state: State, cx: any)
 				elseif data.changed and data.changed.id == state.open then
 					notify(state, cx, data.changed)
 				elseif data.read and data.read.id == state.open then
+					if not state.chat then
+						to_end(state, cx)
+					end
 					state.chat = data.read
 				end
 				cx:render()
@@ -612,13 +627,13 @@ local function composer(state: State, agent: Agent, online: boolean): any
 				style = "ring", value = math.min(1, used), thresholds = { warn = WARN, bad = BAD },
 				title = thousands(usage.tokens) .. " of " .. thousands(window) .. " tokens",
 			}))
-			table.insert(right, one_line({ span(math.floor(used * 100 + 0.5) .. "% context", "muted") }))
+			table.insert(right, ui.node("text", { key = "used", spans = { span(math.floor(used * 100 + 0.5) .. "% context", "muted") }, wrap = "none", lines = 1 }))
 		else
 			table.insert(right, one_line({ span(thousands(usage.tokens) .. " in context", "muted") }))
 		end
 	end
 	if usage and usage.cost and usage.cost >= 0.005 then
-		table.insert(right, one_line({ span(string.format("$%.2f", usage.cost), "muted") }))
+		table.insert(right, ui.node("text", { key = "cost", spans = { span(string.format("$%.2f", usage.cost), "muted") }, wrap = "none", lines = 1 }))
 	end
 	table.insert(right, ui.node("button", {
 		key = "send", icon = "arrow-up", variant = "primary", size = "sm", title = "Send (Enter)",
@@ -630,14 +645,19 @@ local function composer(state: State, agent: Agent, online: boolean): any
 			placeholder = if online then "Write to this agent" else "This agent is offline", readonly = not online,
 		}),
 		ui.node("row", { key = "bar", justify = "between", align = "center" }, {
-			ui.node("row", { align = "center", gap = "xs" }, left), ui.node("row", { align = "center", gap = "sm" }, right),
+			ui.node("row", { key = "left", align = "center", gap = "xs", shrink = 1 }, left), ui.node("row", { key = "right", align = "center", gap = "sm" }, right),
 		}),
 	})
 end
 
 -- Where it runs: the folder, and the device when it is another one.
 local function place(folder: string?, device: string): string
-	return (folder or "") .. (if device == "this device" then "" else " · " .. device)
+	if device == "this device" then
+		return folder or ""
+	end
+	-- "device laptop 2fd6-c4e1-…": the name the user gave it says enough, if it has one.
+	local note = string.gsub(string.gsub(device, "^device ", ""), " %x%x%x%x%-[%x%-]+$", "")
+	return (folder or "") .. " · " .. note
 end
 
 
@@ -713,11 +733,69 @@ local function face(kind: string?, account: string?, extra: { [string]: any }?):
 	return ui.node("avatar", props)
 end
 
+-- The digits at the end of its name, where another agent would read the same.
+local function digits_of(mesh: Mesh, agent: Agent): string
+	for _, other in mesh.agents do
+		if other ~= agent and other.kind == agent.kind and other.folder == agent.folder and other.device == agent.device then
+			local digits = string.match(agent.name or "", "%-(%x%x%x%x)$")
+			return if digits then " (" .. digits .. ")" else ""
+		end
+	end
+	return ""
+end
+
+-- Who "omp-codes-9ec4" is, in words: "omp in codes", with its program and account.
+local function who(mesh: Mesh?, name: string): (string, string?, string?)
+	local found: Agent? = nil
+	for _, agent in if mesh then mesh.agents else {} do
+		if agent.name == name or agent.id == name then
+			found = agent
+		end
+	end
+	local full = if found then found.name or name else name
+	local plain = string.match(full, "^(.+)%-%x%x%x%x$") or full
+	local kind = if found then found.kind else nil
+	for _, known in { "claude-code", "omp" } do
+		if not kind and string.sub(plain, 1, #known + 1) == known .. "-" then
+			kind = known
+		end
+	end
+	local text = plain
+	if kind and string.sub(plain, 1, #kind + 1) == kind .. "-" then
+		local folder = if found then found.folder or "" else string.sub(plain, #kind + 2)
+		text = program_name(kind) .. (if folder ~= "" then " in " .. folder else "")
+	end
+	if mesh and found then
+		text ..= (if found.device ~= "this device" then " on " .. found.device else "") .. digits_of(mesh, found)
+	end
+	return text, kind, if found and found.usage then found.usage.account else nil
+end
+
+-- What an agent did, as a name and what it was done to. The mesh's own tools in words.
+local function step_of(mesh: Mesh?, action: string): (string, string?)
+	local name, target = string.match(action, "^([%w_%-]+): (.*)$")
+	local tool = string.match(name or action, "mesh_%l+$")
+	if tool == "mesh_send" then
+		return "Message", if target then "to " .. who(mesh, target) else nil
+	elseif tool == "mesh_peers" then
+		return "Look who is online", nil
+	elseif tool == "mesh_sessions" then
+		return "Read shared sessions", nil
+	elseif tool == "mesh_inbox" then
+		return "Read messages", nil
+	end
+	return name or action, target
+end
+
 -- One agent, with all there is to know at a glance: what it is on, what it does
 -- right now, how far its tasks are, where it runs, its model and its context.
-local function agent_row(agent: Agent, group: string?): any
+local function agent_row(mesh: Mesh, agent: Agent, group: string?): any
 	local working = agent.state == "working"
 	local task, doing = agent.task or "", agent.doing or ""
+	if string.find(doing, "mesh_%l+") then
+		local name, target = step_of(mesh, doing)
+		doing = name .. (if target then " " .. target else "")
+	end
 	local usage, progress = agent.usage, agent.progress
 	local short, tone = shortage(agent)
 	local now = if working then (if doing ~= "" then doing else "Working…") elseif agent.state == "idle" then "Ready for you" elseif has_chat(agent.kind) then "Online" else "Online, reads its mesh inbox"
@@ -726,7 +804,7 @@ local function agent_row(agent: Agent, group: string?): any
 		table.insert(second, ui.node("meter", { style = "ring", value = progress.done / progress.total, tone = "success" }))
 		table.insert(second, one_line({ span(progress.done .. "/" .. progress.total .. " tasks", "muted") }))
 	end
-	local third: { any } = { one_line({ span(about(agent, group) .. (if usage and usage.model ~= "" then " · " .. usage.model else ""), "dim") }, true) }
+	local third: { any } = { one_line({ span(about(agent, group) .. digits_of(mesh, agent) .. (if usage and usage.model ~= "" then " · " .. usage.model else ""), "dim") }, true) }
 	if short then
 		table.insert(third, one_line({ span(short, tone) }))
 	elseif usage and usage.tokens and usage.window and usage.window > 0 then
@@ -811,7 +889,7 @@ local function side(state: State, mesh: Mesh): any
 	for _, found in groups(state, mesh) do
 		local cards = {}
 		for _, agent in found.agents do
-			table.insert(cards, agent_row(agent, if state.by == "folder" or state.by == "repo" then found.title else nil))
+			table.insert(cards, agent_row(mesh, agent, if state.by == "folder" or state.by == "repo" then found.title else nil))
 		end
 		table.insert(children, group(state, found.key, found.title, found.icon, found.working, cards))
 	end
@@ -846,22 +924,22 @@ local ICONS = {
 }
 
 -- What the agent did, folded into one line; the last one is live while it works.
-local function steps(actions: { string }, live: boolean): any
+local function steps(mesh: Mesh?, actions: { string }, live: boolean): any
 	local lines = {}
 	for i, action in actions do
-		local name, target = string.match(action, "^([%w_%-]+): (.*)$")
+		local name, target = step_of(mesh, action)
 		table.insert(lines, {
-			id = tostring(i), icon = ICONS[string.lower(name or action)] or "plug", title = name or action, target = target,
+			id = tostring(i), icon = ICONS[string.lower(name)] or "plug", title = name, target = target,
 			status = if live and i == #actions then "running" else "done",
 		})
 	end
 	return ui.node("trace", {
 		key = "steps", variant = "summary", lines = lines, status = if live then "running" else "done",
-		summary = if live then actions[#actions] else "Worked",
+		summary = if live then lines[#lines].title .. (if lines[#lines].target then " " .. lines[#lines].target else "") else "Worked",
 	})
 end
 
-local function bubble(turn: Turn, index: number, before: Turn?, program: string, account: string?, live: boolean): any
+local function bubble(mesh: Mesh?, turn: Turn, index: number, before: Turn?, program: string, account: string?, live: boolean): any
 	local key = "t" .. index
 	if turn.role == "summary" then
 		return ui.node("section", { key = key, head = { span("Summary of what came before", "muted") }, collapsible = true, collapsed = true },
@@ -870,21 +948,27 @@ local function bubble(turn: Turn, index: number, before: Turn?, program: string,
 	-- What the user writes here arrives as a message from a panel.
 	local panel = is_panel(turn)
 	local mine = turn.role == "user" or panel
+	local other, kind, owner = "Another agent", nil :: string?, nil :: string?
+	if turn.role == "other" and not panel and turn.from then
+		other, kind, owner = who(mesh, turn.from)
+	end
 	local body: { any } = {}
 	if turn.role == "agent" then
 		table.insert(body, face(program, account, { size = "xs" }))
+	elseif not mine then
+		table.insert(body, face(kind or other, owner, { size = "xs" }))
 	end
 	if turn.text ~= "" then
 		table.insert(body, ui.node("md", { key = "text", text = safe(turn.text), run = false }))
 	end
 	local actions = turn.actions or {}
 	if #actions > 0 then
-		table.insert(body, steps(actions, live))
+		table.insert(body, steps(mesh, actions, live))
 	end
 	return ui.node("message", {
 		key = key, side = if mine then "end" else "start",
-		author = if panel then "From a panel" elseif mine then "You" elseif turn.role == "other" then turn.from or "Another agent" else program_name(program),
-		avatar = if turn.role == "agent" then key else nil,
+		author = if panel then "From a panel" elseif mine then "You" elseif turn.role == "other" then other else program_name(program),
+		avatar = if not mine then key else nil,
 		continued = before ~= nil and before.role == turn.role and before.from == turn.from,
 		actions = if turn.text ~= "" and not mine then { { act = "copy" } } else nil,
 	}, body)
@@ -926,6 +1010,8 @@ local function log(state: State, program: string, working: boolean, account: str
 	elseif #chat.turns == 0 and #state.sent == 0 then
 		return nothing("sparkle", "Nothing said yet", "Write the first message below.")
 	end
+	-- Each chat has its own place to scroll, so a new one opens at its end.
+	local name = "log-" .. key_of(chat.id)
 	if (chat.earlier or 0) > 0 then
 		table.insert(children, ui.text({ span(chat.earlier .. " earlier turns are not shown", "dim") }))
 	end
@@ -952,9 +1038,9 @@ local function log(state: State, program: string, working: boolean, account: str
 		if writing and turn == last then
 			on_the_way(false)
 		end
-		local node = bubble(turn, index, chat.turns[index - 1], program, account, live and turn == last)
+		local node = bubble(state.mesh, turn, index, chat.turns[index - 1], program, account, live and turn == last)
 		if node.p.avatar then
-			node.p.avatar = prefix .. ".log.t" .. index .. ".face"
+			node.p.avatar = prefix .. "." .. name .. ".t" .. index .. ".face"
 		end
 		table.insert(children, node)
 	end
@@ -964,21 +1050,24 @@ local function log(state: State, program: string, working: boolean, account: str
 	on_the_way(true)
 	if working and not live and not writing then
 		table.insert(children, ui.node("message", {
-			key = "busy", author = program_name(program), avatar = prefix .. ".log.busy.face",
+			key = "busy", author = program_name(program), avatar = prefix .. "." .. name .. ".busy.face",
 			continued = last ~= nil and last.role == "agent" and #state.sent == 0,
 		}, { face(program, account, { size = "xs" }), ui.node("shimmer", { key = "text", text = "Working…" }) }))
 	end
-	return ui.node("scroll", { key = "log", grow = 1, basis = 0, stick = "end", gap = "none" }, children)
+	return ui.node("scroll", { key = name, grow = 1, basis = 0, stick = "end", gap = "none" }, children)
 end
 
-local function head(state: State, title: string, about: string, mark: any, narrow: boolean): any
+local function head(state: State, title: string, about: string, mark: any): any
 	local left: { any } = {}
-	if narrow then
-		table.insert(left, ui.node("button", { text = "Back", icon = "chevron-left", size = "sm", variant = "quiet", actions = { click = "back" } }))
+	if not state.away then
+		-- Only a narrow screen shows it, and there it stands for the chat: see panel.css.
+		table.insert(left, ui.node("button", { key = "back", text = "Back", icon = "arrow-left", size = "sm", variant = "quiet", actions = { click = "back" } }))
 	end
-	table.insert(left, ui.lines({ ui.text({ span(title, "strong") }), ui.text({ span(about, "muted") }) }))
-	return ui.node("row", { key = "head", justify = "between", align = "center" }, {
-		ui.node("row", { align = "center", gap = "sm" }, left), mark,
+	table.insert(left, ui.node("col", { key = "title", grow = 1, shrink = 1, gap = "none" }, {
+		one_line({ span(title, "strong") }, true), one_line({ span(about, "muted") }, true),
+	}))
+	return ui.node("row", { key = "head", justify = "between", align = "center", gap = "sm" }, {
+		ui.node("row", { key = "left", align = "center", gap = "sm", grow = 1, shrink = 1 }, left), mark,
 	})
 end
 
@@ -1108,7 +1197,7 @@ local function folder_page(page: Page): any
 	})
 end
 
-local function pane(state: State, mesh: Mesh, narrow: boolean): any
+local function pane(state: State, mesh: Mesh): any
 	if state.page then
 		return folder_page(state.page)
 	elseif state.guide then
@@ -1120,7 +1209,7 @@ local function pane(state: State, mesh: Mesh, narrow: boolean): any
 	if not agent and not session and state.last and state.last.id == state.open then
 		agent = state.last
 	end
-	local prefix = if narrow then "main.chat" else "main.split.chat"
+	local prefix = "main.split.chat"
 	local children: { any }
 	if agent then
 		local working = online and agent.state == "working"
@@ -1128,8 +1217,7 @@ local function pane(state: State, mesh: Mesh, narrow: boolean): any
 		children = {
 			head(state, if task ~= "" then task else agent.folder or "",
 				about(agent) .. shared_with(state.detail, agent.device == "this device"),
-				agent_marks(state, agent, online, if not online then ui.badge("Offline", "muted") elseif working then ui.badge("Working", "accent") elseif agent.state == "idle" then ui.badge("Ready", "success") else ui.badge("Online", "muted")),
-				narrow),
+				agent_marks(state, agent, online, if not online then ui.badge("Offline", "muted") elseif working then ui.badge("Working", "accent") elseif agent.state == "idle" then ui.badge("Ready", "success") else ui.badge("Online", "muted"))),
 			log(state, agent.kind or "Agent", working, if agent.usage then agent.usage.account else nil, prefix),
 		}
 		local list = tasks(if online then state.detail else nil)
@@ -1140,7 +1228,7 @@ local function pane(state: State, mesh: Mesh, narrow: boolean): any
 	elseif session then
 		children = {
 			head(state, session.title, program_name(session.program) .. " in " .. place(session.folder, session.device) .. " · updated " .. ago(session.at),
-				ui.node("button", { text = "Continue elsewhere", icon = "copy", actions = { click = "continue" } }), narrow),
+				ui.node("button", { key = "continue", title = "Copies a prompt that lets another agent continue this", text = "Continue elsewhere", icon = "copy", actions = { click = "continue" } })),
 			log(state, session.program, false, nil, prefix),
 		}
 	else
@@ -1156,7 +1244,7 @@ end
 local function focus(state: State, cx: any)
 	local agent = agent_of(state)
 	if agent and not state.guide and not state.page then
-		cx:frame({ { "focus", (if cx.cols < NARROW then "main.chat" else "main.split.chat") .. ".composer.draft-" .. key_of(agent.id) } })
+		cx:frame({ { "focus", "main.split.chat.composer.draft-" .. key_of(agent.id) } })
 	end
 end
 
@@ -1169,13 +1257,18 @@ local TAB_ACTS: { [string]: { string } } = {
 -- Opens a tab on this computer. The window's half of a plugin could too, but it
 -- does not run on every phone, nor in a browser.
 local function new_tab(cx: any, act: string, command: { string }, folder: string)
-	local argv = { "tern", "new", "tab", "--cwd", folder, "--" }
+	local argv = { "tern", "new", "tab", "--json", "--cwd", folder, "--" }
 	table.move(command, 1, #command, #argv + 1, argv)
 	-- The pane says which window: that of the panel.
 	local ok = pcall(function()
-		tern.process.run(argv, { timeout_ms = 10000, env = { TERN_PANE = tostring(cx.pane) } }, function(result)
+		local env = { TERN_PANE = tostring(cx.pane) }
+		tern.process.run(argv, { timeout_ms = 10000, env = env }, function(result)
 			if result.status == 0 then
 				cx:toast("success", "Opened in a new tab")
+				local good, made = pcall(tern.json.decode, result.stdout)
+				if good and made.block then
+					tern.process.run({ "tern", "focus", string.format("%d", made.block) }, { timeout_ms = 10000, env = env }, function() end)
+				end
 			else
 				cx:toast("error", "Mesh", (string.gsub(result.stderr, "%s+$", "")))
 			end
@@ -1378,6 +1471,7 @@ tern.block.define("panel", {
 			if state.mesh and table.find(row_ids(state, state.mesh, true), id) then
 				choose(state, id)
 				state.away, state.chosen, state.guide, state.page = false, true, false, nil
+				to_end(state, cx)
 			end
 		elseif ev.act == "send" then
 			send(state)
@@ -1421,11 +1515,10 @@ tern.block.define("panel", {
 				then ui.node("empty", { icon = "warn", tone = "error", title = "Not connected", text = state.problem })
 				else ui.node("spinner", { label = { span("Connecting to your agents", "muted") } }) }) }
 		end
-		if cx.cols < NARROW then
-			return { main = ui.col({ if state.away then ui.node("split", { key = "split", grow = 1 }, { side(state, mesh) }) else pane(state, mesh, true) }) }
-		end
+		-- Every screen gets the same view, a phone and a wide window at once. On a
+		-- narrow one the list and the chat take turns, which panel.css does.
 		return { main = ui.col({ ui.node("split", { key = "split", grow = 1, sizes = { 0.36, 0.64 }, min = { "36ch", "40ch" } }, {
-			side(state, mesh), pane(state, mesh, false),
+			side(state, mesh), pane(state, mesh),
 		}) }) }
 	end,
 })

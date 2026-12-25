@@ -1,12 +1,79 @@
-/* The pane is the frame already: the list and the chat need no box of their own. */
-[data-surface^='plugin.mesh.'] .sf-split[data-variant='hairline'] {
-	margin: calc(-1 * var(--sf-gap, 0px));
+/* As tall as the pane, never taller: only the list and the chat scroll, so the
+   field to write in stays in view. */
+[data-surface^='plugin.mesh.'] .sf-split {
+	position: absolute !important;
+	inset: 0 !important;
 }
+
+[data-surface^='plugin.mesh.'].sf-main:has(> .sf-split) {
+	overflow: clip !important;
+}
+[data-surface^='plugin.mesh.'] .sf-split-box,
+[data-surface^='plugin.mesh.'] .sf-split-pane,
+[data-surface^='plugin.mesh.'] .sf-split-body,
+[data-surface^='plugin.mesh.'] .sf-split-body > .sf-col {
+	min-height: 0 !important;
+}
+[data-surface^='plugin.mesh.'] .sf-split-body {
+	overflow: hidden !important;
+}
+
+/* The pane is the frame already: the list and the chat need no box of their own. */
 [data-surface^='plugin.mesh.'] .sf-split[data-variant='hairline'] > .sf-split-box {
 	background: transparent;
 	border: 0;
 	border-radius: 0;
 	box-shadow: none;
+}
+
+[data-surface^='plugin.mesh.'] :is([data-id$='.head.left'], [data-id$='.head.left.title']) {
+	min-width: 0;
+}
+
+/* On a narrow screen the list and the chat take turns. What closes the chat says
+   which one it is: it is there only while the chat is open. */
+[data-surface^='plugin.mesh.'] .sf-split {
+	container: mesh / inline-size;
+}
+[data-surface^='plugin.mesh.'] .sf-split [data-id$='.back'] {
+	display: none;
+}
+@container mesh (width < 640px) {
+	[data-surface^='plugin.mesh.'] .sf-split [data-id$='.back'] {
+		display: flex;
+	}
+	[data-surface^='plugin.mesh.'] :is([data-id$='.head.continue'], [data-id*='.marks.share-']) .sf-btn-label,
+	[data-surface^='plugin.mesh.'] [data-id$='.composer'] .sf-select-label,
+	[data-surface^='plugin.mesh.'] :is([data-id$='.bar.right.used'], [data-id$='.bar.right.cost']) {
+		display: none;
+	}
+	[data-surface^='plugin.mesh.'] .sf-split-box > .sf-split-handle {
+		display: none;
+	}
+	[data-surface^='plugin.mesh.'] .sf-split-box > .sf-split-pane {
+		flex: 1 1 100% !important;
+		min-width: 0 !important;
+	}
+	[data-surface^='plugin.mesh.'] .sf-split-box:has([data-id$='.back'], [data-id$='.head.close']) > .sf-split-pane:first-child,
+	[data-surface^='plugin.mesh.'] .sf-split-box:not(:has([data-id$='.back'], [data-id$='.head.close'])) > .sf-split-pane:last-child {
+		display: none;
+	}
+}
+
+/* A phone: larger text, and buttons a finger can hit. */
+@media (max-width: 720px) {
+	[data-surface^='plugin.mesh.'] .sf-split {
+		zoom: 1.15;
+	}
+	[data-surface^='plugin.mesh.'] .sf-button,
+	[data-surface^='plugin.mesh.'] .sf-select,
+	[data-surface^='plugin.mesh.'] .sf-input,
+	[data-surface^='plugin.mesh.'] .sf-menu-item {
+		min-height: 34px;
+	}
+	[data-surface^='plugin.mesh.'] .sf-button.only-ic {
+		min-width: 34px;
+	}
 }
 
 /* Each agent is a card of three lines. A row of a list is one line otherwise. */
@@ -36,15 +103,38 @@
 	min-width: 0;
 }
 
-/* The field and what belongs to it are one box. */
+/* The field and what belongs to it are one box, which floats: the chat goes on
+   behind its upper edge. In the flow, so it can grow without hiding the chat's end. */
 [data-surface^='plugin.mesh.'] [data-id$='.composer'] {
-	padding: 10px 10px 8px 14px;
-	border-radius: var(--r-card);
-	background: var(--bg-1);
-	box-shadow: inset 0 0 0 1px var(--l2);
+	position: relative;
+	z-index: 1;
+	margin-bottom: 6px;
+	padding: 12px 10px 8px 16px;
+	border-radius: 18px;
+	background: color-mix(in srgb, var(--bg-5) 82%, transparent);
+	backdrop-filter: blur(18px);
+	box-shadow: inset 0 0 0 1px var(--l2), 0 1px 3px rgb(0 0 0 / 0.1), 0 4px 12px rgb(0 0 0 / 0.14);
 }
 [data-surface^='plugin.mesh.'] [data-id$='.composer']:has(.sf-editor.focused) {
-	box-shadow: inset 0 0 0 1px var(--accent);
+	box-shadow: inset 0 0 0 1px var(--l4), 0 1px 3px rgb(0 0 0 / 0.1), 0 4px 12px rgb(0 0 0 / 0.14);
+}
+[data-surface^='plugin.mesh.'] [data-id$='.chat'] > [data-id*='.chat.log-']:not(:last-child) {
+	margin-bottom: -46px;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.chat'] > [data-id*='.chat.log-']:not(:last-child) > .sf-scroll-view {
+	padding-bottom: 58px;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.chat'] > [data-id*='.chat.log-']:not(:last-child) > .sf-scroll-dock {
+	transform: translateY(-46px);
+}
+[data-surface^='plugin.mesh.'] [data-id$='.composer'] [data-id$='.send'] {
+	border-radius: 999px;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.composer'] :is([data-id$='.bar.left'], [data-id$='.bar.left'] > *) {
+	min-width: 0;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.composer'] [data-id$='.bar.right'] {
+	flex: none;
 }
 [data-surface^='plugin.mesh.'] [data-id$='.composer'] .sf-editor {
 	padding: 0;
@@ -61,7 +151,7 @@
 }
 
 /* Lines stay short enough to read in a wide window. */
-[data-surface^='plugin.mesh.'] [data-id$='.chat'] > :is([data-id$='.log'], [data-id$='.composer'], [data-id$='.tasks']) {
+[data-surface^='plugin.mesh.'] [data-id$='.chat'] > :is([data-id$='.log'], [data-id*='.chat.log-'], [data-id$='.composer'], [data-id$='.tasks']) {
 	width: 100%;
 	max-width: 860px;
 	margin-inline: auto;
