@@ -73,3 +73,223 @@
   color: var(--color-paper);
   font-weight: 500;
 }
+
+/* The copy button that src/scripts/copy.ts adds. */
+.copy-frame {
+  position: relative;
+}
+.copy-button {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  height: 2.25rem;
+  padding-inline: 0.75rem;
+  cursor: pointer;
+  background-color: var(--color-ink-2);
+  color: var(--color-dim);
+  font-family: var(--font-pixel);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: color 150ms;
+
+  &:hover {
+    color: var(--color-signal);
+  }
+}
+
+/* The docs: a menu, the text, and what is on the page. */
+.docs-grid {
+  display: grid;
+  max-width: 76rem;
+
+  @media (width >= 56rem) {
+    grid-template-columns: 13rem minmax(0, 1fr);
+    column-gap: 3rem;
+  }
+  @media (width >= 76rem) {
+    grid-template-columns: 13rem minmax(0, 1fr) 11rem;
+  }
+}
+
+.docs-menu,
+.docs-parts {
+  font-size: 14px;
+
+  & h2 {
+    margin-bottom: 0.5rem;
+    color: var(--color-paper);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  & a {
+    display: block;
+    padding-block: 0.3rem;
+    color: var(--color-dim);
+    transition: color 150ms;
+
+    &:hover {
+      color: var(--color-paper);
+    }
+  }
+}
+
+.docs-menu {
+  border-bottom: 1px solid var(--color-line);
+
+  & summary {
+    padding-block: 0.9rem;
+    cursor: pointer;
+  }
+  & nav {
+    display: grid;
+    gap: 1.5rem;
+    padding-bottom: 1.5rem;
+  }
+  & a {
+    padding-left: 0.75rem;
+    border-left: 1px solid var(--color-line);
+  }
+  & a[aria-current] {
+    border-color: var(--color-signal);
+    color: var(--color-paper);
+  }
+
+  @media (width >= 56rem) {
+    position: sticky;
+    top: 3.5rem;
+    align-self: start;
+    max-height: calc(100dvh - 3.5rem);
+    overflow-y: auto;
+    border-bottom: 0;
+    padding-block: 3.5rem 2rem;
+
+    & summary {
+      display: none;
+    }
+  }
+}
+
+.docs-parts {
+  display: none;
+
+  @media (width >= 76rem) {
+    display: block;
+    position: sticky;
+    top: 3.5rem;
+    align-self: start;
+    padding-top: 3.75rem;
+  }
+}
+
+.docs-step {
+  border: 1px solid var(--color-line);
+  padding: 0.9rem 1rem;
+  font-size: 15px;
+  transition: border-color 150ms;
+
+  & span {
+    display: block;
+    color: var(--color-dim);
+    font-size: 13px;
+  }
+  &:hover {
+    border-color: var(--color-dim);
+  }
+}
+
+.docs {
+  max-width: 44rem;
+  font-size: 16px;
+  line-height: 1.7;
+
+  & > * + * {
+    margin-top: 1.1rem;
+  }
+  & h2,
+  & h3 {
+    /* Below the header that stays. */
+    scroll-margin-top: 5rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  & h2 {
+    margin-top: 2.75rem;
+    font-size: 22px;
+    line-height: 1.3;
+  }
+  & h3 {
+    margin-top: 2rem;
+    font-size: 17px;
+  }
+  & a {
+    text-decoration: underline;
+    text-decoration-color: var(--color-dim);
+    text-underline-offset: 3px;
+
+    &:hover {
+      text-decoration-color: var(--color-signal);
+    }
+  }
+  & strong {
+    font-weight: 600;
+  }
+  & ul,
+  & ol {
+    padding-left: 1.25rem;
+    list-style: disc;
+  }
+  & ol {
+    list-style: decimal;
+  }
+  & li + li {
+    margin-top: 0.4rem;
+  }
+  & li::marker {
+    color: var(--color-dim);
+  }
+  & code {
+    padding: 0.1em 0.35em;
+    background-color: var(--color-ink-2);
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+  }
+  & pre {
+    overflow-x: auto;
+    border: 1px solid var(--color-line);
+    background-color: var(--color-ink-2);
+    padding: 0.85rem 5rem 0.85rem 1rem;
+    font-size: 14px;
+    line-height: 1.7;
+
+    & code {
+      padding: 0;
+      background: none;
+    }
+  }
+  & blockquote {
+    border-left: 2px solid var(--color-signal);
+    padding-left: 1rem;
+  }
+  & table {
+    display: block;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 14.5px;
+    line-height: 1.5;
+  }
+  & th,
+  & td {
+    border-bottom: 1px solid var(--color-line);
+    padding: 0.6rem 1.25rem 0.6rem 0;
+    text-align: left;
+    vertical-align: top;
+  }
+  & th {
+    color: var(--color-dim);
+    font-weight: 500;
+  }
+  & td code {
+    white-space: nowrap;
+  }
+}

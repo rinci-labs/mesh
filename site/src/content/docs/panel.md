@@ -1,0 +1,54 @@
+---
+title: Agents panel
+description: All your agents in one place, with their chats, tasks, usage and limits.
+group: Start
+order: 3
+---
+
+The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the command palette and choose **Agents panel**.
+
+## What you see
+
+**On the left,** a card for each agent on all your devices, grouped by repository, with those at work first. It shows what the agent is on, what it does right now, how many of its tasks are done, its branch, its model, and how full its context is. Below the cards are the sessions you shared and the limits of each account your agents use.
+
+**On the right,** the chat of the agent you picked, as it goes on.
+
+## What you can do
+
+| To | Do this |
+| --- | --- |
+| Start an agent | **New**, then pick the program and the folder |
+| Write to an agent | Pick its card and type. Enter sends, Shift+Enter makes a new line |
+| Go to the next agent | Up and Down in an empty field, or Alt+Up and Alt+Down |
+| Switch model or effort | The menus under the field (omp only) |
+| Share the session | **Share** at the top, on the agent's own device |
+| Group the list by repository, folder, state or device | The **…** menu |
+| Fold a group | Click its name |
+| Add or approve a device | The **…** menu |
+| Connect omp, Claude Code or another program | **Connect programs** in the **…** menu |
+| Read how something works | **How to…** in the **…** menu |
+| Keep a folder out | The **…** menu |
+
+Your message arrives marked as sent from a panel. An agent at work reads it at its next step.
+
+## What each program tells
+
+| | Chat | Tasks | Context | Cost | Account limits | Model switching |
+| --- | --- | --- | --- | --- | --- | --- |
+| omp | yes | yes | yes | yes | yes, where `omp usage` covers the provider | yes |
+| Claude Code | yes | yes | tokens, without the maximum | after the first turns | no | no |
+| Codex, Cursor and other MCP clients | no | no | no | no | no | no |
+
+Claude Code does not give its account limits to plugins. Use `/usage` there.
+
+MCP clients still have a card, and you can write to them. MCP has no way to show their chat, and nothing wakes them: they read your message when they check their mesh inbox.
+
+## Chats on other devices
+
+Title, repository, branch, state, usage and limits show on every approved device. Chats, tasks and model switching stay on the device where the agent runs, until you open them there:
+
+```sh
+mesh chats on
+```
+
+This opens them to all devices approved there. `mesh chats off` closes them again.

@@ -1,0 +1,29 @@
+---
+import PixelLogo from "@rinci/brand/astro/PixelLogo.astro"
+import { site } from "../content/site"
+import { isPublic } from "../lib/source"
+
+const source = await isPublic(site.repo)
+const here = Astro.url.pathname
+const links = [
+  { href: "/docs/", label: "Docs", current: here.startsWith("/docs") && !here.startsWith("/docs/security") },
+  { href: "/docs/security/", label: "Security", current: here.startsWith("/docs/security") },
+]
+const link = "py-1 text-dim transition-colors duration-200 hover:text-paper aria-[current=page]:text-paper"
+---
+
+<a href="#main" class="pixel-type absolute -top-20 left-4 z-30 bg-paper px-4 py-3 text-[12px] text-ink focus:top-4">
+  Skip to content
+</a>
+<header class="sticky top-0 z-20 border-b border-line bg-ink">
+  <div class:list={["page flex h-14 items-center justify-between", here.startsWith("/docs") && "max-w-[76rem]"]}>
+    <a href="/" class="flex items-center gap-3" aria-label={site.name}>
+      <PixelLogo mark width={20} label="" />
+      <span class="pixel-type text-[12px]">Mesh</span>
+    </a>
+    <nav aria-label="Site" class="flex gap-5 text-[14px] sm:gap-7">
+      {links.map(({ href, label, current }) => <a href={href} class={link} aria-current={current ? "page" : undefined}>{label}</a>)}
+      {source && <a href={`https://github.com/${site.repo}`} class={link}>GitHub</a>}
+    </nav>
+  </div>
+</header>

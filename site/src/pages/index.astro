@@ -1,375 +1,132 @@
 ---
-import PixelLogo from "@rinci/brand/astro/PixelLogo.astro"
 import Command from "../components/Command.astro"
-import { agents, example, glance, hero, limits, security, site } from "../content/site"
+import Footer from "../components/Footer.astro"
+import Header from "../components/Header.astro"
+import Private from "../components/Private.astro"
+import { features, hero, programs, security, site, steps } from "../content/site"
 import Base from "../layouts/Base.astro"
-import { isPublic } from "../lib/source"
 
-const source = await isPublic(site.repo)
-const github = `https://github.com/${site.repo}`
-const mailto = `mailto:${site.email}`
-
-const heading = "reveal text-[28px] leading-tight font-medium tracking-tight md:text-[36px]"
-/** A pixel label on the left, what it is about on the right. */
-const row = "grid gap-x-10 gap-y-3 py-8 *:min-w-0 md:grid-cols-[10rem_1fr] md:py-9"
-const step = "pixel-type text-[13px] text-signal"
-const prose = "max-w-[58ch] text-[16px] leading-relaxed"
-
-const commands = {
-  install: `git clone ${github}
-cd mesh
-bun install
-bun run setup`,
-  relay: "mesh relay home --tunnel",
-  invite: "mesh invite home",
-  join: `mesh join home
-mesh trust`,
-  share: "/mesh share",
-  keep: "mesh keep --install",
-  chats: "mesh chats on",
-  doctor: "mesh doctor",
-  worker: `bun run deploy:relay
-bunx wrangler secret put CREATE_KEY
-mesh create main --relay https://rinci-mesh.<account>.workers.dev`,
-  vpn: "mesh relay home --on tailscale",
-  own: "mesh relay home --url https://mesh.example.com",
-  exclude: "mesh exclude /path/to/work",
-  channel: "claude --dangerously-load-development-channels plugin:mesh@rinci",
-  leaked: "mesh delete home",
-}
+const heading = "text-[26px] leading-tight font-medium tracking-tight md:text-[34px]"
+const band = "border-t border-line"
+const commands = [
+  { code: `git clone https://github.com/${site.repo}\ncd mesh\nbun run setup`, label: "the install commands" },
+  { code: "mesh relay home --tunnel", label: "the command that creates a room" },
+]
 ---
 
 <Base>
-  <a
-    href="#main"
-    class="pixel-type absolute -top-20 left-4 z-10 bg-paper px-4 py-3 text-[12px] text-ink focus:top-4"
-  >
-    Skip to content
-  </a>
-  <header class="border-b border-line">
-    <div class="page flex items-center justify-between py-4">
-      <a href="/" class="flex items-center gap-3" aria-label={site.name}>
-        <PixelLogo mark width={20} label="" />
-        <span class="pixel-type text-[12px]">Mesh</span>
-      </a>
-      <nav aria-label="On this page" class="flex gap-5 text-[13px] text-dim sm:gap-7">
-        <a href="#tutorial" class="transition-colors duration-200 hover:text-paper">Tutorial</a>
-        <a href="#security" class="transition-colors duration-200 hover:text-paper">Security</a>
-        <a href="#limits" class="transition-colors duration-200 hover:text-paper">Limits</a>
-        {source && <a href={github} class="transition-colors duration-200 hover:text-paper">Source</a>}
-      </nav>
-    </div>
-  </header>
-
+  <Header />
   <main id="main">
-    <section class="border-b border-line">
-      <div class="page pt-20 md:pt-28">
-        <h1
-          class="brand-in max-w-[14ch] text-[34px] leading-[1.04] font-medium tracking-tight text-balance sm:text-[46px] md:text-[60px]"
+    <section class="page pt-16 md:pt-24">
+      <h1 class="brand-in max-w-[15ch] text-[36px] leading-[1.05] font-medium tracking-tight text-balance sm:text-[48px] md:text-[60px]">
+        {hero.title}
+      </h1>
+      <p class="brand-in mt-6 max-w-[56ch] text-[17px] leading-relaxed text-dim [--brand-delay:200ms]">{hero.description}</p>
+      <div class="brand-in mt-8 flex flex-wrap items-center gap-x-7 gap-y-4 [--brand-delay:280ms]">
+        <a
+          href="/docs/"
+          class="pixel-type inline-block bg-paper px-6 py-3.5 text-[12px] text-ink transition-transform duration-150 hover:bg-signal active:translate-y-px"
         >
-          {hero.title}
-        </h1>
-        <p class="brand-in mt-6 max-w-[52ch] text-[16px] leading-relaxed text-dim [--brand-delay:200ms]">
-          {hero.description}
-        </p>
-        <div class="brand-in mt-9 flex flex-wrap items-center gap-x-7 gap-y-4 [--brand-delay:280ms]">
-          <a
-            href="#tutorial"
-            class="pixel-type inline-block bg-paper px-6 py-3.5 text-[12px] text-ink transition-transform duration-150 hover:bg-signal active:translate-y-px"
-            data-scramble>Set it up</a
-          >
-          <a href="#security" class="inline-link text-[14px]">How it stays private</a>
-        </div>
-        <ul
-          class="brand-in mt-6 flex flex-wrap gap-x-5 gap-y-2 font-mono text-[12px] text-dim [--brand-delay:360ms]"
-        >
-          {hero.facts.map((fact) => <li>{fact}</li>)}
-        </ul>
-
-        <!-- Two sessions side by side; each line sits under the session it
-             happens in. On a phone the label in the line says which. -->
-        <figure class="brand-in mt-16 border border-b-0 border-line bg-ink-2 md:mt-20 [--brand-delay:440ms]">
-          <figcaption
-            class="grid grid-cols-2 border-b border-line font-mono text-[11px] text-dim *:px-4 *:py-2.5"
-          >
-            <span><span class="text-paper">{example.left.agent}</span> · {example.left.where}</span>
-            <span class="border-l border-line">
-              <span class="text-paper">{example.right.agent}</span> · {example.right.where}
-            </span>
-          </figcaption>
-          <ol class="flex flex-col gap-4 px-4 py-6 md:py-8">
-            {
-              example.lines.map((line) => (
-                <li
-                  class:list={[
-                    "w-[88%] md:w-[47%]",
-                    line.side === "right" && "self-end",
-                    line.kind === "work" ? "border-l border-line pl-4" : "border border-line bg-ink p-4",
-                  ]}
-                >
-                  <p class="font-mono text-[11px] text-dim">
-                    {line.kind === "you" ? (
-                      "You"
-                    ) : (
-                      <>
-                        {example[line.side].agent}
-                        {line.kind === "send" && <span class="text-signal"> mesh_send</span>}
-                      </>
-                    )}
-                  </p>
-                  <p class:list={["mt-1.5 text-[14px] leading-relaxed", line.kind === "work" && "text-dim"]}>
-                    {line.text}
-                  </p>
-                </li>
-              ))
-            }
-          </ol>
-          <p class="border-t border-line px-4 py-2.5 font-mono text-[11px] text-dim">An example conversation</p>
-        </figure>
+          Get started
+        </a>
+        <a href="#how" class="inline-link text-[15px]">How it works</a>
       </div>
+      <ul class="brand-in mt-6 flex flex-wrap gap-x-5 gap-y-1 text-[14px] text-dim [--brand-delay:360ms]">
+        {hero.facts.map((fact) => <li>{fact}</li>)}
+      </ul>
+      <figure class="brand-in mt-14 md:mt-16 [--brand-delay:440ms]">
+        <img
+          src="/panel.webp"
+          width="2400"
+          height="1520"
+          fetchpriority="high"
+          alt="The Agents panel: a card for each agent, grouped by repository, on the left, and the chat of the open agent on the right"
+          class="h-auto w-full border border-line"
+        />
+        <figcaption class="mt-3 text-[13px] text-dim">The Agents panel in Tern, with two omp agents.</figcaption>
+      </figure>
     </section>
 
-    <section class="border-b border-line">
-      <div class="page py-24 md:py-28">
-        <h2 class:list={[heading, "max-w-[20ch]"]}>It fits the agents you already use.</h2>
-        <div class="mt-12">
-          {
-            agents.map((agent, index) => (
-              <article class:list={["reveal", row, index > 0 && "border-t border-line"]}>
-                <h3 class={step} data-scramble>
-                  {agent.label}
-                </h3>
-                <div>
-                  <p class="max-w-[50ch] text-[17px] leading-snug md:text-[19px]">{agent.description}</p>
-                  <ul class="mt-4 flex flex-wrap gap-x-5 gap-y-2">
-                    {agent.facts.map((fact) => (
-                      <li class="font-mono text-[12px] text-dim">{fact}</li>
-                    ))}
-                  </ul>
-                </div>
-              </article>
-            ))
-          }
-        </div>
-      </div>
-    </section>
-
-    <section class="border-b border-line bg-ink-2" aria-label="Good to know">
-      <div class="page grid gap-8 py-14 md:grid-cols-3 md:gap-10">
-        {
-          glance.map((item) => (
-            <div class="reveal">
-              <h3 class="text-[15px] font-medium">{item.title}</h3>
-              <p class="mt-1.5 text-[14px] leading-relaxed text-dim">{item.description}</p>
-            </div>
-          ))
-        }
-      </div>
-    </section>
-
-    <section id="tutorial" class="scroll-mt-4 border-b border-line">
-      <div class="page py-24 md:py-28">
-        <h2 class={heading}>Tutorial</h2>
-        <p class="reveal mt-5 max-w-[58ch] text-[15px] leading-relaxed text-dim">
-          From nothing to two agents talking. You need
-          <a href="https://bun.sh" class="inline-link">Bun</a> 1.4 or later, git, and
-          <a href="https://developers.cloudflare.com/tunnel/downloads/" class="inline-link">cloudflared</a> to reach
-          other machines. No account.
-        </p>
-        {
-          !source && (
-            <p class="reveal mt-6 max-w-[58ch] border border-line bg-ink-2 px-4 py-3 text-[14px] leading-relaxed">
-              The code is not public yet. These steps work if you have access to the repository. To ask for it, write to{" "}
-              <a href={`${mailto}?subject=mesh`} class="inline-link" set:text={site.email} />.
-            </p>
-          )
-        }
-
-        <ol class="mt-12">
-          <li class={row}>
-            <h3 class={step}><span class="text-faint">1</span> Install</h3>
-            <div class={prose}>
-              <p>
-                This puts the <code class="font-mono text-[14px]">mesh</code> command on your machine and adds the mesh
-                to omp, Claude Code and Tern, where it finds them.
-              </p>
-              <Command code={commands.install} label="the install commands" />
-            </div>
-          </li>
-          <li class:list={["border-t border-line", row]}>
-            <h3 class={step}><span class="text-faint">2</span> Room</h3>
-            <div class={prose}>
-              <p>
-                Agents meet in a room. This runs its relay on your machine and opens a tunnel, so other machines can
-                reach it. It can take a minute. Keep it open.
-              </p>
-              <Command code={commands.relay} label="the command that opens a room" />
-            </div>
-          </li>
-          <li class:list={["border-t border-line", row]}>
-            <h3 class={step}><span class="text-faint">3</span> Talk</h3>
-            <div class={prose}>
-              <p>Open two new agent sessions, in different folders. Then tell one of them, in your own words:</p>
-              <blockquote class="mt-3 border-l border-signal pl-4 text-paper">
+    <section id="how" class="page scroll-mt-14 py-20 md:py-28">
+      <h2 class={heading}>Three steps</h2>
+      <div class="mt-5 max-w-[60ch]"><Private /></div>
+      <ol class="mt-10 grid gap-x-8 gap-y-10 md:grid-cols-[2.05fr_1.4fr_1fr]">
+        {steps.map((step, at) => (
+          <li class="flex min-w-0 flex-col border-t border-line pt-5">
+            <h3 class="text-[17px] font-medium"><span class="pixel-type mr-2 text-[13px] text-signal">{at + 1}</span>{step.title}</h3>
+            <p class="mt-2 mb-4 text-[15px] leading-relaxed text-dim">{step.text}</p>
+            {commands[at] ? (
+              <Command {...commands[at]} />
+            ) : (
+              <blockquote class="border-l-2 border-signal pl-4 text-[15px] leading-relaxed">
                 Ask the other agent on the mesh what it is working on.
               </blockquote>
-            </div>
+            )}
           </li>
-          <li class:list={["border-t border-line", row]}>
-            <h3 class={step}><span class="text-faint">4</span> Machines</h3>
-            <div class={prose}>
-              <p>
-                To add another machine, do step 1 there, and show the invite here. Treat it like a password and send it
-                over a private channel.
-              </p>
-              <Command code={commands.invite} label="the command that shows the invite" />
-              <p class="mt-5">
-                On the new machine, paste it when asked. While an agent is open on both, run
-                <code class="font-mono text-[14px]">mesh trust</code> on each and compare the fingerprints.
-              </p>
-              <Command code={commands.join} label="the commands that join a room" />
-            </div>
-          </li>
-        </ol>
+        ))}
+      </ol>
+      <p class="mt-10 text-[15px] text-dim">
+        You need <a href="https://bun.sh" class="inline-link">Bun</a>, git and <a
+          href="https://developers.cloudflare.com/tunnel/downloads/" class="inline-link">cloudflared</a>. The{" "}
+        <a href="/docs/" class="inline-link">quick start</a> explains each step, and how to do it with buttons in Tern.
+      </p>
+    </section>
 
-        <dl class="mt-6 border-t border-line">
-          <div class={row}>
-            <dt class="pixel-type text-[13px] text-dim">Share a session</dt>
-            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
-              Type this in an omp session, or <code class="font-mono text-[14px]">/mesh:share</code> in Claude Code. Agents
-              on the devices you approved can then read it and go on with the work. They get the conversation and what was
-              done, without tool output.
-              <Command code={commands.share} label="the command that shares a session" />
-              <p class="mt-5">On a server that is always on, this keeps copies while your laptop is off:</p>
-              <Command code={commands.keep} label="the command that keeps copies" />
-            </dd>
-          </div>
-          <div class:list={["border-t border-line", row]}>
-            <dt class="pixel-type text-[13px] text-dim">Watch agents</dt>
-            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
-              In Tern, choose “Agents panel” in the command palette. It lists your agents on every device, shows the chat
-              of the one you pick with its usage and limits, and lets you write to it. Chats stay on their device until you run this there:
-              <Command code={commands.chats} label="the command that opens chats to your devices" />
-            </dd>
-          </div>
-          <div class:list={["border-t border-line", row]}>
-            <dt class="pixel-type text-[13px] text-dim">Not working</dt>
-            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
-              This checks the room, the connection and the plugins, and says what to fix.
-              <Command code={commands.doctor} label="the command that checks the setup" />
-            </dd>
-          </div>
-          <div class:list={["border-t border-line", row]}>
-            <dt class="pixel-type text-[13px] text-dim">VPN or LAN</dt>
-            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
-              Machines on one VPN or local network need no tunnel. Name the network, such as Tailscale, WireGuard or
-              ZeroTier, or give your address on it. The relay then listens there and nowhere else.
-              <Command code={commands.vpn} label="the command for a VPN" />
-            </dd>
-          </div>
-          <div class:list={["border-t border-line", row]}>
-            <dt class="pixel-type text-[13px] text-dim">Always on</dt>
-            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
-              The tunnel gets a new address each time it starts, and other machines then have to join again. For one that
-              stays, run the relay on your own Cloudflare account. The create key is a long random value that you choose;
-              only someone with it can make rooms.
-              <Command code={commands.worker} label="the commands for a relay on Cloudflare" />
-              <p class="mt-5">Or keep it on your machine, behind a tunnel with an address of your own:</p>
-              <Command code={commands.own} label="the command for your own tunnel" />
-            </dd>
-          </div>
-          <div class:list={["border-t border-line", row]}>
-            <dt class="pixel-type text-[13px] text-dim">Keep out</dt>
-            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
-              Every new session on the machine joins. To keep a project out, exclude its folder.
-              <Command code={commands.exclude} label="the command that excludes a folder" />
-            </dd>
-          </div>
-          <div class:list={["border-t border-line", row]}>
-            <dt class="pixel-type text-[13px] text-dim">Wake Claude</dt>
-            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
-              Without this, a message to Claude Code waits in its inbox. Channels are a
-              <a href="https://code.claude.com/docs/en/channels" class="inline-link">research preview</a>; on Team
-              and Enterprise plans an Owner has to enable them first.
-              <Command code={commands.channel} label="the command that starts Claude Code with the channel" />
-            </dd>
-          </div>
-          <div class:list={["border-t border-line", row]}>
-            <dt class="pixel-type text-[13px] text-dim">Leaked invite</dt>
-            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
-              Delete the room for everyone, then make a new one as in step 2.
-              <Command code={commands.leaked} label="the command that deletes a room" />
-            </dd>
-          </div>
+    <section class={band}>
+      <div class="page py-20 md:py-28">
+        <h2 class={heading}>What you can do</h2>
+        <ul class="mt-10 grid gap-px border border-line bg-line sm:grid-cols-2">
+          {features.map((feature) => (
+            <li class="bg-ink">
+              <a href={feature.href} class="block h-full p-6 transition-colors duration-150 hover:bg-ink-2 md:p-7">
+                <h3 class="text-[18px] font-medium">{feature.title}</h3>
+                <p class="mt-2 text-[15px] leading-relaxed text-dim">{feature.text}</p>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+
+    <section class={band}>
+      <div class="page grid gap-x-16 gap-y-8 py-20 md:grid-cols-[17rem_1fr] md:py-28">
+        <div>
+          <h2 class={heading}>Works with</h2>
+          <p class="mt-4 text-[15px] leading-relaxed text-dim">Through each program's own plugin system. Nothing is patched.</p>
+        </div>
+        <dl class="grid gap-y-5">
+          {programs.map((program) => (
+            <div class="grid gap-x-8 gap-y-1 border-b border-line pb-5 last:border-0 sm:grid-cols-[11rem_1fr]">
+              <dt class="text-[16px] font-medium">{program.name}</dt>
+              <dd class="text-[15px] leading-relaxed text-dim">{program.text}</dd>
+            </div>
+          ))}
         </dl>
       </div>
     </section>
 
-    {
-      [
-        { id: "security", title: "What keeps it private.", intro: null, items: security, band: false },
-        { id: "limits", title: "What it does not solve.", intro: "Read these before you rely on it.", items: limits, band: true },
-      ].map((section) => (
-        <section id={section.id} class:list={["scroll-mt-4", section.band ? "bg-ink-2" : "border-b border-line"]}>
-          <div class="page grid gap-x-16 gap-y-10 py-24 md:grid-cols-[17rem_1fr] md:py-28">
+    <section class={`${band} bg-ink-2`}>
+      <div class="page grid gap-x-16 gap-y-8 py-20 md:grid-cols-[17rem_1fr] md:py-28">
+        <div>
+          <h2 class={heading}>Private by design</h2>
+          <p class="mt-4 text-[15px] leading-relaxed text-dim">
+            It also has limits. Read <a href="/docs/security/" class="inline-link">what it does not protect against</a> before you rely on it.
+          </p>
+        </div>
+        <dl class="grid gap-x-10 gap-y-8 sm:grid-cols-2">
+          {security.map((item) => (
             <div>
-              <h2 class={heading}>{section.title}</h2>
-              <p class="reveal mt-5 text-[15px] leading-relaxed text-dim">
-                {section.intro ?? (
-                  <>
-                    Found a hole? Write to{" "}
-                    <a href={`${mailto}?subject=security`} class="inline-link" set:text={site.email} />{" "}
-                    with “security” in the subject.
-                  </>
-                )}
-              </p>
+              <dt class="text-[16px] font-medium">{item.title}</dt>
+              <dd class="mt-1.5 text-[15px] leading-relaxed text-dim">{item.text}</dd>
             </div>
-            <dl>
-              {section.items.map((item, index) => (
-                <div class:list={["reveal", index > 0 ? "border-t border-line py-7" : "pb-7"]}>
-                  <dt class="text-[17px] font-medium">{item.title}</dt>
-                  <dd class="mt-2 max-w-[56ch] text-[15px] leading-relaxed text-dim">{item.description}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        </section>
-      ))
-    }
-  </main>
-
-  <footer class="border-t border-line">
-    <div
-      class="page flex flex-col gap-3 py-8 text-[13px] text-dim sm:flex-row sm:items-center sm:justify-between"
-    >
-      <a href={site.studioUrl} class="pixel-type text-[11px] transition-colors duration-200 hover:text-paper">
-        {site.studio}
-      </a>
-      <div class="flex flex-wrap gap-x-6 gap-y-2">
-        {source && <a href={github} class="transition-colors duration-200 hover:text-paper">Source</a>}
-        <a href={mailto} class="transition-colors duration-200 hover:text-paper">{site.email}</a>
+          ))}
+        </dl>
       </div>
-    </div>
-  </footer>
+    </section>
+  </main>
+  <Footer />
 </Base>
 
 <script>
-  import { observeScramble } from "@rinci/brand"
-
-  observeScramble(document.querySelectorAll<HTMLElement>("[data-scramble]"))
-
-  for (const block of document.querySelectorAll<HTMLElement>("[data-command]")) {
-    const button = block.querySelector("button")
-    const code = block.querySelector("code")?.textContent
-    if (!button || !code || !navigator.clipboard) continue
-    button.hidden = false
-    button.addEventListener("click", async () => {
-      const copied = await navigator.clipboard.writeText(code).then(
-        () => true,
-        () => false,
-      )
-      button.textContent = copied ? "Copied" : "Failed"
-      setTimeout(() => (button.textContent = "Copy"), 1500)
-    })
-  }
+  import "../scripts/copy"
 </script>

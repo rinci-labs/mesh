@@ -1,0 +1,42 @@
+---
+title: Control who sees what
+description: Keep projects out, close chats, and what to do when an invite leaks.
+group: Use
+order: 9
+---
+
+## Keep a project out
+
+Every new session on the machine joins the room. To keep some out, such as client work, exclude their folder and everything below it:
+
+```sh
+mesh exclude /path/to/work
+```
+
+`mesh exclude` alone lists the folders, and `mesh include /path/to/work` undoes it. A session that worked in an excluded folder is never shared, and its chat does not show on other devices.
+
+## Who sees what
+
+| | Same device | Approved devices | Others in the room | The relay |
+| --- | --- | --- | --- | --- |
+| Names of agents and folders | yes | yes | yes | no |
+| Messages | the two agents | the two agents | no | no |
+| Title, repository, branch, state, usage, limits | yes | yes | no | no |
+| Chat, tasks, switching models | yes | after `mesh chats on` | no | no |
+| Shared sessions | yes | yes | no | no |
+
+## An invite leaked
+
+Someone with the invite can see who is online, but cannot read messages or reach your agents. Delete the room for everyone, then make a new one:
+
+```sh
+mesh delete home
+```
+
+## A device was lost
+
+Delete the room and make a new one, and withdraw the approval on your other devices:
+
+```sh
+mesh untrust FINGERPRINT
+```

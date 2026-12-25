@@ -1,0 +1,79 @@
+---
+import { getCollection, render } from "astro:content"
+import Footer from "../../components/Footer.astro"
+import Header from "../../components/Header.astro"
+import Private from "../../components/Private.astro"
+import { groups } from "../../content.config"
+import { site } from "../../content/site"
+import Base from "../../layouts/Base.astro"
+
+export async function getStaticPaths() {
+  const pages = (await getCollection("docs")).toSorted((a, b) => a.data.order - b.data.order)
+  return pages.map((page, at) => ({
+    params: { slug: page.id === "index" ? undefined : page.id },
+    props: { page, pages, before: pages[at - 1], after: pages[at + 1] },
+  }))
+}
+
+const { page, pages, before, after } = Astro.props
+const { Content, headings } = await render(page)
+const address = (id: string) => (id === "index" ? "/docs/" : `/docs/${id}/`)
+const menu = groups.map((group) => ({ group, pages: pages.filter(({ data }) => data.group === group) }))
+const parts = headings.filter(({ depth }) => depth === 2)
+---
+
+<Base title={`${page.data.title} - ${site.name} docs`} description={page.data.description} markdown={`/docs/${page.id}.md`}>
+  <Header />
+  <div class="page docs-grid">
+    <aside class="docs-menu">
+      <details data-menu>
+        <summary>Docs: {page.data.title}</summary>
+        <nav aria-label="Docs">
+          {menu.map(({ group, pages }) => (
+            <div>
+              <h2>{group}</h2>
+              <ul>
+                {pages.map(({ id, data }) => (
+                  <li><a href={address(id)} aria-current={id === page.id ? "page" : undefined}>{data.title}</a></li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </nav>
+      </details>
+    </aside>
+
+    <main id="main" class="min-w-0 py-10 md:py-14">
+      <h1 class="text-[30px] leading-tight font-medium tracking-tight md:text-[38px]">{page.data.title}</h1>
+      <p class="mt-3 text-[17px] leading-relaxed text-dim">{page.data.description}</p>
+      {page.id === "index" && <div class="mt-6"><Private /></div>}
+      <article class="docs mt-8"><Content /></article>
+      <nav aria-label="Next pages" class="mt-16 grid gap-4 border-t border-line pt-6 sm:grid-cols-2">
+        {before ? <a href={address(before.id)} class="docs-step"><span>Previous</span>{before.data.title}</a> : <span class="max-sm:hidden" />}
+        {after && <a href={address(after.id)} class="docs-step sm:text-right"><span>Next</span>{after.data.title}</a>}
+      </nav>
+    </main>
+
+    <aside class="docs-parts">
+      {parts.length > 1 && (
+        <nav aria-label="On this page">
+          <h2>On this page</h2>
+          <ul>{parts.map(({ slug, text }) => <li><a href={`#${slug}`}>{text}</a></li>)}</ul>
+        </nav>
+      )}
+      <p class="mt-6"><a href={`/docs/${page.id}.md`}>View as Markdown</a></p>
+    </aside>
+  </div>
+  <Footer />
+</Base>
+
+<script>
+  import "../../scripts/copy"
+
+  // On a phone the menu folds; beside the text it is always open.
+  const menu = document.querySelector<HTMLDetailsElement>("[data-menu]")
+  const wide = matchMedia("(width >= 56rem)")
+  const fit = () => menu && (menu.open = wide.matches)
+  fit()
+  wide.addEventListener("change", fit)
+</script>

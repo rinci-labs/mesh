@@ -10,12 +10,15 @@ interface Props {
   description?: string
   /** For pages that should exist but never rank, like the 404. */
   noindex?: boolean
+  /** The same page as Markdown, for agents. */
+  markdown?: string
 }
 
 const {
   title = site.title,
   description = site.description,
   noindex = false,
+  markdown,
 } = Astro.props
 const origin = Astro.site ?? new URL(`https://${site.domain}`)
 const canonical = new URL(Astro.url.pathname, origin)
@@ -47,6 +50,8 @@ const application = {
     <link rel="icon" href={mark} type="image/svg+xml" />
     <meta name="theme-color" content={site.themeColor} />
     <link rel="sitemap" href="/sitemap.xml" />
+    <link rel="describedby" type="text/markdown" href="/llms.txt" />
+    {markdown && <link rel="alternate" type="text/markdown" href={markdown} />}
 
     <!-- Preloaded because these two faces paint the headline and the labels
          above the fold, and swapping them in late shifts both. -->

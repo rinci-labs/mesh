@@ -1,0 +1,14 @@
+---
+import { site } from "../content/site"
+---
+
+<footer class="border-t border-line">
+  <div class="page flex flex-col gap-3 py-8 text-[13px] text-dim sm:flex-row sm:items-center sm:justify-between">
+    <a href={site.studioUrl} class="pixel-type text-[11px] transition-colors duration-200 hover:text-paper">{site.studio}</a>
+    <div class="flex flex-wrap gap-x-6 gap-y-2">
+      <a href="/docs/" class="transition-colors duration-200 hover:text-paper">Docs</a>
+      <a href="/llms.txt" class="transition-colors duration-200 hover:text-paper">llms.txt</a>
+      <a href={`mailto:${site.email}`} class="transition-colors duration-200 hover:text-paper">{site.email}</a>
+    </div>
+  </div>
+</footer>

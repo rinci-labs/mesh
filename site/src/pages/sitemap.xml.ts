@@ -1,12 +1,9 @@
 import type { APIRoute } from "astro"
+import { getCollection } from "astro:content"
 
-/**
- * The site is one page, so the sitemap is written by hand rather than pulled in
- * as an integration. Add a URL here when a page is added.
- */
-const pages = ["/"]
-
-export const GET: APIRoute = ({ site }) => {
+export const GET: APIRoute = async ({ site }) => {
+  const docs = await getCollection("docs")
+  const pages = ["/", ...docs.map(({ id }) => (id === "index" ? "/docs/" : `/docs/${id}/`))]
   const origin = site ?? new URL("https://mesh.rin.ci")
   const urls = pages
     .map((path) => `  <url><loc>${new URL(path, origin).href}</loc></url>`)

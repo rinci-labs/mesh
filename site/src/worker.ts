@@ -1,5 +1,5 @@
 /**
- * Runs for the page itself only, to move plain HTTP to HTTPS: someone on the
+ * Runs for the pages only, to move plain HTTP to HTTPS: someone on the
  * network could otherwise change the commands the page tells people to run.
  * Everything else is served as a static file without running this.
  */

@@ -37,6 +37,12 @@ await Bun.write("dist/_headers", `/*
   Cross-Origin-Opener-Policy: same-origin
   Strict-Transport-Security: max-age=31536000
 
+/*.md
+  Content-Type: text/markdown; charset=utf-8
+
+/llms*.txt
+  Content-Type: text/plain; charset=utf-8
+
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable
 `)

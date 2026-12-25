@@ -1,0 +1,14 @@
+---
+/** Shown as long as the repository cannot be read by everyone. */
+import { site } from "../content/site"
+import { isPublic } from "../lib/source"
+
+const source = await isPublic(site.repo)
+---
+
+{!source && (
+  <p class="border border-line bg-ink-2 px-4 py-3 text-[14px] leading-relaxed text-dim">
+    The code is not public yet, so the first command needs access to the repository. To ask for it, write to{" "}
+    <a href={`mailto:${site.email}?subject=mesh`} class="inline-link" set:text={site.email} />.
+  </p>
+)}
