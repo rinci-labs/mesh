@@ -8,7 +8,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { claudeActivity, claudeChat } from "./activity";
+import { claudeActivity, claudeChat, ClaudeTasks } from "./activity";
 import { INSTRUCTIONS, SESSIONS_TOOL } from "./guard";
 import { MAX_WAIT_SECONDS, MeshSession, NOT_JOINED, type SendArguments } from "./session";
 
@@ -70,7 +70,7 @@ function sendArguments(input: Record<string, unknown>): SendArguments {
 
 export async function serveMcp(options: { channel: boolean }): Promise<void> {
   const server = new Server(
-    { name: "mesh", version: "0.5.0" },
+    { name: "mesh", version: "0.6.0" },
     {
       capabilities: { tools: {}, ...(options.channel ? { experimental: { "claude/channel": {} } } : {}) },
       instructions: options.channel ? INSTRUCTIONS : `${INSTRUCTIONS} Messages are not pushed to you: check mesh_inbox.`,
@@ -81,11 +81,14 @@ export async function serveMcp(options: { channel: boolean }): Promise<void> {
   const opened = Promise.withResolvers<MeshSession | null>();
   opened.promise.catch(() => {});
   server.oninitialized = () => {
+    const kind = server.getClientVersion()?.name ?? "mcp";
+    const tasks = new ClaudeTasks();
     MeshSession.open({
-      kind: server.getClientVersion()?.name ?? "mcp",
+      kind,
       cwd: process.cwd(),
-      activity: claudeActivity(),
-      chat: claudeChat,
+      // Another program can run inside a Claude Code session, whose chat is not its own.
+      ...(kind === "claude-code" ? { activity: claudeActivity(undefined, tasks), chat: claudeChat, detail: () => ({ tasks: tasks.list }) }
+        : { activity: () => ({ state: "online" as const, task: "" }) }),
       deliver(content, wake) {
         if (options.channel && wake) {
           server.notification({ method: "notifications/claude/channel", params: { content } }).catch(() => {});

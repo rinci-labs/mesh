@@ -91,12 +91,143 @@ tern.command({
 	end,
 })
 
-tern.command({
-	id = "trust",
-	title = "Approve devices…",
-	description = "Review devices whose messages are on hold",
-	icon = "sparkle",
-	run = function(cx)
-		cx.layout:new_tab({ command = '"' .. table.concat(BUN, '" "') .. '" trust --pause' })
-	end,
-})
+-- What needs a person at a terminal, or shows a secret, runs in a tab of its own.
+-- The program's name stands without quotes: PowerShell takes a line that starts
+-- with a quote for a text, not a command.
+local function in_tab(cx: any, title: string, args: string)
+	local quoted = {}
+	for i = 2, #BUN do
+		-- These two signs still mean something between double quotes.
+		local mark = if string.find(BUN[i], "[$`]") then "'" else '"'
+		table.insert(quoted, mark .. BUN[i] .. mark)
+	end
+	local pane = cx.layout:new_tab({ command = "bun " .. table.concat(quoted, " ") .. " " .. args .. " --pause" })
+	local tab = if pane then cx.session:tab_of(pane) else nil
+	if tab then
+		cx.layout:name_tab(tab, title)
+	end
+end
+
+local function pick_folder(cx: any, placeholder: string, action: string, chosen: (folder: string, cx: any) -> ())
+	local items, seen = {}, {}
+	for _, pane in cx.session:panes() do
+		local folder = pane.cwd
+		if folder and folder ~= "" and not seen[folder] then
+			seen[folder] = true
+			table.insert(items, { label = folder, folder = folder, icon = "folder" })
+		end
+	end
+	table.insert(items, { label = "Another folder…", icon = "edit" })
+	cx:pick({ items = items, placeholder = placeholder, icon = "folder", action = action }):next(function(item, _err, cx)
+		if not item or not cx then
+			return
+		elseif item.folder then
+			chosen(item.folder, cx)
+			return
+		end
+		cx:prompt({ value = "~/", placeholder = "Path of the folder", icon = "folder", action = action }):next(function(path, _err, cx)
+			if path and path ~= "" and cx then
+				chosen(path, cx)
+			end
+		end)
+	end)
+end
+
+local ACTIONS: { [string]: { title: string, description: string, icon: string, run: (cx: any) -> () } } = {
+	new = {
+		title = "New agent…", description = "Start omp or Claude Code in a folder", icon = "plus",
+		run = function(cx)
+			mesh({ "agents" }, function(stdout, cx)
+				local programs = tern.json.decode(stdout)
+				if #programs == 0 then
+					cx:toast("error", "Mesh", "No omp or Claude Code with the mesh here. Run `bun run setup` in your clone.")
+					return
+				end
+				for _, program in programs do
+					program.icon = if program.command == "claude" then "provider-anthropic" else "sparkle"
+				end
+				cx:pick({ items = programs, placeholder = "Which agent?", icon = "sparkle", action = "choose" })
+					:next(function(program, _err, cx)
+						if program and cx then
+							pick_folder(cx, "In which folder?", "start", function(folder, cx)
+								cx.layout:new_tab({ cwd = folder, command = program.command })
+							end)
+						end
+					end)
+			end)
+		end,
+	},
+	setup = {
+		title = "Connect programs…", description = "Add the mesh to omp and Claude Code, and show how to add others", icon = "plug",
+		run = function(cx) in_tab(cx, "Connect programs", "setup") end,
+	},
+	invite = {
+		title = "Invite a device…", description = "Show the invite and what to do with it", icon = "link",
+		run = function(cx) in_tab(cx, "Invite a device", "invite") end,
+	},
+	trust = {
+		title = "Approve devices…", description = "Review devices whose messages are on hold", icon = "check",
+		run = function(cx) in_tab(cx, "Approve devices", "trust") end,
+	},
+	create = {
+		title = "Create a room", description = "Run a room on this machine, reachable through a tunnel", icon = "plus",
+		run = function(cx) in_tab(cx, "Room: home", "relay home --tunnel") end,
+	},
+	join = {
+		title = "Join a room…", description = "Enter a room with an invite from another device", icon = "link",
+		run = function(cx)
+			cx:prompt({ value = "main", placeholder = "Name of the room, as on the other device", icon = "link", action = "continue" })
+				:next(function(label, _err, cx)
+					if not label or not cx then
+						return
+					elseif string.match(label, "^[%w_-]+$") and string.sub(label, 1, 1) ~= "-" then
+						in_tab(cx, "Join " .. label, "join " .. label)
+					else
+						cx:toast("error", "Mesh", "Use letters, digits, - and _ for the name")
+					end
+				end)
+		end,
+	},
+	exclude = {
+		title = "Keep a folder out…", description = "Agents in it do not join the mesh", icon = "eye-off",
+		run = function(cx)
+			pick_folder(cx, "Agents in this folder stay out of the mesh", "keep out", function(folder, cx)
+				local home = string.match(folder, "^~[/\\]?(.*)$")
+				if home then
+					cx:toast("error", "Mesh", "Write the whole path, without ~")
+					return
+				end
+				mesh({ "exclude", "--", folder }, function(stdout, cx)
+					cx:toast("success", "Mesh", (string.gsub(stdout, "%s+$", "")))
+				end)
+			end)
+		end,
+	},
+	chatson = {
+		title = "Open chats to my devices…", description = "Let approved devices read chats here and switch models", icon = "eye",
+		run = function(cx) in_tab(cx, "Chats", "chats on") end,
+	},
+	chatsoff = {
+		title = "Keep chats on this device", description = "Approved devices no longer read chats here", icon = "eye-off",
+		run = function(cx) in_tab(cx, "Chats", "chats off") end,
+	},
+	doctor = {
+		title = "Check the mesh", description = "Say what works and what to fix", icon = "list-checks",
+		run = function(cx) in_tab(cx, "Mesh check", "doctor") end,
+	},
+}
+
+for id, action in ACTIONS do
+	tern.command({ id = id, title = action.title, description = action.description, icon = action.icon, run = action.run })
+end
+
+-- The buttons of the panel, whose own half cannot open tabs or ask. Any link in a
+-- terminal could name one too, so each of them asks before it does anything.
+tern.route.link(function(link, cx)
+	local action = ACTIONS[string.match(link.url, "^rinci%-mesh:(%l+)$") or ""]
+	if not action then
+		return nil
+	end
+	action.run(cx)
+	return { handled = true }
+end)

@@ -22,6 +22,8 @@ export interface Turn {
   from?: string;
   /** What the agent did: a tool and what it was used on, without its output. */
   actions?: string[];
+  /** It is being written right now. */
+  live?: boolean;
 }
 
 export interface Transcript {
@@ -207,6 +209,11 @@ export async function liveChat(file: string, program: Program): Promise<Turn[]> 
   const read = program === "omp" ? readOmp(entries) : readClaude(entries);
   const turns = tidy(read.turns)
     .map((turn) => (turn.text.length > CHAT_MAX / 3 ? { ...turn, text: `${turn.text.slice(0, CHAT_MAX / 3)}…` } : turn));
+  return fitChat(turns);
+}
+
+/** The end of a chat that fits one message. */
+export function fitChat(turns: Turn[]): Turn[] {
   const end = lastTurns(turns, CHAT_MAX);
   // Letters outside ASCII take up to three bytes, and it has to fit one message.
   while (end.length > 1 && utf8(JSON.stringify(end)).length > CHAT_BYTES) end.shift();
@@ -307,6 +314,7 @@ export function cleanTurns(value: unknown): Turn[] {
   return (Array.isArray(value) ? value.slice(-TURNS_MAX) : []).filter(isObject).map((turn): Turn => ({
     role: turn.role === "user" || turn.role === "other" || turn.role === "summary" ? turn.role : "agent",
     text: cleanText(String(turn.text ?? "")),
+    ...(turn.live === true ? { live: true } : {}),
     ...(typeof turn.from === "string" ? { from: cleanName(turn.from) } : {}),
     actions: Array.isArray(turn.actions) ? turn.actions.slice(0, ACTIONS_MAX + 1).map((entry) => oneLine(cleanText(String(entry)), 200)) : [],
   }));
@@ -447,7 +455,12 @@ export class Shelf {
     const read = stat ? await this.pack(mark.file, mark.folders) : null;
     const body = read?.body ?? this.read(key)?.body;
     // Its file is gone, and so is what was shared of it.
-    if (!body) return stat ? undefined : this.store.update((config) => void delete config.shared[key]);
+    if (!body) {
+      return this.store.update(({ shared }) => {
+        const record = join(this.store.dir, "sessions", `${key}.json`);
+        if (shared[key] && !existsSync(shared[key].file) && !existsSync(record)) delete shared[key];
+      });
+    }
     await this.commit(key, body, (config) => {
       const now = config.shared[key];
       if (!now) return false; // Unshared while the file was being read.

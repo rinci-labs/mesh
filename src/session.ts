@@ -4,6 +4,7 @@ import { ActivityFeed, type Activity, type Watched } from "./activity";
 import { KEEPER, MeshClient, MONITOR, type Message } from "./client";
 import { renderMessage, WakeBudget } from "./guard";
 import type { Change, Detail } from "./detail";
+import { repoOf } from "./repo";
 import { Shelf } from "./share";
 import { openInvite, readInvite, refuseProjectSettings, Store } from "./store";
 import { ShareSync } from "./sync";
@@ -21,8 +22,12 @@ export interface SessionOptions {
   notify(text: string): void;
   /** What the agent is doing, for the user's panels. */
   activity?(): Activity | null | Promise<Activity | null>;
+  /** The folder it is in now, when that can change. */
+  where?(): string;
   /** Where the session is saved, for a panel that has its chat open. */
   chat?: Watched["chat"];
+  /** The answer the agent is writing. */
+  writing?: Watched["writing"];
   /** Folders the session worked in, besides what its file says. */
   folders?: Watched["folders"];
   /** Tasks and models, for a panel that has this agent open. */
@@ -68,8 +73,15 @@ export class MeshSession {
     this.client = client(this);
     this.sync = new ShareSync(this.client, store, shelf);
     this.feed = new ActivityFeed(this.client, {
-      activity: () => options.activity?.() ?? null,
+      activity: async () => {
+        const activity = await options.activity?.();
+        if (!activity) return null;
+        const folder = options.where?.() ?? options.cwd;
+        if (store.isExcluded(folder)) return activity;
+        return { ...activity, repo: repoOf(folder, (other) => !store.isExcluded(other)) ?? undefined };
+      },
       chat: () => options.chat?.() ?? null,
+      writing: () => options.writing?.() ?? "",
       folders: () => options.folders?.() ?? [],
       detail: (own) => this.detail(store, own),
       change: (change) => this.change(change),
@@ -129,6 +141,11 @@ export class MeshSession {
     this.sync.stop();
     this.feed.stop();
     this.client.stop();
+  }
+
+  /** The agent started, stopped or went on to something else. */
+  changed(): void {
+    this.feed.poke();
   }
 
   peers(): string {

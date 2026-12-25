@@ -98,7 +98,7 @@ export class OmpLimits {
     const omp = findProgram("omp");
     if (!omp) throw new Error("omp is not on the PATH");
     // Not in the project, and without what its .env could make the program load.
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:BUN|NODE|LD|DYLD)_/i.test(name)));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:BUN_|NODE_OPTIONS$|LD_|DYLD_)/i.test(name)));
     const child = Bun.spawn([omp, "usage", "--json", "--redact", "--no-extensions", "--provider", provider], {
       cwd: homedir(), env, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 20_000, windowsHide: true,
     });

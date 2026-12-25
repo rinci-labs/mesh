@@ -1,4 +1,6 @@
 /** Adds the mesh to the agent programs on this machine, with their own plugin commands. */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
 interface Program {
@@ -51,9 +53,58 @@ export function findProgram(command: string, path = process.env.PATH ?? ""): str
 }
 
 async function run(program: string, args: string[]): Promise<{ ok: boolean; output: string }> {
-  const child = Bun.spawn([program, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 90_000 });
+  const child = Bun.spawn([program, ...args], {
+    // Not in a project, whose files could set up something else.
+    cwd: homedir(), stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 90_000,
+  });
   const [out, err, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
   return { ok: code === 0, output: `${out}\n${err}`.trim() };
+}
+
+/** The profiles of omp, "" for the one without a name, and whether each has the mesh. */
+function ompProfiles(home: string): { name: string; ready: boolean }[] {
+  if (!findProgram("omp")) return [];
+  const omp = join(home, ".omp");
+  const has = (folder: string) => {
+    try {
+      const { plugins } = JSON.parse(readFileSync(join(folder, "plugins", "omp-plugins.lock.json"), "utf8"));
+      return plugins?.["@rinci/mesh"]?.enabled === true;
+    } catch {
+      return false; // No plugin at all.
+    }
+  };
+  let profiles: string[] = [];
+  try {
+    // It goes on a command line.
+    profiles = readdirSync(join(omp, "profiles")).filter((name) => /^\w[\w.-]*$/.test(name));
+  } catch {
+    // None made.
+  }
+  return [{ name: "", ready: has(omp) }, ...profiles.map((name) => ({ name, ready: has(join(omp, "profiles", name)) }))];
+}
+
+/** What starts an agent that joins the mesh: omp in each profile that has it, and Claude Code. */
+export function startable(home = homedir()): { label: string; detail: string; command: string }[] {
+  const omp = ompProfiles(home).filter(({ ready }) => ready)
+    .map(({ name }) => ({ label: "omp", detail: name && `profile ${name}`, command: name ? `omp --profile ${name}` : "omp" }));
+  return [...omp, ...(findProgram("claude") ? [{ label: "Claude Code", detail: "", command: "claude" }] : [])];
+}
+
+/** Adds the mesh to the programs here, and says how to add it to the ones that need a person. */
+export async function connectPrograms(log: (line: string) => void): Promise<boolean> {
+  // Of the bundle in plugin/, or of this file in src/.
+  const root = join(import.meta.dir, "..");
+  if (!existsSync(join(root, "scripts", "setup.ts"))) throw new Error("Run this in your clone of the mesh: bun run setup");
+  const ok = await installPlugins(root, log);
+  const missing = ompProfiles(homedir()).filter(({ ready }) => !ready);
+  if (missing.length > 0) {
+    log("\nomp profiles without the mesh. Add it to the ones you want:");
+    for (const { name } of missing) log(`  omp ${name ? `--profile ${name} ` : ""}plugin link "${root}"`);
+  }
+  log(`\nOther programs that speak MCP: add a stdio server with this command.\n  "${findProgram("mesh") ?? "mesh"}" mcp`);
+  log("Examples for Codex, Cursor and VS Code: https://mesh.rin.ci/docs/mcp/");
+  log("\nSessions that are open now join after a restart.");
+  return ok;
 }
 
 export type SetupState = "missing" | "ready" | "not installed";

@@ -1,15 +1,16 @@
 /** Shared sessions, between real clients over a relay in this process. */
 import { afterEach, expect, setSystemTime, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ActivityFeed, claudeActivity } from "../src/activity";
+import { ActivityFeed, claudeActivity, ClaudeTasks } from "../src/activity";
 import type { MeshClient, Peer } from "../src/client";
 import { serveRoom, type LocalRelay } from "../src/serve";
 import { MeshSession } from "../src/session";
 import { readTranscript, Shelf, shortId, type ShareRecord } from "../src/share";
 import { folderKey, newInvite, openInvite, Store } from "../src/store";
 import { ShareSync } from "../src/sync";
+import { remoteName, repoOf } from "../src/repo";
 import { cleanUsage, limitsFrom } from "../src/usage";
 
 const folders: string[] = [];
@@ -277,6 +278,9 @@ test("a panel shows what approved agents do, and tells nothing to or about other
     await until(() => session.client.status === "online");
     return session;
   };
+  mkdirSync(join(laptop.home, ".git"));
+  await Bun.write(join(laptop.home, ".git/HEAD"), "ref: refs/heads/main\n");
+  await Bun.write(join(laptop.home, ".git/config"), '[remote "origin"]\n\turl = https://me:ghp_secret@github.com/acme/shop.git\n');
   const agent = await open(laptop, "omp");
   await open(stranger, "obey-me");
 
@@ -299,7 +303,7 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   const mine = start(panel);
   const theirs = start(stranger);
   await until(() => mine.agents().some((one: any) => one.state === "working"), 20_000);
-  expect(mine.agents().find((one: any) => one.id === agent.client.id)).toMatchObject({ approved: true, task: "Fix [a GitHub token, removed]", since: 0, usage: activity.usage, doing: "", progress: null });
+  expect(mine.agents().find((one: any) => one.id === agent.client.id)).toMatchObject({ approved: true, task: "Fix [a GitHub token, removed]", since: 0, usage: activity.usage, doing: "", progress: null, repo: "acme/shop", branch: "main" });
   expect(JSON.stringify(mine.seen)).not.toContain("obey-me");
   activity.state = "idle";
   await until(() => mine.agents().some((one: any) => one.state === "idle" && one.since > 0), 10_000);
@@ -441,15 +445,16 @@ test("a laptop shares, a server keeps it, and a third device reads it once the l
 function feedOn(source: { file: string; program: "omp" | "claude-code" }, mayRead: (folders: string[]) => boolean) {
   const sent: any[] = [];
   const changes: object[] = [];
-  const feed = new ActivityFeed({ share: async (_id: string, frame: object) => void sent.push(frame) } as unknown as MeshClient, {
+  const online: Peer[] = [];
+  const feed = new ActivityFeed({ share: async (_id: string, frame: object) => void sent.push(frame), peers: () => online } as unknown as MeshClient, {
     activity: () => ({ state: "working", task: "", doing: "bash: pay salaries" }),
     chat: () => source, folders: () => [], isOwn: (device) => device === "own",
     detail: async () => ({ session: "s", tasks: [{ title: "", items: [{ text: "Set API_TOKEN=abcdefghijklmnop on staging", status: "active" }] }], models: [], efforts: [], sharedWith: null }),
     change: async (change) => (changes.push(change), "done"),
     mayRead: (_device, worked) => mayRead(worked),
   });
-  const panel = (device: string) => ({ id: `${device}.1`, device }) as Peer;
-  return { feed, sent, changes, panel };
+  const panel = (device: string, name = "1") => ({ id: `${device}.${name}`, device }) as Peer;
+  return { feed, sent, changes, panel, online };
 }
 
 test("a command from an excluded folder stays here, also before anyone opens the chat", async () => {
@@ -529,8 +534,84 @@ test("a copy that got lost on the way is asked for again", async () => {
     setSystemTime(new Date(Date.now() + 61_000));
     await sync.tick();
     expect(asked).toEqual([[key], [key]]);
+    // Also while its sender goes on with another one, asked for later.
+    const next = `${other.device.pub}.${"b".repeat(16)}`;
+    sync.receive(peer, { t: "have", items: [[key, Date.now()], [next, 5]] });
+    await until(() => asked.length === 3);
+    for (let n = 0; n < 3; n++) {
+      setSystemTime(new Date(Date.now() + 25_000));
+      sync.receive(peer, { t: "part", key: next, at: 5, n, of: 9, data: "x" });
+    }
+    await sync.tick();
+    expect(asked.slice(2)).toEqual([[next], [key]]);
   } finally {
     setSystemTime();
     sync.stop();
   }
+});
+
+test("a record that cannot be read for a moment keeps its mark; one that is gone does not", async () => {
+  const a = await machine();
+  const file = join(temporary(), "s.jsonl");
+  await Bun.write(file, omp("/work/shop"));
+  await a.shelf.share(file);
+  const key = await a.shelf.keyOf(file);
+  const record = join(a.home, "sessions", `${key}.json`);
+  rmSync(file);
+  await Bun.write(record, "{");
+  await a.shelf.publish(key);
+  expect(Object.keys(a.store.config().shared)).toEqual([key]);
+  rmSync(record);
+  await a.shelf.publish(key);
+  expect(a.store.config().shared).toEqual({});
+});
+
+test("the name of a repository, without what its address gives away", () => {
+  for (const [url, name] of [
+    ["git@github.com:acme/shop.git", "acme/shop"], ["https://github.com/acme/shop", "acme/shop"],
+    ["https://token@example.com/shop.git", "shop"], ["https://user:secret@example.com/", ""], ["https://example.com/acme/shop?token=secret", "acme/shop"],
+    ["C:\\\\repos\\\\shop", ""], ["/srv/git/shop.git", "git/shop"], ["ssh://git@example.com:22/acme/shop.git", "acme/shop"], ["", ""],
+  ]) expect(remoteName(url!)).toBe(name!);
+  // This one, from a folder below it.
+  expect(repoOf(import.meta.dir)?.name).toEndWith("mesh");
+  expect(repoOf(join(tmpdir(), "nothing-here"))).toBe(null);
+  // One that points to the network, to an excluded folder, or is no text at all.
+  const folder = temporary();
+  const at = (name: string, text: string) => (mkdirSync(join(folder, name)), writeFileSync(join(folder, name, ".git"), text), join(folder, name));
+  expect(repoOf(at("net", "gitdir: \\\\host\\share\n"))).toBe(null);
+  expect(repoOf(at("out", `gitdir: ${join(folder, "secret", ".git")}\n`), (path) => !path.includes("secret"))).toBe(null);
+  expect(repoOf(at("big", "x".repeat(1_000_000)))).toBe(null);
+});
+
+test("the tasks of a Claude Code session, in both ways it writes them", async () => {
+  const file = join(temporary(), "c.jsonl");
+  const call = (name: string, input: object, more = {}) => ({ type: "assistant", message: { content: [{ type: "tool_use", name, input }] }, ...more });
+  const first = lines(
+    { type: "user", toolUseResult: { task: { id: "1", subject: "Read it" } } }, { type: "user", toolUseResult: { task: { id: "2", subject: "Fix it" } } },
+    call("TaskUpdate", { taskId: "1", status: "completed" }), call("TaskUpdate", { taskId: "2", status: "completed" }, { isSidechain: true }),
+  );
+  const next = lines(call("TaskUpdate", { taskId: "2", status: "in_progress" }));
+  await Bun.write(file, first + next.slice(0, 20)); // Still being written.
+  const tasks = new ClaudeTasks();
+  await tasks.read(file, statSync(file).size);
+  expect(tasks.progress).toEqual({ done: 1, total: 2 });
+  await Bun.write(file, first + next);
+  await tasks.read(file, statSync(file).size);
+  expect(tasks.list).toEqual([{ title: "Tasks", items: [{ text: "Read it", status: "done" }, { text: "Fix it", status: "active" }] }]);
+  await Bun.write(file, lines(call("TodoWrite", { todos: [{ content: "One", status: "completed" }] })));
+  await tasks.read(file, statSync(file).size);
+  expect(tasks.list[0]!.items).toEqual([{ text: "One", status: "done" }]);
+});
+
+test("a new panel hears everything, however many were closed before it", async () => {
+  const file = join(temporary(), "s.jsonl");
+  await Bun.write(file, omp("/work/shop"));
+  const { feed, sent, panel, online } = feedOn({ file, program: "omp" }, () => true);
+  for (let n = 0; n < 8; n++) {
+    online.splice(0, 1, panel("own", String(n)));
+    const before = sent.length;
+    feed.watchedBy(online[0]!, false);
+    await until(() => sent.length > before);
+  }
+  feed.stop();
 });

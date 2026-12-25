@@ -1,7 +1,7 @@
 /**
  * `mesh watch`: the state of the mesh as JSON lines, for a panel. Commands come
  * as JSON lines on stdin, so that a panel needs one process and one connection:
- *   {"send": {"to": ID, "text": TEXT}}   to an agent
+ *   {"send": {"to": ID, "text": TEXT}}   to an agent; the answer repeats an "n" given with it
  *   {"chat": ID}                          follow an agent's chat; null to stop
  *   {"read": ID}                          a shared session
  *   {"set": {"to": ID, "model": MODEL}}   or "effort", or "share": true or false;
@@ -24,11 +24,16 @@ function cleanProgress(value: unknown): { done: number; total: number } | null {
 
 const line = (value: unknown, max: number) => cleanText(String(value ?? "")).replace(/\s+/g, " ").trim().slice(0, max);
 
+function cleanRepo(value: unknown): { repo: string; branch: string } {
+  const { name, branch } = (value ?? {}) as { name?: unknown; branch?: unknown };
+  return { repo: line(name, 80), branch: line(branch, 80) };
+}
+
 export async function watch(store: Store, invite: string): Promise<never> {
   const [room, device] = await Promise.all([openInvite(invite), store.device()]);
   const label = store.currentLabel() ?? "";
   const shelf = new Shelf(store, device);
-  const doing = new Map<string, { state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null }>();
+  const doing = new Map<string, { state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null; repo: string; branch: string }>();
   const asked = new Map<string, number>();
   const print = (value: object) => console.log(JSON.stringify(value));
 
@@ -37,15 +42,16 @@ export async function watch(store: Store, invite: string): Promise<never> {
     isTrusted: (pub) => pub in store.config().trusted,
     onMessage: () => {},
     onShare(from, data) {
-      const { t, state, task, usage, doing: now, progress, ok, text, turns, private: hidden } = (data ?? {}) as Record<string, unknown>;
+      const { t, state, task, usage, doing: now, progress, repo, ok, text, turns, private: hidden } = (data ?? {}) as Record<string, unknown>;
       if (t === "chat" && from.id === open) return print({ chat: { id: from.id, private: hidden === true, turns: cleanTurns(turns) } });
       if (t === "detail" && from.id === open) return print({ detail: { id: from.id, ...cleanDetail(data) } });
       if (t === "changed") return print({ changed: { id: from.id, ok: ok === true, text: line(text, 200) } });
-      if (t !== "activity" || (state !== "working" && state !== "idle")) return;
+      if (t !== "activity" || (state !== "working" && state !== "idle" && state !== "online")) return;
       const known = doing.get(from.id);
       // How long it was so before this panel asked, nobody said.
       const since = !known ? 0 : known.state === state ? known.since : Date.now();
-      doing.set(from.id, { state, task: line(task, 120), since, usage: cleanUsage(usage), doing: line(now, 200), progress: cleanProgress(progress) });
+      doing.set(from.id, { state, task: line(task, 120), since, usage: cleanUsage(usage), doing: line(now, 200), progress: cleanProgress(progress), ...cleanRepo(repo) });
+      void show();
     },
   });
   client.start();
@@ -55,7 +61,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
     const note = peer.device === device.pub ? "this device" : store.config().trusted[peer.device] || peer.fingerprint;
     // A stranger chose its own name, so it is not shown.
     if (!approved) return { id: peer.id, approved, device: peer.fingerprint, fingerprint: peer.fingerprint };
-    const now = doing.get(peer.id) ?? { state: "unknown", task: "", since: 0, usage: null, doing: "", progress: null };
+    const now = doing.get(peer.id) ?? { state: "unknown", task: "", since: 0, usage: null, doing: "", progress: null, repo: "", branch: "" };
     return { id: peer.id, approved, name: peer.name, kind: peer.kind, folder: peer.folder, device: note, fingerprint: peer.fingerprint, ...now };
   };
 
@@ -66,7 +72,24 @@ export async function watch(store: Store, invite: string): Promise<never> {
   };
 
   let last = "";
+  let showing = false;
+  let again = false;
   const show = async () => {
+    if (showing) return void (again = true);
+    showing = true;
+    try {
+      await look();
+    } catch {
+      // A file being replaced. The next look tries again.
+    } finally {
+      showing = false;
+    }
+    if (again) {
+      again = false;
+      void show();
+    }
+  };
+  const look = async () => {
     const peers = client.peers();
     const online = new Set(peers.map(({ id }) => id));
     for (const id of [...doing.keys(), ...asked.keys()]) {
@@ -79,7 +102,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
       ask(peer.id);
     }
     const state = {
-      room: label, status: client.status, reason: client.reason ?? "", fingerprint: await fingerprint(device.pub),
+      chats: store.config().chats === true, room: label, status: client.status, reason: client.reason ?? "", fingerprint: await fingerprint(device.pub),
       agents: peers.filter(hasAgent).map(describe),
       keepers: peers.filter((peer) => peer.kind === KEEPER && client.isTrusted(peer)).map(describe),
       sessions: await shelf.summaries(),
@@ -91,7 +114,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
 
   const run = async (input: string) => {
     const { send, chat, read, set } = JSON.parse(input) as {
-      send?: { to: string; text: string }; chat?: string | null; read?: string; set?: Change & { to: string };
+      send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string };
     };
     if (chat !== undefined && chat !== open) {
       const before = open;
@@ -101,9 +124,9 @@ export async function watch(store: Store, invite: string): Promise<never> {
     if (send) {
       try {
         const { state } = await client.send(send.to, send.text);
-        print({ sent: { to: send.to, ok: true, text: state === "delivered" ? "Delivered" : "Queued until the agent is back" } });
+        print({ sent: { to: send.to, n: send.n, ok: true, text: state === "delivered" ? "Delivered" : "Waiting until the agent is back" } });
       } catch (error) {
-        print({ sent: { to: send.to, ok: false, text: error instanceof Error ? error.message : String(error) } });
+        print({ sent: { to: send.to, n: send.n, ok: false, text: error instanceof Error ? error.message : String(error) } });
       }
     }
     if (set) {
@@ -132,5 +155,5 @@ export async function watch(store: Store, invite: string): Promise<never> {
     client.stop();
     process.exit(0);
   })();
-  for (;; await Bun.sleep(EVERY_MS)) await show().catch(() => {});
+  for (;; await Bun.sleep(EVERY_MS)) await show();
 }

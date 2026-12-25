@@ -1,13 +1,15 @@
 /** Tells the user's own panels, on approved devices, what an agent is doing. Only while a panel asks. */
 import { statSync } from "node:fs";
 import { CLOCKS_APART_MS, type MeshClient, type Peer } from "./client";
-import { cleanDetail, readChange, type Change, type Detail } from "./detail";
-import { redact } from "./guard";
+import { cleanDetail, readChange, type Change, type Detail, type Task } from "./detail";
+import { cleanText, redact } from "./guard";
+import type { Repo } from "./repo";
 import type { Usage } from "./usage";
-import { action, claudeSessionFile, foldersIn, liveChat, type Program, type Turn } from "./share";
+import { action, claudeSessionFile, fitChat, foldersIn, liveChat, type Program, type Turn } from "./share";
 
 export interface Activity {
-  state: "working" | "idle";
+  /** "online" when the program does not say what it does. */
+  state: "working" | "idle" | "online";
   /** The session's title. */
   task: string;
   usage?: Usage;
@@ -15,6 +17,8 @@ export interface Activity {
   doing?: string;
   /** How far it is with its own list of tasks. */
   progress?: { done: number; total: number };
+  /** The repository it works in. */
+  repo?: Repo;
 }
 
 export interface Source {
@@ -26,6 +30,8 @@ export interface Watched {
   activity(): Activity | null | Promise<Activity | null>;
   /** The session file, for a panel that has this chat open. */
   chat(): Source | null;
+  /** The answer it writes right now, which is not in the file yet. */
+  writing?(): string;
   /** Folders it worked in, besides what the file says. */
   folders(): string[];
   /** `own` when it is for a panel on this device. */
@@ -39,7 +45,18 @@ export interface Watched {
 
 /** A panel asks again within this time, or it is gone. */
 export const WATCH_MS = 90_000;
+/** How often to look: a chat that is open is to feel live. */
+const OPEN_MS = 500;
 const EVERY_MS = 2_000;
+/**
+ * The first change goes out at once, the ones right after it together. All agents
+ * of a device share two messages a second, and most of that is for themselves.
+ */
+const CHAT_SPACE_MS = 2_000;
+const SPACE_MS = 4_000;
+/** Of an agent whose chat nobody has open. */
+const CLOSED_SPACE_MS = 8_000;
+const WRITING_MAX = 8_000;
 const WATCHERS_MAX = 40;
 const PER_DEVICE_MAX = 5;
 /** Chats opened and changes asked for, per device: answers count towards what this device may send. */
@@ -47,21 +64,28 @@ const ASKS_MAX = 10;
 const ASKS_MS = 30_000;
 /** A change is meant for now, not for whenever the relay hands it over. */
 const CHANGE_MS = 60_000;
+const SWITCH_MS = 30_000;
 
 interface Watcher {
   device: string;
   until: number;
   told: string;
+  toldAt: number;
+  state: string;
   /** It has this agent's chat open; the state of the file it has seen. */
   chat: boolean;
   seen: string;
+  seenAt: number;
   detail: string;
+  detailAt: number;
 }
 
 export class ActivityFeed {
   private readonly watchers = new Map<string, Watcher>();
   private timer: NodeJS.Timeout | undefined;
   private busy = false;
+  private again = false;
+  private toldAll = 0;
   /** The chat as last read. */
   private last: { file: string; stamp: string; turns: Turn[] } | null = null;
   /** Folders the session file names, up to `size`. They add up. */
@@ -70,20 +94,27 @@ export class ActivityFeed {
   /** When the last change of each device was sent, by its own clock. */
   private readonly changed = new Map<string, number>();
   private changing = Promise.resolve();
+  private switching = false;
   private learning: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly client: MeshClient, private readonly watched: Watched) {}
 
   watchedBy(from: Peer, chat: boolean): void {
+    // A panel that was closed must not take the place of a new one.
+    const online = new Set(this.client.peers().map(({ id }) => id));
+    for (const id of this.watchers.keys()) if (!online.has(id)) this.watchers.delete(id);
     const known = this.watchers.get(from.id);
     const sameDevice = [...this.watchers.values()].filter(({ device }) => device === from.device).length;
     if (!known && (this.watchers.size >= WATCHERS_MAX || sameDevice >= PER_DEVICE_MAX)) return;
     const opened = chat && !known?.chat && this.mayAsk(from.device);
     this.watchers.set(from.id, {
-      device: from.device, until: Date.now() + WATCH_MS, told: known?.told ?? "", chat: chat && (opened || known?.chat === true), seen: opened ? "" : (known?.seen ?? ""),
-      detail: opened ? "" : (known?.detail ?? ""),
+      device: from.device, until: Date.now() + WATCH_MS, told: known?.told ?? "", toldAt: known?.toldAt ?? 0, state: known?.state ?? "", seenAt: opened ? 0 : (known?.seenAt ?? 0), chat: chat && (opened || known?.chat === true), seen: opened ? "" : (known?.seen ?? ""),
+      detail: opened ? "" : (known?.detail ?? ""), detailAt: opened ? 0 : (known?.detailAt ?? 0),
     });
-    this.timer ??= setInterval(() => void this.tell(), EVERY_MS);
+    this.timer ??= setInterval(() => {
+      const open = [...this.watchers.values()].some((watcher) => watcher.chat);
+      if (open || Date.now() - this.toldAll >= EVERY_MS) void this.tell();
+    }, OPEN_MS);
     this.timer.unref();
     if (!known || opened) void this.tell();
   }
@@ -94,9 +125,15 @@ export class ActivityFeed {
     this.watchers.clear();
   }
 
+  /** Something happened: whoever watches hears it now, not at the next look. */
+  poke(): void {
+    if (this.watchers.size > 0) void this.tell();
+  }
+
   private async tell(): Promise<void> {
-    if (this.busy) return;
+    if (this.busy) return void (this.again = true);
     this.busy = true;
+    this.toldAll = Date.now();
     try {
       for (const [id, { until }] of this.watchers) if (Date.now() > until) this.watchers.delete(id);
       if (this.watchers.size === 0) return this.stop();
@@ -106,6 +143,10 @@ export class ActivityFeed {
       // A session file being replaced, say. The next round tries again.
     } finally {
       this.busy = false;
+      if (this.again) {
+        this.again = false;
+        void this.tell();
+      }
     }
   }
 
@@ -144,9 +185,13 @@ export class ActivityFeed {
       throw new Error("That arrived too late and was not done. Try again.");
     }
     this.changed.set(device, sentAt);
-    // One that hangs must not hold up the next.
-    return Promise.race([this.watched.change(change), Bun.sleep(CHANGE_MS / 2).then((): never => {
-      throw new Error("The agent did not answer in time");
+    if (change.share !== undefined) return this.watched.change(change);
+    // One that hangs must not hold up the rest, nor finish after a later one.
+    if (this.switching) throw new Error("The last switch is not done yet. Try again in a moment.");
+    this.switching = true;
+    const work = this.watched.change(change).finally(() => (this.switching = false));
+    return Promise.race([work, Bun.sleep(SWITCH_MS).then((): never => {
+      throw new Error("This takes long. It can still happen.");
     })]);
   }
 
@@ -185,21 +230,23 @@ export class ActivityFeed {
     const activity = await this.watched.activity();
     if (!activity) return;
     const task = redact(activity.task).replace(/\p{Co}/gu, "").trim().slice(0, 120);
-    const { state, usage, doing, progress } = activity;
+    const { state, usage, doing, progress, repo } = activity;
     // After the activity, so that its folder is among them.
     const source = this.forOthers(this.watchers.values()) ? await this.learn() : this.watched.chat();
     for (const [id, watcher] of this.watchers) {
       // A command says as much as the chat it is in.
-      const frame = { t: "activity", state, task, usage, ...(this.mayRead(watcher.device, source) ? { doing, progress } : {}) };
+      const frame = { t: "activity", state, task, usage, repo, ...(this.mayRead(watcher.device, source) ? { doing, progress } : {}) };
       const text = JSON.stringify(frame);
-      if (watcher.told === text) continue;
-      watcher.told = text;
+      // Whether it works is worth a message of its own.
+      if (watcher.told === text || (watcher.state === state && Date.now() - watcher.toldAt < (watcher.chat ? SPACE_MS : CLOSED_SPACE_MS))) continue;
+      Object.assign(watcher, { told: text, toldAt: Date.now(), state });
       this.client.share(id, frame).catch(() => void (watcher.told = ""));
     }
   }
 
   private async tellChat(): Promise<void> {
-    const open = [...this.watchers].filter(([, { chat }]) => chat);
+    const open = [...this.watchers].filter(([, { chat, seenAt }]) => chat && Date.now() - seenAt >= CHAT_SPACE_MS);
+    if (open.length === 0) return;
     const others = this.forOthers(open.map(([, watcher]) => watcher));
     // Nobody may read it: do not read the file either.
     if (!others && !open.some(([, { device }]) => this.watched.isOwn(device))) {
@@ -212,6 +259,8 @@ export class ActivityFeed {
     const learned = others ? await this.learn() : source;
     if (learned?.file !== source?.file) return; // Another session by now: the next round.
     const last = source ? this.last : null;
+    const writing = this.writing(last?.turns.at(-1));
+    const turns = writing ? fitChat([...(last?.turns ?? []), { role: "agent", text: writing, live: true }]) : (last?.turns ?? []);
     for (const [id, watcher] of open) {
       if (!this.mayRead(watcher.device, source)) {
         this.tellTurns(id, watcher, "private", { private: true });
@@ -220,18 +269,26 @@ export class ActivityFeed {
       const detail = { t: "detail", ...cleanDetail(await this.watched.detail(this.watched.isOwn(watcher.device))) };
       if (this.watched.chat()?.file !== source?.file) return;
       const text = JSON.stringify(detail);
-      if (watcher.detail !== text) {
-        watcher.detail = text;
+      if (watcher.detail !== text && Date.now() - watcher.detailAt >= CHAT_SPACE_MS) {
+        Object.assign(watcher, { detail: text, detailAt: Date.now() });
         this.client.share(id, detail).catch(() => void (watcher.detail = ""));
       }
-      this.tellTurns(id, watcher, `${source?.file} ${last?.stamp}`, { turns: last?.turns ?? [] });
+      this.tellTurns(id, watcher, `${source?.file} ${last?.stamp} ${writing && this.watched.writing?.().length}`, { turns });
     }
   }
 
   private tellTurns(id: string, watcher: Watcher, seen: string, what: object): void {
     if (watcher.seen === seen) return;
-    watcher.seen = seen;
+    Object.assign(watcher, { seen, seenAt: Date.now() });
     this.client.share(id, { t: "chat", ...what }).catch(() => void (watcher.seen = ""));
+  }
+
+  /** What it is writing, up to the last whole word: half a credential would not be known as one. */
+  private writing(last: Turn | undefined): string {
+    const text = this.watched.writing?.() ?? "";
+    const clean = redact(cleanText(text.slice(0, text.search(/\s\S*$/) + 1))).trim();
+    if (!clean || (last?.role === "agent" && last.text.includes(clean))) return "";
+    return clean.length > WRITING_MAX ? `…${clean.slice(-WRITING_MAX)}` : clean;
   }
 
   private async readChat({ file, program }: Source): Promise<void> {
@@ -259,13 +316,84 @@ export function claudeChat(id = process.env.CLAUDE_CODE_SESSION_ID): Source | nu
   }
 }
 
-export function claudeActivity(id = process.env.CLAUDE_CODE_SESSION_ID): () => Promise<Activity | null> {
+/** Claude Code's own list of tasks, as its session file tells it. Only what is new is read. */
+export class ClaudeTasks {
+  private file = "";
+  private size = 0;
+  private items = new Map<string, Task>();
+  private busy = false;
+
+  get list(): Detail["tasks"] {
+    return this.items.size ? [{ title: "Tasks", items: [...this.items.values()] }] : [];
+  }
+
+  get progress(): Activity["progress"] {
+    const items = [...this.items.values()].filter(({ status }) => status !== "dropped");
+    return items.length ? { done: items.filter(({ status }) => status === "done").length, total: items.length } : undefined;
+  }
+
+  async read(file: string, size: number): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      if (file !== this.file || size < this.size) Object.assign(this, { file, size: 0, items: new Map() });
+      const STEP = 8 * 1024 * 1024;
+      while (this.size < size) {
+        const bytes = await Bun.file(file).slice(this.size, Math.min(size, this.size + STEP)).bytes();
+        const end = bytes.lastIndexOf(10) + 1;
+        // A line longer than that holds no task; one still being written comes later.
+        if (end === 0 && bytes.length < STEP) return;
+        for (const line of new TextDecoder().decode(bytes.subarray(0, end)).split("\n")) if (/"Task(?:Update|Create)"|"TodoWrite"|"toolUseResult":\{"task":/.test(line)) this.take(line);
+        this.size += end || bytes.length;
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private take(line: string): void {
+    let entry: Record<string, any>;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (entry.isSidechain) return;
+    const made = entry.toolUseResult?.task;
+    if (made?.id && made.subject) this.items.set(String(made.id), { text: String(made.subject), status: "pending" });
+    const STATUS: Record<string, Task["status"]> = { pending: "pending", in_progress: "active", completed: "done", deleted: "dropped" };
+    for (const { name, input } of Array.isArray(entry.message?.content) ? entry.message.content : []) {
+      const item = name === "TaskUpdate" ? this.items.get(String(input?.taskId)) : undefined;
+      if (item) {
+        item.status = STATUS[input.status] ?? item.status;
+        item.text = input.subject ? String(input.subject) : item.text;
+      } else if (name === "TodoWrite" && Array.isArray(input?.todos)) {
+        // Older versions write the whole list each time.
+        this.items = new Map(input.todos.map((todo: any, at: number) => [`todo ${at}`, { text: String(todo?.content ?? ""), status: STATUS[todo?.status] ?? "pending" }]));
+      }
+    }
+  }
+}
+
+export function claudeActivity(id = process.env.CLAUDE_CODE_SESSION_ID, tasks = new ClaudeTasks()): () => Promise<Activity | null> {
   let task = "";
+  let known: ({ stamp: string } & Awaited<ReturnType<typeof read>>) | null = null;
   return async () => {
     if (!id) return null;
     const file = claudeChat(id)?.file;
     if (!file) return { state: "idle", task };
     const { size, mtimeMs } = statSync(file);
+    const stamp = `${file} ${size} ${mtimeMs}`;
+    if (known?.stamp !== stamp) known = { stamp, ...(await read(file, size)) };
+    const { state, title, usage, doing } = known;
+    await tasks.read(file, size);
+    const { progress } = tasks;
+    task = title || task;
+    const working = state === "working" && Date.now() - mtimeMs < SILENT_MS;
+    return { state: working ? "working" : "idle", task, ...(working && doing ? { doing } : {}), ...(usage ? { usage } : {}), ...(progress ? { progress } : {}) };
+  };
+
+  async function read(file: string, size: number): Promise<{ state?: Activity["state"]; title: string; usage?: Usage; doing?: string }> {
     const lines = (await Bun.file(file).slice(Math.max(0, size - TAIL)).text()).split("\n");
     let state: Activity["state"] | undefined;
     let title = "";
@@ -296,8 +424,6 @@ export function claudeActivity(id = process.env.CLAUDE_CODE_SESSION_ID): () => P
       if (entry.type === "assistant") state = entry.message?.stop_reason === "tool_use" || !entry.message?.stop_reason ? "working" : "idle";
       else state = /\[Request interrupted|"<(?:local-)?command-/.test(JSON.stringify(entry.message?.content ?? "")) ? "idle" : "working";
     }
-    task = title || task;
-    const working = state === "working" && Date.now() - mtimeMs < SILENT_MS;
-    return { state: working ? "working" : "idle", task, ...(working && doing ? { doing } : {}), ...(usage ? { usage: { ...usage, cost } } : {}) };
-  };
+    return { state, title, doing, ...(usage ? { usage: { ...usage, cost } } : {}) };
+  }
 }

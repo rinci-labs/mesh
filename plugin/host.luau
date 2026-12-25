@@ -7,6 +7,7 @@ local ui = tern.ui
 local BUN = { "bun", "--no-env-file", "--config=" .. tern.plugin.dir .. "/bunfig.toml", tern.plugin.dir .. "/mesh.js" }
 local RETRY_MS = 5000
 local SETTLE_S = 10
+local STALE_S = 60
 -- Below this many columns the list and the chat take turns.
 local NARROW = 90
 
@@ -15,10 +16,11 @@ type Usage = { model: string, tokens: number?, window: number?, cost: number?, a
 type Agent = {
 	id: string, approved: boolean, name: string?, kind: string?, folder: string?,
 	device: string, fingerprint: string, state: string?, task: string?, since: number?, usage: Usage?, doing: string?,
-	progress: { done: number, total: number }?,
+	progress: { done: number, total: number }?, repo: string?, branch: string?,
 }
 type Session = { id: string, at: number, title: string, program: string, folder: string, turns: number, device: string }
 type Mesh = {
+	chats: boolean,
 	room: string, status: string, reason: string, fingerprint: string,
 	agents: { Agent }, keepers: { Agent }, sessions: { Session },
 }
@@ -27,9 +29,19 @@ type Detail = {
 	id: string, session: string, tasks: { { title: string, items: { Task } } }, models: { { id: string, name: string } },
 	model: string?, efforts: { string }, effort: string?, sharedWith: { string }?,
 }
-type Turn = { role: string, text: string, from: string?, actions: { string }? }
+type Turn = { role: string, text: string, from: string?, actions: { string }?, live: boolean? }
 type Chat = { id: string, turns: { Turn }, private: boolean?, earlier: number?, at: number? }
+type Sent = { to: string, n: number, text: string, status: string?, before: number, at: number, queued: boolean }
+-- `cursor` counts bytes before the caret; `typing` joins letters into one step to undo.
+type Draft = { text: string, cursor: number, past: { { text: string, cursor: number } }, typing: boolean }
+type Topic = { id: string, title: string, text: string, acts: { string } }
 type State = {
+	-- No room on this machine yet.
+	setup: boolean,
+	-- The guide shows in place of a chat, once it is read.
+	guide: boolean, topics: { Topic }?,
+	-- How the list is grouped, and the groups that are folded. Kept with the pane.
+	by: string, folded: { [string]: boolean },
 	mesh: Mesh?, problem: string?, child: Child?,
 	-- The chosen row: an agent or a shared session.
 	open: string?, chat: Chat?, detail: Detail?, away: boolean,
@@ -38,7 +50,9 @@ type State = {
 	-- The open agent as last seen: it stays open when it goes offline.
 	last: Agent?,
 	opened: number,
-	drafts: { [string]: string }, note: { ok: boolean, text: string, to: string? }?,
+	-- Messages on their way to a chat, which does not show them yet.
+	sent: { Sent }, count: number,
+	drafts: { [string]: Draft }, note: { ok: boolean, text: string }?,
 }
 
 local function span(text: string, style: string?): any
@@ -85,28 +99,80 @@ local function session_of(state: State): Session?
 	return nil
 end
 
--- Agents at work first; each group keeps its order, so rows do not jump about.
-local function groups(mesh: Mesh): ({ Agent }, { Agent })
-	local working, rest = {}, {}
+local function at_work(mesh: Mesh): number
+	local count = 0
 	for _, agent in mesh.agents do
-		if agent.approved then
-			table.insert(if agent.state == "working" then working else rest, agent)
-		end
+		count += if agent.approved and agent.state == "working" then 1 else 0
 	end
-	local function by_name(a: Agent, b: Agent): boolean
-		return (a.name or "") < (b.name or "")
-	end
-	table.sort(working, by_name)
-	table.sort(rest, by_name)
-	return working, rest
+	return count
 end
 
-local function row_ids(mesh: Mesh): { string }
+type Group = { key: string, title: string, icon: string?, agents: { Agent }, working: number }
+
+-- Keys of nodes may hold letters, digits and a few signs; a folder has any name.
+local function group_key(title: string): string
+	return "g-" .. string.gsub(title, "[^%w]", function(sign)
+		return string.format("_%x", string.byte(sign))
+	end)
+end
+
+-- The agents by repository, folder, device or state. What is at work comes first; otherwise the
+-- order stays, so cards do not jump about.
+local function groups(state: State, mesh: Mesh): { Group }
+	local found: { Group }, by_title = {}, {} :: { [string]: Group }
+	for _, agent in mesh.agents do
+		if not agent.approved then
+			continue
+		end
+		local working = agent.state == "working"
+		local title = if state.by == "device" then (if agent.device == "this device" then "This device" else agent.device)
+			elseif state.by == "state" then (if working then "Working" else "Ready")
+			elseif state.by == "repo" and (agent.repo or "") ~= "" then agent.repo :: string
+			else agent.folder or "No folder"
+		local group = by_title[title]
+		if not group then
+			group = {
+				key = group_key(title), title = title, agents = {}, working = 0,
+				icon = if state.by == "device" then "monitor" elseif state.by == "state" then nil
+					elseif title == agent.repo then "git-branch" else "folder",
+			}
+			by_title[title] = group
+			table.insert(found, group)
+		end
+		table.insert(group.agents, agent)
+		group.working += if working then 1 else 0
+	end
+	for _, group in found do
+		table.sort(group.agents, function(a, b)
+			local first, second = a.state == "working", b.state == "working"
+			if first ~= second then
+				return first
+			end
+			return (a.name or a.id) < (b.name or b.id)
+		end)
+	end
+	table.sort(found, function(a, b)
+		if (a.working > 0) ~= (b.working > 0) then
+			return a.working > 0
+		end
+		return string.lower(a.title) < string.lower(b.title)
+	end)
+	return found
+end
+
+-- The rows as they show, without those in a folded group.
+local function row_ids(state: State, mesh: Mesh, all: boolean?): { string }
 	local ids = {}
-	local working, rest = groups(mesh)
-	for _, list in { working, rest, mesh.sessions } :: { { any } } do
-		for _, item in list do
-			table.insert(ids, item.id)
+	for _, group in groups(state, mesh) do
+		if all or not state.folded[group.key] then
+			for _, agent in group.agents do
+				table.insert(ids, agent.id)
+			end
+		end
+	end
+	if all or not state.folded.shared then
+		for _, session in mesh.sessions do
+			table.insert(ids, session.id)
 		end
 	end
 	return ids
@@ -130,7 +196,7 @@ local function step(state: State, by: number)
 	if not mesh then
 		return
 	end
-	local ids = row_ids(mesh)
+	local ids = row_ids(state, mesh)
 	local at = table.find(ids, state.open or "")
 	state.chosen = true
 	choose(state, ids[math.clamp(if at then at + by else 1, 1, math.max(1, #ids))])
@@ -141,8 +207,8 @@ local function update(state: State, mesh: Mesh)
 	local session, chat = session_of(state), state.chat
 	state.last = agent_of(state) or state.last
 	-- While the agents still come in, one at work is more worth to see.
-	local first = row_ids(mesh)[1]
-	local better = os.time() - state.opened < SETTLE_S and first ~= state.open and #(groups(mesh)) > 0
+	local first = row_ids(state, mesh, true)[1]
+	local better = os.time() - state.opened < SETTLE_S and first ~= state.open and at_work(mesh) > 0
 	if state.chosen and not agent_of(state) and not session and not (state.last and state.last.id == state.open) then
 		state.chosen = false -- A shared session that is no longer there.
 	end
@@ -153,6 +219,137 @@ local function update(state: State, mesh: Mesh)
 	elseif session and chat and chat.at ~= session.at then
 		tell(state, { read = session.id }) -- It went on.
 	end
+end
+
+local function is_panel(turn: Turn): boolean
+	return turn.role == "other" and string.find(turn.from or "", "^panel%-") ~= nil
+end
+
+-- How often a chat holds this text from a panel.
+local function times_said(chat: Chat?, text: string): number
+	local function plain(value: string): string
+		return (string.gsub(value, "%s+", ""))
+	end
+	local wanted, count = plain(text), 0
+	for _, turn in if chat then chat.turns else {} do
+		if is_panel(turn) and plain(turn.text) == wanted then
+			count += 1
+		end
+	end
+	return count
+end
+
+-- Drops what the chat shows by now, and what it never will.
+local has_chat: (string?) -> boolean
+local function settle(state: State)
+	local agent = agent_of(state)
+	local kind = if agent then agent.kind else nil
+	local left = {}
+	for _, message in state.sent do
+		local shown = message.to == state.open and times_said(state.chat, message.text) > message.before
+		if not shown and not (message.status and os.time() - message.at > (if has_chat(kind) then STALE_S else 3600)) then
+			table.insert(left, message)
+		end
+	end
+	state.sent = left
+end
+
+-- A line under the field, for a moment: the model and effort come back in its place.
+local function notify(state: State, cx: any, note: { ok: boolean, text: string })
+	state.note = note
+	tern.timer(4000, function()
+		if state.note == note and running(cx.pane) then
+			state.note = nil
+			cx:render()
+		end
+	end)
+end
+
+-- ------------------------------------------------------------------ the draft
+
+local function draft_of(state: State, id: string): Draft
+	local draft = state.drafts[id]
+	if not draft then
+		draft = { text = "", cursor = 0, past = {}, typing = false }
+		state.drafts[id] = draft
+	end
+	return draft
+end
+
+-- Tern counts UTF-16 units, Luau bytes.
+local function units(text: string): number
+	local count = 0
+	for _, code in utf8.codes(text) do
+		count += if code > 0xFFFF then 2 else 1
+	end
+	return count
+end
+
+local function bytes(text: string, wanted: number): number
+	local count = 0
+	for at, code in utf8.codes(text) do
+		if count >= wanted then
+			return at - 1
+		end
+		count += if code > 0xFFFF then 2 else 1
+	end
+	return #text
+end
+
+local function replace(draft: Draft, from: number, to: number, text: string, typing: boolean?)
+	if from ~= to or text ~= "" then
+		if not (typing and draft.typing) then
+			table.insert(draft.past, { text = draft.text, cursor = draft.cursor })
+			if #draft.past > 100 then
+				table.remove(draft.past, 1)
+			end
+		end
+		draft.text = string.sub(draft.text, 1, from) .. text .. string.sub(draft.text, to + 1)
+	end
+	draft.cursor = from + #text
+	draft.typing = typing == true and text ~= " "
+end
+
+local function undo(draft: Draft)
+	local before = table.remove(draft.past)
+	if before then
+		draft.text, draft.cursor, draft.typing = before.text, before.cursor, false
+	end
+end
+
+-- One letter to a side, from the caret.
+local function beside(draft: Draft, by: number): number
+	if by < 0 then
+		local at = if draft.cursor > 0 then utf8.offset(draft.text, -1, draft.cursor + 1) else nil
+		return if at then at - 1 else 0
+	end
+	local at = if draft.cursor < #draft.text then utf8.offset(draft.text, 2, draft.cursor + 1) else nil
+	return if at then at - 1 else #draft.text
+end
+
+-- What a key does to the draft; false when nothing.
+local function edit(draft: Draft, key: any): boolean
+	local at = draft.cursor
+	if key.name == "backspace" then
+		replace(draft, beside(draft, -1), at, "")
+	elseif key.name == "delete" then
+		local to = beside(draft, 1)
+		replace(draft, at, to, "")
+	elseif key.name == "left" or key.name == "right" then
+		draft.cursor, draft.typing = beside(draft, if key.name == "left" then -1 else 1), false
+	elseif key.name == "home" then
+		local before = string.sub(draft.text, 1, at)
+		draft.cursor, draft.typing = #(string.match(before, "^(.*\n)") or ""), false
+	elseif key.name == "end" then
+		draft.cursor, draft.typing = (string.find(draft.text, "\n", at + 1, true) or #draft.text + 1) - 1, false
+	elseif key.name == "enter" then
+		replace(draft, at, at, "\n")
+	elseif key.text and (key.name == "paste" or not (key.ctrl or key.meta)) then
+		replace(draft, at, at, (string.gsub(key.text, "\r\n?", "\n")), key.name ~= "paste")
+	else
+		return false
+	end
+	return true
 end
 
 -- Runs `mesh watch` for as long as the pane is there.
@@ -184,30 +381,42 @@ local function connect(state: State, cx: any)
 				if not good then
 					return
 				end
-				if data.agents then
+				if data.setup then
+					state.setup, state.mesh = true, nil
+				elseif data.agents then
+					state.setup = false
 					update(state, data)
-				elseif data.sent and data.sent.to == state.open then
-					state.note = data.sent
-					if data.sent.ok then
-						state.drafts[data.sent.to] = nil
+				elseif data.sent then
+					for at, message in state.sent do
+						if message.n ~= data.sent.n then
+							continue
+						end
+						if data.sent.ok then
+							message.status = data.sent.text
+							-- A chat that stays on its device never shows it.
+							if state.chat and state.chat.private and message.to == state.open then
+								table.remove(state.sent, at)
+								notify(state, cx, data.sent)
+							end
+						else
+							table.remove(state.sent, at)
+							-- Not lost: back into the field, unless the user went on.
+							if draft_of(state, message.to).text == "" then
+								replace(draft_of(state, message.to), 0, 0, message.text)
+							end
+							if message.to == state.open then
+								state.note = data.sent
+							end
+						end
+						break
 					end
 				elseif data.chat and data.chat.id == state.open then
 					state.chat = data.chat
-					if state.note and state.note.ok then
-						state.note = nil -- What was sent shows in the chat now.
-					end
+					settle(state)
 				elseif data.detail and data.detail.id == state.open then
 					state.detail = data.detail
 				elseif data.changed and data.changed.id == state.open then
-					local note = data.changed
-					state.note = note
-					-- The model and effort come back in its place.
-					tern.timer(4000, function()
-						if state.note == note and running(cx.pane) then
-							state.note = nil
-							cx:render()
-						end
-					end)
+					notify(state, cx, data.changed)
 				elseif data.read and data.read.id == state.open then
 					state.chat = data.read
 				end
@@ -216,6 +425,14 @@ local function connect(state: State, cx: any)
 			exit = function(result)
 				local why = string.gsub(result.stderr, "%s+$", "")
 				state.chat = nil
+				-- What had no answer yet goes back into its field.
+				for _, message in state.sent do
+					local draft = draft_of(state, message.to)
+					if not message.status and draft.text == "" then
+						replace(draft, 0, 0, message.text)
+					end
+				end
+				state.sent = {}
 				again(if why ~= "" then why else "The connection to the mesh ended")
 			end,
 		})
@@ -233,10 +450,15 @@ end
 
 local function send(state: State)
 	local agent = agent_of(state)
-	local draft = if agent then state.drafts[agent.id] else nil
-	if agent and draft and string.find(draft, "%S") then
-		state.note = { ok = true, text = "Sending…" }
-		tell(state, { send = { to = agent.id, text = draft } })
+	local text = if agent then draft_of(state, agent.id).text else ""
+	if agent and string.find(text, "%S") then
+		state.count += 1
+		table.insert(state.sent, {
+			to = agent.id, n = state.count, text = text, at = os.time(), before = times_said(state.chat, text),
+			queued = agent.state == "working",
+		})
+		state.drafts[agent.id], state.note = nil, nil
+		tell(state, { send = { to = agent.id, text = text, n = state.count } })
 	end
 end
 
@@ -257,15 +479,20 @@ local function id_of(node: string): string
 	return (string.gsub(key, "~", "."))
 end
 
-local function group(state: State, key: string, title: string, items: { any }): { any }
-	if #items == 0 then
-		return {}
+local function group(state: State, key: string, title: string, icon: string?, working: number, items: { any }): any
+	local path = "main.split.side.list." .. key
+	local head: { any } = {}
+	if icon then
+		table.insert(head, ui.node("icon", { name = icon, tone = "muted" }))
 	end
-	local selected = if state.open then "main.split.side.list." .. key .. "." .. key_of(state.open) else nil
-	return {
-		ui.node("text", { key = key .. "-title", spans = { span(title, "muted"), span("  " .. #items, "dim") } }),
-		ui.node("list", { key = key, selected = selected }, items),
-	}
+	table.insert(head, ui.text({ span(title), span("  " .. #items, "dim") }))
+	if working > 0 and state.by ~= "state" then
+		table.insert(head, ui.text({ span(working .. " working", "accent") }))
+	end
+	return ui.node("section", { key = key, head = path .. ".head", collapsible = true, collapsed = state.folded[key] == true }, {
+		ui.node("row", { key = "head", align = "center", gap = "sm" }, head),
+		ui.node("list", { key = "items", selected = if state.open then path .. ".items." .. key_of(state.open) else nil }, items),
+	})
 end
 
 local WARN, BAD = 0.8, 0.95
@@ -337,12 +564,14 @@ local function one_line(spans: { any }, grow: boolean?): any
 	return ui.node("text", { spans = spans, wrap = "none", lines = 1, grow = if grow then 1 else 0, shrink = if grow then 1 else 0 })
 end
 
--- One quiet line under the field: the model, how full the context is, the cost.
-local function footer(state: State, usage: Usage?, working: boolean, detail: Detail?): any
+-- The field, and in the same box what the next message runs on: the model, the
+-- effort, how full the context is, the cost.
+local function composer(state: State, agent: Agent, online: boolean): any
+	local usage, detail = agent.usage, if online then state.detail else nil
+	local draft = draft_of(state, agent.id)
 	local left: { any } = {}
 	if state.note then
-		local text = state.note.text .. (if working and state.note.ok and state.note.to then ". The agent reads it at its next step" else "")
-		left = { one_line({ span(text, if state.note.ok then "muted" else "error") }, true) }
+		left = { one_line({ span(state.note.text, if state.note.ok then "muted" else "error") }, true) }
 	elseif detail and #detail.models > 0 then
 		local options = {}
 		for _, model in detail.models do
@@ -358,6 +587,9 @@ local function footer(state: State, usage: Usage?, working: boolean, detail: Det
 		end
 	elseif usage then
 		left = { ui.text({ span(usage.model, "muted") }) }
+	end
+	if #left == 0 then
+		left = { ui.text("") } -- It holds the button at the other end.
 	end
 	local right: { any } = {}
 	if usage and usage.tokens then
@@ -376,8 +608,18 @@ local function footer(state: State, usage: Usage?, working: boolean, detail: Det
 	if usage and usage.cost and usage.cost >= 0.005 then
 		table.insert(right, one_line({ span(string.format("$%.2f", usage.cost), "muted") }))
 	end
-	return ui.node("row", { key = "foot", justify = "between", align = "center" }, {
-		ui.node("row", { align = "center" }, left), ui.node("row", { align = "center", gap = "sm" }, right),
+	table.insert(right, ui.node("button", {
+		key = "send", icon = "arrow-up", variant = "primary", size = "sm", title = "Send (Enter)",
+		disabled = not online or not string.find(draft.text, "%S"), actions = { click = "send" },
+	}))
+	return ui.node("col", { key = "composer", gap = "none" }, {
+		ui.node("editor", {
+			key = "draft-" .. key_of(agent.id), text = draft.text, cursor = units(string.sub(draft.text, 1, draft.cursor)), maxLines = 10,
+			placeholder = if online then "Write to this agent" else "This agent is offline", readonly = not online,
+		}),
+		ui.node("row", { key = "bar", justify = "between", align = "center" }, {
+			ui.node("row", { align = "center", gap = "xs" }, left), ui.node("row", { align = "center", gap = "sm" }, right),
+		}),
 	})
 end
 
@@ -385,6 +627,7 @@ end
 local function place(folder: string?, device: string): string
 	return (folder or "") .. (if device == "this device" then "" else " · " .. device)
 end
+
 
 -- What runs out first, when something is about to.
 local function shortage(agent: Agent): (string?, string?)
@@ -404,20 +647,74 @@ local function shortage(agent: Agent): (string?, string?)
 	return text, if most >= BAD then "error" else "warning"
 end
 
+-- Programs that show their chat. Others only speak MCP, which has no way to.
+function has_chat(kind: string?): boolean
+	return kind == "omp" or kind == "claude-code"
+end
+
+-- A client of MCP names itself, such as "codex-mcp-client".
+local function program_name(kind: string?): string
+	local name = kind or "Agent"
+	if name == "claude-code" then
+		return "Claude Code"
+	elseif name == "omp" then
+		return name
+	end
+	local short = string.gsub(string.gsub(name, "%-mcp%-client$", ""), "[-_]mcp$", "")
+	return string.upper(string.sub(short, 1, 1)) .. string.sub(short, 2)
+end
+
+local function logo(kind: string?): string?
+	local name = string.lower(kind or "")
+	return if string.find(name, "claude") then "provider:anthropic" elseif string.find(name, "codex") or string.find(name, "openai") then "provider:openai"
+		elseif string.find(name, "cursor") then "provider:cursor" elseif string.find(name, "gemini") then "provider:google"
+		elseif string.find(name, "code") or string.find(name, "copilot") then "provider:github-copilot" else nil
+end
+
+-- The program and where it runs. What stands above it already, as the heading of
+-- the group or as the title, is left out.
+local function about(agent: Agent, group: string?): string
+	local repo, folder = agent.repo or "", agent.folder or ""
+	local titled = (agent.task or "") ~= ""
+	local same = folder == (string.match(repo, "([^/]+)$") or repo)
+	local text = program_name(agent.kind)
+	if folder ~= "" and folder ~= group and (titled or group ~= nil) and not (group == repo and same) then
+		text ..= " in " .. folder
+	end
+	if repo ~= "" and group == nil and not same then
+		text ..= " · " .. repo
+	end
+	if (agent.branch or "") ~= "" then
+		text ..= " · " .. agent.branch :: string
+	end
+	return text .. (if agent.device == "this device" or agent.device == group then "" else " · " .. agent.device)
+end
+
+local function face(kind: string?, account: string?, extra: { [string]: any }?): any
+	local props: { [string]: any } = {
+		key = "face", text = kind or "", seed = kind or "", title = kind,
+		icon = if account then "provider:" .. account else logo(kind),
+	}
+	for name, value in extra or {} do
+		props[name] = value
+	end
+	return ui.node("avatar", props)
+end
+
 -- One agent, with all there is to know at a glance: what it is on, what it does
 -- right now, how far its tasks are, where it runs, its model and its context.
-local function agent_row(agent: Agent): any
+local function agent_row(agent: Agent, group: string?): any
 	local working = agent.state == "working"
 	local task, doing = agent.task or "", agent.doing or ""
 	local usage, progress = agent.usage, agent.progress
 	local short, tone = shortage(agent)
-	local now = if working then (if doing ~= "" then doing else "Working…") elseif agent.state == "idle" then "Ready for you" else "Online"
+	local now = if working then (if doing ~= "" then doing else "Working…") elseif agent.state == "idle" then "Ready for you" else "Online, reads its mesh inbox"
 	local second: { any } = { one_line({ span(now, if working then "accent" else "muted") }, true) }
 	if progress then
 		table.insert(second, ui.node("meter", { style = "ring", value = progress.done / progress.total, tone = "success" }))
 		table.insert(second, one_line({ span(progress.done .. "/" .. progress.total .. " tasks", "muted") }))
 	end
-	local third: { any } = { one_line({ span((agent.kind or "") .. " in " .. place(agent.folder, agent.device) .. (if usage and usage.model ~= "" then " · " .. usage.model else ""), "dim") }, true) }
+	local third: { any } = { one_line({ span(about(agent, group) .. (if usage and usage.model ~= "" then " · " .. usage.model else ""), "dim") }, true) }
 	if short then
 		table.insert(third, one_line({ span(short, tone) }))
 	elseif usage and usage.tokens and usage.window and usage.window > 0 then
@@ -425,15 +722,12 @@ local function agent_row(agent: Agent): any
 	end
 	return ui.node("item", { key = key_of(agent.id) }, {
 		ui.node("row", { key = "card", gap = "md", align = "start" }, {
-			ui.node("avatar", {
-				size = "md", text = agent.kind or "", seed = agent.kind or "",
-				icon = if usage and usage.account then "provider:" .. usage.account elseif agent.kind == "claude-code" then "provider:anthropic" else nil,
-				status = if working then "pending" elseif agent.state == "idle" then "success" else "muted",
-				title = agent.kind,
+			face(agent.kind, if usage then usage.account else nil, {
+				size = "md", status = if working then "pending" elseif agent.state == "idle" then "success" else "muted",
 			}),
 			ui.node("col", { key = "about", grow = 1, shrink = 1, gap = "none" }, {
 				ui.node("row", { align = "center", gap = "sm" }, {
-					one_line({ span(if task ~= "" then task else agent.folder or "", "strong") }, true),
+					one_line({ span(if task ~= "" then task elseif group then (if has_chat(agent.kind) then "New chat" else program_name(agent.kind)) else agent.folder or "", "strong") }, true),
 					one_line({ span(ago(agent.since), "dim") }),
 				}),
 				ui.node("row", { align = "center", gap = "sm" }, second),
@@ -454,12 +748,35 @@ end
 
 local function side(state: State, mesh: Mesh): any
 	local online = mesh.status == "online" and not state.problem
-	local working, rest = groups(mesh)
 	local children: { any } = {}
 	local top = {
 		ui.node("row", { key = "head", justify = "between", align = "center" }, {
-			ui.text({ span("Agents", "title") }),
-			if online then ui.text({ span("● ", "success"), span(mesh.room, "muted") }) else ui.badge("Reconnecting", "warning"),
+			ui.text({ span("Agents", "title"), if online then span("  ● ", "success") else span("  ● ", "warning"),
+				span(if online then mesh.room else "Reconnecting", "muted") }),
+			ui.node("row", { align = "center", gap = "xs" }, {
+				ui.node("button", { key = "new", icon = "plus", text = "New", size = "sm", title = "Start an agent in a folder", actions = { click = "new" } }),
+				ui.node("menu", { key = "more", trigger = "quiet", size = "sm", align = "end", title = "Devices and settings", items = {
+					{ header = "Group agents by" },
+					{ id = "by-repo", label = "Repository", radio = "by", checked = state.by == "repo" },
+					{ id = "by-folder", label = "Folder", radio = "by", checked = state.by == "folder" },
+					{ id = "by-state", label = "State", radio = "by", checked = state.by == "state" },
+					{ id = "by-device", label = "Device", radio = "by", checked = state.by == "device" },
+					"-",
+					{ header = "Devices" },
+					{ id = "invite", label = "Invite a device…", icon = "link" },
+					{ id = "trust", label = "Approve devices…", icon = "check" },
+					{ id = "join", label = "Join another room…", icon = "globe" },
+					"-",
+					{ header = "This device" },
+					if mesh.chats then { id = "chatsoff", label = "Keep chats on this device", icon = "eye-off" }
+						else { id = "chatson", label = "Open chats to my devices…", icon = "eye" },
+					{ id = "exclude", label = "Keep a folder out…", icon = "folder" },
+					{ id = "setup", label = "Connect programs…", icon = "plug" },
+					{ id = "doctor", label = "Check the mesh", icon = "list-checks" },
+					"-",
+					{ id = "guide", label = "How to…", icon = "help" },
+				} }),
+			}),
 		}),
 	}
 	if not online then
@@ -476,24 +793,22 @@ local function side(state: State, mesh: Mesh): any
 		table.insert(top, ui.node("empty", {
 			key = "waiting", variant = "inline", frame = true, tone = "warning",
 			title = if waiting == 1 then "A new device wants in" else waiting .. " new devices want in",
-			text = "Choose “Approve devices…” in the command palette",
-		}))
+			text = "Its messages are on hold",
+		}, { ui.node("button", { key = "trust", text = "Review", size = "sm", actions = { click = "trust" } }) }))
 	end
-	local function map(list: { any }, row: (any) -> any): { any }
+	for _, found in groups(state, mesh) do
+		local cards = {}
+		for _, agent in found.agents do
+			table.insert(cards, agent_row(agent, if state.by == "folder" or state.by == "repo" then found.title else nil))
+		end
+		table.insert(children, group(state, found.key, found.title, found.icon, found.working, cards))
+	end
+	if #mesh.sessions > 0 then
 		local rows = {}
-		for _, item in list do
-			table.insert(rows, row(item))
+		for _, session in mesh.sessions do
+			table.insert(rows, session_row(session))
 		end
-		return rows
-	end
-	for _, part in {
-		group(state, "working", "Working", map(working, agent_row)),
-		group(state, "ready", "Ready", map(rest, agent_row)),
-		group(state, "shared", "Shared sessions", map(mesh.sessions, session_row)),
-	} do
-		for _, node in part do
-			table.insert(children, node)
-		end
+		table.insert(children, group(state, "shared", "Shared sessions", "share", 0, rows))
 	end
 	table.insert(top, ui.node("scroll", { key = "list", grow = 1, basis = 0, gap = "md" }, children))
 	for _, node in limits(mesh) do
@@ -508,62 +823,122 @@ end
 -- invisible character in the opening of a tag or picture leaves it as text.
 local function safe(text: string): string
 	local broken = "\u{200b}"
-	return (string.gsub(string.gsub(text, "<([%a/!?])", "<" .. broken .. "%1"), "!%[", "!" .. broken .. "["))
+	text = string.gsub(string.gsub(text, "<([%a/!?])", "<" .. broken .. "%1"), "!%[", "!" .. broken .. "[")
+	-- Nor may a link in it press a button of the panel.
+	return (string.gsub(text, "rinci%-mesh:", "rinci-mesh" .. broken .. ":"))
 end
 
-local function bubble(turn: Turn, index: number, program: string): any
+local ICONS = {
+	bash = "terminal", read = "file", edit = "edit", write = "edit", grep = "search", glob = "search",
+	find = "search", web_search = "globe", webfetch = "globe", websearch = "globe",
+}
+
+-- What the agent did, folded into one line; the last one is live while it works.
+local function steps(actions: { string }, live: boolean): any
+	local lines = {}
+	for i, action in actions do
+		local name, target = string.match(action, "^([%w_%-]+): (.*)$")
+		table.insert(lines, {
+			id = tostring(i), icon = ICONS[string.lower(name or action)] or "plug", title = name or action, target = target,
+			status = if live and i == #actions then "running" else "done",
+		})
+	end
+	return ui.node("trace", {
+		key = "steps", variant = "summary", lines = lines, status = if live then "running" else "done",
+		summary = if live then actions[#actions] else "Worked",
+	})
+end
+
+local function bubble(turn: Turn, index: number, before: Turn?, program: string, account: string?, live: boolean): any
+	local key = "t" .. index
+	if turn.role == "summary" then
+		return ui.node("section", { key = key, head = { span("Summary of what came before", "muted") }, collapsible = true, collapsed = true },
+			{ ui.node("md", { key = "text", text = safe(turn.text), run = false }) })
+	end
+	-- What the user writes here arrives as a message from a panel.
+	local panel = is_panel(turn)
+	local mine = turn.role == "user" or panel
 	local body: { any } = {}
+	if turn.role == "agent" then
+		table.insert(body, face(program, account, { size = "xs" }))
+	end
 	if turn.text ~= "" then
 		table.insert(body, ui.node("md", { key = "text", text = safe(turn.text), run = false }))
 	end
 	local actions = turn.actions or {}
 	if #actions > 0 then
-		local lines = {}
-		for _, action in actions do
-			table.insert(lines, ui.text({ span(action, "muted") }))
-		end
-		table.insert(body, ui.node("section", {
-			key = "steps",
-			head = { span(if #actions == 1 then actions[1] else #actions .. " steps · " .. actions[#actions], "muted") },
-			collapsible = true, collapsed = true,
-		}, { ui.lines(lines) }))
+		table.insert(body, steps(actions, live))
 	end
-	-- What the user writes here arrives as a message from a panel.
-	local panel = turn.role == "other" and string.find(turn.from or "", "^panel%-") ~= nil
-	local mine = turn.role == "user" or panel
 	return ui.node("message", {
-		key = "t" .. index,
-		side = if mine then "end" else "start",
-		author = if panel then "From a panel" elseif mine then "You" elseif turn.role == "other" then turn.from or "Another agent"
-			elseif turn.role == "summary" then "Summary of what came before" else program,
+		key = key, side = if mine then "end" else "start",
+		author = if panel then "From a panel" elseif mine then "You" elseif turn.role == "other" then turn.from or "Another agent" else program_name(program),
+		avatar = if turn.role == "agent" then key else nil,
+		continued = before ~= nil and before.role == turn.role and before.from == turn.from,
+		actions = if turn.text ~= "" and not mine then { { act = "copy" } } else nil,
 	}, body)
 end
 
-local function nothing(icon: string, title: string, text: string): any
-	return ui.node("empty", { key = "log", grow = 1, icon = icon, title = title, text = text })
+local function nothing(icon: string, title: string, text: string, buttons: { any }?): any
+	return ui.node("empty", { key = "log", grow = 1, icon = icon, title = title, text = text }, buttons or {})
 end
 
-local function log(state: State, program: string, working: boolean): any
+local function log(state: State, program: string, working: boolean, account: string?, prefix: string): any
 	local chat = state.chat
 	if not chat then
 		return ui.node("col", { key = "log", grow = 1 }, { ui.node("skeleton", { rows = 5 }) })
 	elseif chat.private then
 		return nothing("lock", "This chat stays on its device",
 			"To read chats from there here, run “mesh chats on” in a terminal on that device. You can write to the agent either way.")
-	elseif #chat.turns == 0 then
+	elseif #chat.turns == 0 and #state.sent == 0 and not has_chat(program) then
+		return nothing("sparkle", "This program does not show its chat",
+			"You can write to it. It reads its messages when it checks its mesh inbox: ask it to there.")
+	elseif #chat.turns == 0 and #state.sent == 0 then
 		return nothing("sparkle", "Nothing said yet", "Write the first message below.")
 	end
 	local children: { any } = {}
 	if (chat.earlier or 0) > 0 then
 		table.insert(children, ui.text({ span(chat.earlier .. " earlier turns are not shown", "dim") }))
 	end
+	local last = chat.turns[#chat.turns]
+	local live = working and last ~= nil and last.role == "agent" and #(last.actions or {}) > 0
+	-- A message on its way stands where the chat will have it: before the answer to
+	-- it, which can come first, and after an answer that was being written already.
+	local function on_the_way(queued: boolean)
+		for _, message in state.sent do
+			if message.to == chat.id and message.queued == queued then
+				table.insert(children, ui.node("message", {
+					key = "s" .. message.n, side = "end", pending = message.status == nil,
+					status = if not message.status then "Sending…"
+						-- Without channels nothing wakes these; the message is in their inbox.
+						elseif not working and program ~= "omp" then message.status .. ". It is in its mesh inbox"
+						elseif not working then message.status
+						elseif queued then "The agent reads it at its next step" else nil,
+				}, { ui.node("md", { key = "text", text = safe(message.text), run = false }) }))
+			end
+		end
+	end
+	local writing = last ~= nil and last.live == true
 	for index, turn in chat.turns do
-		table.insert(children, bubble(turn, index, program))
+		if writing and turn == last then
+			on_the_way(false)
+		end
+		local node = bubble(turn, index, chat.turns[index - 1], program, account, live and turn == last)
+		if node.p.avatar then
+			node.p.avatar = prefix .. ".log.t" .. index .. ".face"
+		end
+		table.insert(children, node)
 	end
-	if working then
-		table.insert(children, ui.node("shimmer", { key = "busy", text = "Working…" }))
+	if not writing then
+		on_the_way(false)
 	end
-	return ui.node("scroll", { key = "log", grow = 1, basis = 0, stick = "end", gap = "md" }, children)
+	on_the_way(true)
+	if working and not live and not writing then
+		table.insert(children, ui.node("message", {
+			key = "busy", author = program_name(program), avatar = prefix .. ".log.busy.face",
+			continued = last ~= nil and last.role == "agent" and #state.sent == 0,
+		}, { face(program, account, { size = "xs" }), ui.node("shimmer", { key = "text", text = "Working…" }) }))
+	end
+	return ui.node("scroll", { key = "log", grow = 1, basis = 0, stick = "end", gap = "none" }, children)
 end
 
 local function head(state: State, title: string, about: string, mark: any, narrow: boolean): any
@@ -620,57 +995,101 @@ local function agent_marks(state: State, agent: Agent, online: boolean, badge: a
 	return ui.node("row", { key = "marks", align = "center", gap = "sm" }, marks)
 end
 
+local ACT_NAMES = {
+	new = "New agent", setup = "Connect programs", invite = "Invite a device", trust = "Approve devices",
+	chatson = "Open chats to my devices", exclude = "Keep a folder out", doctor = "Check the mesh",
+}
+
+local function guide(state: State): any
+	local children: { any } = {}
+	for i, topic in state.topics or {} do
+		local buttons = {}
+		for _, act in topic.acts do
+			table.insert(buttons, ui.node("button", { key = act, text = ACT_NAMES[act], actions = { click = act } }))
+		end
+		local body: { any } = { ui.node("md", { key = "text", text = topic.text, run = false }) }
+		if #buttons > 0 then
+			table.insert(body, ui.node("row", { key = "acts", gap = "sm", wrap = true }, buttons))
+		end
+		table.insert(children, ui.node("section", {
+			key = topic.id, head = { span(topic.title, "strong") }, collapsible = true, collapsed = i > 1,
+		}, body))
+	end
+	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, {
+		ui.node("row", { key = "head", justify = "between", align = "center" }, {
+			ui.text({ span("How to…", "title") }),
+			ui.node("row", { gap = "xs" }, {
+				ui.node("button", { key = "docs", icon = "globe", text = "All docs", variant = "quiet", actions = { click = "docs" } }),
+				ui.node("button", { key = "close", icon = "x", title = "Close", variant = "quiet", actions = { click = "unguide" } }),
+			}),
+		}),
+		if state.topics then ui.node("scroll", { key = "log", grow = 1, basis = 0, gap = "md" }, children)
+			else ui.node("skeleton", { key = "log", rows = 6 }),
+	})
+end
+
 local function pane(state: State, mesh: Mesh, narrow: boolean): any
+	if state.guide then
+		return guide(state)
+	end
 	local session = session_of(state)
 	local agent = agent_of(state)
 	local online = agent ~= nil
 	if not agent and not session and state.last and state.last.id == state.open then
 		agent = state.last
 	end
+	local prefix = if narrow then "main.chat" else "main.split.chat"
 	local children: { any }
 	if agent then
 		local working = online and agent.state == "working"
 		local task = agent.task or ""
-		local draft = state.drafts[agent.id] or ""
 		children = {
 			head(state, if task ~= "" then task else agent.folder or "",
-				(agent.kind or "") .. " in " .. place(agent.folder, agent.device) .. shared_with(state.detail, agent.device == "this device"),
+				about(agent) .. shared_with(state.detail, agent.device == "this device"),
 				agent_marks(state, agent, online, if not online then ui.badge("Offline", "muted") elseif working then ui.badge("Working", "accent") elseif agent.state == "idle" then ui.badge("Ready", "success") else ui.badge("Online", "muted")),
 				narrow),
-			log(state, agent.kind or "Agent", working),
-			ui.node("input", {
-				key = "draft", text = draft, cursor = utf8.len(draft) or #draft, variant = "field",
-				placeholder = if online then "Write to this agent" else "This agent is offline", readonly = not online,
-				buttons = { { text = "Send", act = "send", variant = "primary", keys = { "enter" }, disabled = draft == "" or not online } },
-			}),
+			log(state, agent.kind or "Agent", working, if agent.usage then agent.usage.account else nil, prefix),
 		}
 		local list = tasks(if online then state.detail else nil)
 		if list then
 			table.insert(children, 3, list)
 		end
-		table.insert(children, footer(state, agent.usage, working, if online then state.detail else nil))
+		table.insert(children, composer(state, agent, online))
 	elseif session then
 		children = {
-			head(state, session.title, session.program .. " in " .. place(session.folder, session.device) .. " · updated " .. ago(session.at),
+			head(state, session.title, program_name(session.program) .. " in " .. place(session.folder, session.device) .. " · updated " .. ago(session.at),
 				ui.node("button", { text = "Continue elsewhere", icon = "copy", actions = { click = "continue" } }), narrow),
-			log(state, session.program, false),
+			log(state, session.program, false, nil, prefix),
 		}
 	else
-		children = { nothing("sparkle", "No agent is online", "Open omp or Claude Code on any of your devices. It shows up here by itself.") }
+		children = { nothing("sparkle", "No agent is online", "Start one here, or open omp or Claude Code on any of your devices.", {
+			ui.node("button", { key = "new", icon = "plus", text = "New agent", variant = "primary", actions = { click = "new" } }),
+			ui.node("button", { key = "invite", text = "Invite a device", actions = { click = "invite" } }),
+			ui.node("button", { key = "guide", text = "How to…", variant = "quiet", actions = { click = "guide" } }),
+		}) }
 	end
 	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, children)
 end
 
 local function focus(state: State, cx: any)
-	if agent_of(state) then
-		cx:frame({ { "focus", if cx.cols < NARROW then "main.chat.draft" else "main.split.chat.draft" } })
+	local agent = agent_of(state)
+	if agent and not state.guide then
+		cx:frame({ { "focus", (if cx.cols < NARROW then "main.chat" else "main.split.chat") .. ".composer.draft-" .. key_of(agent.id) } })
 	end
 end
 
+-- Done by the plugin's half in the window (window.luau): it opens tabs and asks.
+local WINDOW_ACTS = {
+	new = true, invite = true, trust = true, create = true, join = true, exclude = true, chatson = true, chatsoff = true, doctor = true, setup = true,
+}
+
 tern.block.define("panel", {
 	font = "sans",
-	init = function(cx, _args, _saved): State
-		local state: State = { drafts = {}, away = true, chosen = false, opened = os.time() }
+	features = { "edit", "undo" },
+	init = function(cx, _args, saved): State
+		local state: State = {
+			setup = false, guide = false, by = if saved and saved.by then saved.by else "repo", folded = if saved and saved.folded then saved.folded else {},
+			 sent = {}, count = 0, drafts = {}, away = true, chosen = false, opened = os.time() }
 		connect(state, cx)
 		-- "2 min" grows also when nothing else changes.
 		local function tick()
@@ -682,33 +1101,32 @@ tern.block.define("panel", {
 		tern.timer(30000, tick)
 		return state
 	end,
+	save = function(state: State)
+		return { by = state.by, folded = state.folded }
+	end,
 	title = function(state: State)
-		local working = if state.mesh then groups(state.mesh) else {}
-		return if #working > 0 then "Agents · " .. #working .. " working" else "Agents"
+		local working = if state.mesh then at_work(state.mesh) else 0
+		return if working > 0 then "Agents · " .. working .. " working" else "Agents"
 	end,
 	key = function(state: State, key, cx: any): boolean
-		if key.name == "up" or key.name == "down" then
-			step(state, if key.name == "up" then -1 else 1)
-			focus(state, cx)
-			return true
-		elseif key.name == "escape" then
-			state.away = true
-			return true
-		end
 		local agent = agent_of(state)
-		if not agent then
+		local draft = if agent then draft_of(state, agent.id) else nil
+		if key.name == "up" or key.name == "down" then
+			-- In a text the arrows move the caret; from an empty field, or with Alt, to the next agent.
+			if draft and draft.text ~= "" and not key.alt then
+				return false
+			end
+			step(state, if key.name == "up" then -1 else 1)
+		elseif key.name == "escape" then
+			state.away, state.guide = true, false
+			return true
+		elseif not draft then
 			return false
-		end
-		local draft = state.drafts[agent.id] or ""
-		if key.name == "enter" then
+		elseif key.name == "enter" and not (key.shift or key.alt or key.ctrl) then
 			send(state)
-		elseif key.name == "backspace" then
-			local from = utf8.offset(draft, -1)
-			state.drafts[agent.id] = if from then string.sub(draft, 1, from - 1) else ""
-		elseif key.text and not (key.ctrl or key.meta) then
+		elseif edit(draft, key) then
 			-- Typing goes to the open chat, wherever the focus is.
-			state.drafts[agent.id] = draft .. string.gsub(key.text, "[\r\n]+", " ")
-			state.note, state.away, state.chosen = nil, false, true
+			state.note, state.away, state.chosen, state.guide = nil, false, true, false
 		else
 			return false
 		end
@@ -716,12 +1134,56 @@ tern.block.define("panel", {
 		return true
 	end,
 	event = function(state: State, ev: any, cx: any)
-		if ev.ev == "select" or ev.ev == "activate" then
+		local agent = agent_of(state)
+		if ev.ev == "edit" or ev.ev == "undo" then
+			if not agent or string.match(ev.id, "%.draft%-([^%.]+)$") ~= key_of(agent.id) then
+				return -- Meant for the one that was open before.
+			end
+			local draft = draft_of(state, agent.id)
+			if ev.ev == "undo" then
+				undo(draft)
+			elseif ev.len == units(draft.text) then -- Else keys came in between.
+				replace(draft, bytes(draft.text, ev.from), bytes(draft.text, ev.to), ev.text)
+				draft.cursor = bytes(draft.text, ev.cursor)
+			end
+			state.chosen = true
+		elseif ev.ev == "toggle" then
+			local key = string.match(ev.id, "%.list%.([^%.]+)$")
+			if key then
+				state.folded[key] = if state.folded[key] then nil else true
+			end
+			return
+		elseif ev.act == "guide" then
+			state.guide, state.away = true, false
+			if not state.topics then
+				local argv = table.clone(BUN)
+				table.insert(argv, "guide")
+				table.insert(argv, "--json")
+				tern.process.run(argv, { timeout_ms = 10000 }, function(result)
+					local good, topics = pcall(tern.json.decode, result.stdout)
+					if good then
+						state.topics = topics
+						cx:render()
+					end
+				end)
+			end
+			return
+		elseif ev.act == "unguide" then
+			state.guide, state.away = false, true
+		elseif ev.act == "docs" then
+			cx:open("https://mesh.rin.ci/docs/")
+			return
+		elseif ev.act and string.match(ev.act, "^by%-%l+$") then
+			state.by = string.sub(ev.act, 4)
+		elseif ev.act and WINDOW_ACTS[ev.act] then
+			cx:open("rinci-mesh:" .. ev.act)
+			return
+		elseif ev.ev == "select" or ev.ev == "activate" then
 			-- Other nodes send these too, such as the tasks when they open.
 			local id = id_of(ev.item)
-			if state.mesh and table.find(row_ids(state.mesh), id) then
+			if state.mesh and table.find(row_ids(state, state.mesh, true), id) then
 				choose(state, id)
-				state.away, state.chosen = false, true
+				state.away, state.chosen, state.guide = false, true, false
 			end
 		elseif ev.act == "send" then
 			send(state)
@@ -749,7 +1211,16 @@ tern.block.define("panel", {
 	end,
 	view = function(state: State, cx: any)
 		local mesh = state.mesh
-		if not mesh then
+		if state.guide and not mesh then
+			return { main = ui.col({ guide(state) }) }
+		elseif state.setup then
+			return { main = ui.col({ nothing("sparkle", "Set up the mesh",
+				"Agents meet in a room. Create one here, or join the one on your other device with its invite.", {
+				ui.node("button", { key = "create", icon = "plus", text = "Create a room", variant = "primary", actions = { click = "create" } }),
+				ui.node("button", { key = "join", icon = "link", text = "Join with an invite", actions = { click = "join" } }),
+				ui.node("button", { key = "guide", text = "How to…", variant = "quiet", actions = { click = "guide" } }),
+			}) }) }
+		elseif not mesh then
 			return { main = ui.col({ if state.problem
 				then ui.node("empty", { icon = "warn", tone = "error", title = "Not connected", text = state.problem })
 				else ui.node("spinner", { label = { span("Connecting to your agents", "muted") } }) }) }

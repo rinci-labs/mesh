@@ -4,9 +4,10 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { hasAgent, MeshClient, type Peer } from "./client";
 import { cleanName, cleanText } from "./guard";
+import { GUIDE, guideText } from "./guide";
 import { installKeeper, keep } from "./keeper";
 import { serveMcp } from "./mcp";
-import { checkPrograms } from "./setup";
+import { checkPrograms, connectPrograms, startable } from "./setup";
 import { claudeSessionFile, sharedText, Shelf, shortId } from "./share";
 import { findNetwork, openTunnel, reachable, serveRoom, type Tunnel } from "./serve";
 import { fingerprint, folderKey, newInvite, normalizeRelay, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
@@ -14,6 +15,7 @@ import { watch } from "./watch";
 
 const HELP = `mesh: live messages between AI agents on any machine
 
+  mesh guide                      how to use it, step by step
   mesh doctor                     check the setup and say what is missing
 
 Rooms
@@ -39,10 +41,13 @@ Agents
                                   tasks of agents on this machine, and switch their model;
                                   panels here always may
   mesh watch                      the mesh as JSON lines, for a panel such as the one in Tern
+  mesh agents                     what can start an agent in the mesh here, as JSON, for a panel
   mesh trust                      review and approve devices
   mesh untrust FINGERPRINT        withdraw an approval
   mesh send NAME [TEXT] [--wait S]  message an agent yourself; text may come on stdin
-  mesh mcp [--channel]            MCP server on stdio; --channel pushes into Claude Code
+  mesh setup                      add the mesh to the agent programs here (in your clone)
+  mesh mcp [--channel]            MCP server on stdio, for any other program;
+                                  --channel pushes into Claude Code
 
 Shared sessions (in an agent: /mesh share in omp, /mesh:share in Claude Code)
   mesh share SESSION              share a session: a Claude Code session id, or a session file
@@ -252,26 +257,26 @@ async function trust(): Promise<void> {
   }
 }
 
-async function main(): Promise<void> {
-  const { positionals, values } = parseArgs({
-    allowPositionals: true,
-    options: {
-      relay: { type: "string" },
-      tunnel: { type: "boolean", default: false },
-      url: { type: "string" },
-      on: { type: "string" },
-      port: { type: "string", default: "7480" },
-      wait: { type: "string" },
-      channel: { type: "boolean", default: false },
-      json: { type: "boolean", default: false },
-      install: { type: "boolean", default: false },
-      page: { type: "string" },
-      /** Keeps a tab opened just for this command readable. */
-      pause: { type: "boolean", default: false },
-    },
-  });
-  const [command, ...args] = positionals;
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    relay: { type: "string" },
+    tunnel: { type: "boolean", default: false },
+    url: { type: "string" },
+    on: { type: "string" },
+    port: { type: "string", default: "7480" },
+    wait: { type: "string" },
+    channel: { type: "boolean", default: false },
+    json: { type: "boolean", default: false },
+    install: { type: "boolean", default: false },
+    page: { type: "string" },
+    /** Keeps a tab opened just for this command readable. */
+    pause: { type: "boolean", default: false },
+  },
+});
+const [command, ...args] = positionals;
 
+async function main(): Promise<void> {
   switch (command) {
     case "doctor":
       if (!(await doctor())) process.exitCode = 1;
@@ -279,6 +284,8 @@ async function main(): Promise<void> {
     case "relay": {
       const port = Number(values.port);
       if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("--port takes a number from 1 to 65535");
+      // Opened by a click: any link can do that, so say first what it does.
+      if (values.pause && !confirm(`Run the room "${need(args[0], "a label")}" on this machine${values.tunnel ? ", and make it reachable through a Cloudflare tunnel" : ""}?`)) return;
       return relay(need(args[0], "a label"), { tunnel: values.tunnel, url: values.url, on: values.on, port });
     }
     case "use": {
@@ -311,8 +318,18 @@ async function main(): Promise<void> {
     }
     case "invite": {
       requirePerson("Showing an invite");
-      console.error("Anyone with this invite can enter the room. Share it over a private channel.");
-      return console.log(savedInvite(args[0]));
+      const invite = savedInvite(args[0]);
+      const label = args[0] ?? store.currentLabel();
+      console.error(`Add a device to "${label}"
+
+  1. Install the mesh there: https://mesh.rin.ci
+  2. Choose "Join a room" in its Agents panel, or run: mesh join ${label}
+     Paste this invite when asked. Treat it like a password.
+`);
+      console.log(invite);
+      return console.error(`
+  3. Open an agent on both devices. Then approve each other: "Approve devices"
+     in the panel, or \`mesh trust\`, here and there.`);
     }
     case "leave": {
       const label = need(args[0], "a label");
@@ -353,14 +370,7 @@ async function main(): Promise<void> {
       return console.log("Agents started there join again.");
     }
     case "trust":
-      try {
-        await trust();
-      } catch (error) {
-        if (!values.pause) throw error;
-        console.error(error instanceof Error ? error.message : error);
-      }
-      if (values.pause) prompt("\nPress Enter to close.");
-      return;
+      return trust();
     case "untrust": {
       const wanted = need(args[0], "a fingerprint");
       for (const device of Object.keys(store.config().trusted)) {
@@ -407,11 +417,23 @@ async function main(): Promise<void> {
       if (args[0] !== "on" && args[0] !== "off") return console.log(`Chats of agents here are ${store.config().chats ? "open to approved devices" : "shown on this machine only"}.`);
       // It opens every chat here to other devices, so an agent must not do it.
       requirePerson("Changing who can read chats");
+      // Opened by a click, so say first what it does.
+      if (values.pause && args[0] === "on" && !confirm("Let all devices you approved read the chats and tasks of agents here, and switch their model?")) return;
       store.update((config) => void (config.chats = args[0] === "on"));
       return console.log(args[0] === "on" ? "Panels on your approved devices can now show the chats and tasks of agents here, and switch their model." : "Only panels on this machine show the chats of agents here, and switch their model.");
     }
     case "watch":
+      // A panel offers to make or join a room then.
+      if (!store.invite(store.currentLabel())) return console.log(JSON.stringify({ setup: true }));
       return watch(store, savedInvite());
+    case "guide":
+      return console.log(values.json ? JSON.stringify(GUIDE) : guideText());
+    case "setup":
+      if (values.pause && !confirm("Add the mesh to omp, Claude Code and Tern on this machine?")) return;
+      if (!(await connectPrograms(console.log))) process.exitCode = 1;
+      return;
+    case "agents":
+      return console.log(JSON.stringify(startable()));
     case "mcp":
       return serveMcp({ channel: values.channel });
     case undefined:
@@ -428,5 +450,9 @@ try {
   await main();
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
+  process.exitCode = 1;
 }
+// A tab opened for this command alone would close before anyone read it.
+if (values.pause && process.stdin.isTTY) prompt("\nPress Enter to close.");
+// Something still open must not keep a failed command around.
+if (process.exitCode) process.exit();

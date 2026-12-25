@@ -35,3 +35,44 @@
 [data-surface^='plugin.mesh.'] .sf-item-field .sf-col {
 	min-width: 0;
 }
+
+/* The field and what belongs to it are one box. */
+[data-surface^='plugin.mesh.'] [data-id$='.composer'] {
+	padding: 10px 10px 8px 14px;
+	border-radius: var(--r-card);
+	background: var(--bg-1);
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+[data-surface^='plugin.mesh.'] [data-id$='.composer']:has(.sf-editor.focused) {
+	box-shadow: inset 0 0 0 1px var(--accent);
+}
+[data-surface^='plugin.mesh.'] [data-id$='.composer'] .sf-editor {
+	padding: 0;
+	background: transparent;
+	box-shadow: none;
+	font-family: var(--font-ui);
+}
+/* The menu of the model lines up with the text above it. */
+[data-surface^='plugin.mesh.'] [data-id$='.composer'] [data-id$='.bar'] {
+	margin-top: 8px;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.composer'] [data-id$='.bar']:has(.sf-select) {
+	margin-left: -10px;
+}
+
+/* Lines stay short enough to read in a wide window. */
+[data-surface^='plugin.mesh.'] [data-id$='.chat'] > :is([data-id$='.log'], [data-id$='.composer'], [data-id$='.tasks']) {
+	width: 100%;
+	max-width: 860px;
+	margin-inline: auto;
+}
+
+/* A group of agents: its cards take the whole width, without the rule beside them. */
+[data-surface^='plugin.mesh.'] [data-id$='.side.list'] .sf-section-body {
+	margin-left: 0;
+	padding-left: 0;
+	box-shadow: none;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.composer'] .sf-ed-scroll {
+	scrollbar-width: none;
+}

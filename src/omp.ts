@@ -1,6 +1,7 @@
 /** omp extension: messages from other agents arrive in the running session. */
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { INSTRUCTIONS, SESSIONS_TOOL } from "./guard";
+import { guideText } from "./guide";
 import type { Change, Detail, Task } from "./detail";
 import { action, FOLDER_ENTRY, sharedText, shortId } from "./share";
 import { OmpLimits, type Usage } from "./usage";
@@ -13,6 +14,7 @@ export default function mesh(pi: ExtensionAPI) {
   const limits = new OmpLimits();
   let doing = "";
   let current: ExtensionContext | null = null;
+  let answer: { content: unknown } | null = null;
   /** Folders this session worked in: it can move, and its file only says where it is now. */
   const folders = new Set<string>();
 
@@ -20,11 +22,19 @@ export default function mesh(pi: ExtensionAPI) {
 
   /** Folders written into the session, whose own record only says where it is now. */
   const noted = new Set<string>();
+  /** Those of an earlier run, in any branch of the session. */
+  function recallFolders(ctx: ExtensionContext) {
+    for (const entry of ctx.sessionManager.getEntries()) {
+      if (entry.type !== "custom" || entry.customType !== FOLDER_ENTRY) continue;
+      const cwd = (entry.data as { cwd?: unknown } | undefined)?.cwd;
+      if (typeof cwd === "string") folders.add(cwd);
+    }
+  }
   function noteFolders() {
     for (const cwd of worked()) {
       if (noted.has(cwd)) continue;
-      noted.add(cwd);
       pi.appendEntry(FOLDER_ENTRY, { cwd });
+      noted.add(cwd);
     }
   }
 
@@ -78,7 +88,7 @@ export default function mesh(pi: ExtensionAPI) {
 
   async function run(active: MeshSession, command: string, ctx: ExtensionContext): Promise<string> {
     if (command === "sessions") return active.sessions();
-    if (command !== "share" && command !== "unshare") return "Use /mesh, /mesh share, /mesh unshare or /mesh sessions.";
+    if (command !== "share" && command !== "unshare") return "Use /mesh, /mesh help, /mesh share, /mesh unshare or /mesh sessions.";
     const file = ctx.sessionManager.getSessionFile();
     if (!file) return "This session is not saved, so it cannot be shared.";
     try {
@@ -168,6 +178,7 @@ export default function mesh(pi: ExtensionAPI) {
     if (session || ctx.agent.kind !== "main") return;
     current = ctx;
     folders.add(ctx.cwd);
+    recallFolders(ctx);
     session = await MeshSession.open({
       kind: "omp",
       cwd: ctx.cwd,
@@ -180,6 +191,7 @@ export default function mesh(pi: ExtensionAPI) {
       },
       notify: (message) => ctx.ui.notify(message, "warning"),
       activity: () => ({ state: working ? "working" : "idle", task: pi.getSessionName() ?? "", usage: usage(), doing, progress: progress() }),
+      where: () => current?.cwd ?? ctx.cwd,
       detail,
       change,
       chat() {
@@ -187,6 +199,10 @@ export default function mesh(pi: ExtensionAPI) {
         return file ? { file, program: "omp" } : null;
       },
       folders: worked,
+      writing() {
+        const blocks = Array.isArray(answer?.content) ? (answer.content as { type?: string; text?: string }[]) : [];
+        return blocks.map(({ type, text }) => (type === "text" && text ? text : "")).filter(Boolean).join("\n\n");
+      },
     });
     if (session) registerTools(session);
   }
@@ -208,6 +224,7 @@ export default function mesh(pi: ExtensionAPI) {
     if (ctx.agent.kind !== "main") return;
     working = true;
     current = ctx;
+    session?.changed();
     folders.add(ctx.cwd);
     noteFolders();
     const file = ctx.sessionManager.getSessionFile();
@@ -220,10 +237,12 @@ export default function mesh(pi: ExtensionAPI) {
     if (ctx.agent.kind !== "main") return;
     current = ctx;
     doing = "";
+    answer = null;
     noted.clear();
     if (reason === "fork") return noteFolders();
     folders.clear();
     folders.add(ctx.cwd);
+    recallFolders(ctx);
   });
   // The new branch can start before the folders were noted.
   pi.on("session_branch", (_event, ctx) => {
@@ -236,8 +255,18 @@ export default function mesh(pi: ExtensionAPI) {
     if (ctx.agent.kind !== "main") return;
     working = false;
     doing = "";
+    answer = null;
+    session?.changed();
   });
-  pi.on("tool_execution_start", (event, ctx) => void (ctx.agent.kind === "main" && (doing = action(event.toolName, event.args))));
+  pi.on("message_update", ({ message }, ctx) => {
+    if (ctx.agent.kind === "main" && message.role === "assistant") answer = message;
+  });
+  pi.on("tool_execution_start", (event, ctx) => {
+    if (ctx.agent.kind !== "main") return;
+    doing = action(event.toolName, event.args);
+    answer = null; // In the file by now.
+    session?.changed();
+  });
 
   pi.on("session_shutdown", () => {
     session?.stop();
@@ -245,9 +274,10 @@ export default function mesh(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("mesh", {
-    description: "Who is online in the mesh; `share` or `unshare` this session, `sessions` lists the shared ones",
+    description: "Who is online in the mesh; `help` shows how to use it, `share` or `unshare` this session, `sessions` lists the shared ones",
     handler: async (args, ctx) => {
       const command = args.trim();
+      if (command === "help") return ctx.ui.notify(guideText(), "info");
       if (session && command) return ctx.ui.notify(await run(session, command, ctx), "info");
       ctx.ui.notify(
         session ? session.peers() : "Not in a mesh room: run `mesh join`, or `mesh include` if this folder is excluded, then restart omp.",

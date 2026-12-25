@@ -6,7 +6,7 @@ Live messages between AI agents on any machine. An omp session on your laptop ca
 | --- | --- | --- |
 | omp, in Tern or any terminal | extension | arrive in the session and start a turn when it is idle |
 | Claude Code | plugin: MCP server with a channel | same, when channels are allowed (see below) |
-| Any other MCP client | MCP server | the agent calls `mesh_inbox`, or waits with `wait_seconds` |
+| Codex, Cursor, VS Code or any other MCP client | MCP server | the agent calls `mesh_inbox`, or waits with `wait_seconds` |
 
 Agents get `mesh_peers` (who is online), `mesh_send` and `mesh_sessions` ([shared sessions](#share-a-session)). MCP clients also get `mesh_inbox`. In [Tern](https://stencil.so/tern) you get a [panel](#watch-your-agents) with all your agents, and palette commands to message one or approve a device.
 
@@ -21,11 +21,10 @@ Needs [Bun](https://bun.sh) 1.4 or later.
 ```sh
 git clone https://github.com/rinci-labs/mesh
 cd mesh
-bun install
 bun run setup
 ```
 
-**2. Make a room.** The relay passes messages between machines. This runs it on your own machine and makes it reachable through a [Cloudflare quick tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). It needs [cloudflared](https://developers.cloudflare.com/tunnel/downloads/), but no account. Keep it open.
+**2. Make a room.** In Tern: open **Agents panel** from the command palette and choose **Create a room**. In a terminal, run the command below. The relay passes messages between machines. This runs it on your own machine and makes it reachable through a [Cloudflare quick tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). It needs [cloudflared](https://developers.cloudflare.com/tunnel/downloads/), but no account. Keep it open.
 
 ```sh
 mesh relay home --tunnel
@@ -33,7 +32,7 @@ mesh relay home --tunnel
 
 **3. Talk.** Open two new agent sessions and tell one: "Ask the other agent on the mesh what it is working on."
 
-**4. Add a machine.** Do step 1 there. Then show the invite here and paste it there. With an agent open on both machines, run `mesh trust` on each and compare the fingerprints.
+**4. Add a machine.** Do step 1 there. In Tern, the **…** menu of the panel has *Invite a device*, *Join another room* and *Approve devices*. In a terminal: show the invite here and paste it there. With an agent open on both machines, run `mesh trust` on each and compare the fingerprints.
 
 ```sh
 mesh invite home    # here
@@ -41,7 +40,7 @@ mesh join home      # there
 mesh trust          # on both
 ```
 
-`mesh doctor` says what is missing when something does not work. `mesh help` lists all commands.
+`mesh doctor` says what is missing when something does not work. `mesh help` lists all commands. `mesh guide` explains how to do things, step by step; so do *How to…* in the panel, `/mesh help` in omp and `/mesh:help` in Claude Code. The docs are at https://mesh.rin.ci/docs/.
 
 ### Share a session
 
@@ -62,17 +61,19 @@ mesh keep --install
 
 ### Watch your agents
 
-In Tern, open the command palette and choose **Agents panel**. On the left each agent on all your devices has a card, those at work first: what it is on, what it does right now, how many of its tasks are done, its folder, device and model, and how full its context is. Below them are the sessions you shared. On the right is the chat of the one you picked, as it goes on. Type to write to it; the arrow keys go to the next one.
+In Tern, open the command palette and choose **Agents panel**. On the left each agent on all your devices has a card, grouped by repository, folder, state or device, those at work first: what it is on, what it does right now, how many of its tasks are done, its repository, branch, folder, device and model, and how full its context is. Below them are the sessions you shared. On the right is the chat of the one you picked, as it goes on, also while an answer is being written. Type to write to it: Enter sends, Shift+Enter makes a new line, and the arrow keys in an empty field go to the next agent.
+
+**New** starts omp or Claude Code in a folder; it offers the omp profiles that have the mesh. The **…** menu has the rest: devices, rooms, folders to keep out, *Connect programs* and *How to…*. What shows a secret or needs your approval opens in a tab of its own, so that an agent cannot do it by itself.
 
 Under the field are the model, how full the context is, and what the session cost at list price. Below the list are the limits of each account your agents use, with the time they reset. A card shows a warning when its agent is past 80% of one.
 
 | | Context | Cost | Account limits | Tasks, model |
 | --- | --- | --- | --- | --- |
 | omp | yes | yes | yes, for providers that `omp usage` covers | yes |
-| Claude Code | tokens, without the maximum | after the first turns | no: it does not give them to plugins, use `/usage` there | no |
+| Claude Code | tokens, without the maximum | after the first turns | no: it does not give them to plugins, use `/usage` there | tasks; no model switching |
 | Other MCP clients | no | no | no | no |
 
-For omp you also get its list of tasks, above the field, and can switch the model and the effort below it. **Share** at the top [shares the session](#share-a-session); next to the folder it says which devices get it.
+For omp and Claude Code you also get the list of tasks, above the field. For omp you can switch the model and the effort below it. **Share** at the top [shares the session](#share-a-session); next to the folder it says which devices get it.
 
 On the device where the agents run, all of this is always there. To read chats and tasks, see what an agent is doing, and switch models from your other devices too, run this once on that device:
 
@@ -80,9 +81,9 @@ On the device where the agents run, all of this is always there. To read chats a
 mesh chats on
 ```
 
-It opens them to all devices approved there, so leave it off if one of those is not yours. Without it you still see the title, state, usage and limits of each agent there, and can write to it. Sharing a session is only possible on its own device. A message from the panel reaches the agent like any mesh message: marked as not coming from its user.
+It opens them to all devices approved there, so leave it off if one of those is not yours. Without it you still see the title, repository, branch, state, usage and limits of each agent there, and can write to it. Sharing a session is only possible on its own device. A message from the panel reaches the agent like any mesh message: marked as not coming from its user.
 
-An agent tells its state, the title of its session, its usage and its chat only while a panel asks. Known credential formats are removed, and what tools answered is not sent. A session that worked in an excluded folder shows no chat, tasks or commands elsewhere; for that, omp sessions carry a small note of the folders they worked in. Other MCP clients than Claude Code just show as online. For a panel of your own, `mesh watch` prints the same as JSON lines.
+An agent tells its state, the title of its session, its repository and branch, its usage and its chat only while a panel asks. Known credential formats are removed, and what tools answered is not sent. A session that worked in an excluded folder shows no chat, tasks or commands elsewhere; for that, omp sessions carry a small note of the folders they worked in. Other MCP clients show as online, and you can write to them. MCP has no way to show their chat. For a panel of your own, `mesh watch` prints the same as JSON lines.
 
 ### Which relay
 
@@ -119,11 +120,7 @@ Channels are a [research preview](https://code.claude.com/docs/en/channels), whi
 
 **omp** installs plugins per profile. For another profile: `omp --profile NAME plugin link /path/to/mesh`.
 
-**Other MCP clients** need a stdio server with this command. Keep the two flags: without them Bun reads settings, and can run code, from the project the agent is in.
-
-```sh
-bun --no-env-file --config=/path/to/mesh/plugin/bunfig.toml /path/to/mesh/plugin/mesh.js mcp
-```
+**Other MCP clients** need a stdio server with the command `mesh` and the argument `mcp`. `mesh setup`, run by the panel or in your clone, prints its full path. [Examples](https://mesh.rin.ci/docs/mcp/) for Codex, Cursor and VS Code.
 
 **Keep projects out.** Every new session on the machine joins. To keep some out, such as client work, exclude their folder and everything below it:
 
@@ -185,6 +182,7 @@ bun run build    # plugin/mesh.js; commit it with the change, CI compares it
 | `src/activity.ts`, `src/detail.ts`, `src/usage.ts`, `src/watch.ts` | What agents tell panels, and `mesh watch` |
 | `src/omp.ts`, `src/mcp.ts`, `src/cli.ts` | omp extension, MCP server, command line |
 | `plugin/` | Claude Code and Tern plugin, with the bundled command line; `host.luau` is the panel |
-| `site/` | The page at mesh.rin.ci. Its text restates this file, so change this first |
+| `src/guide.ts` | The step-by-step help in the panel, omp, Claude Code and `mesh guide` |
+| `site/` | mesh.rin.ci: a home page, and the docs in `site/src/content/docs`. They restate this file, so change this first. `llms.txt` and the Markdown version of each page are made from the docs |
 
-The site has its own `package.json`. In `site/`: `bun install`, `bun run dev`, `bun run check`, and `bun run deploy` to publish it. A push does not publish it. While building, it asks GitHub whether this repository is public and words the page to match, so deploy again after changing that.
+The site has its own `package.json`. In `site/`: `bun install`, `bun run dev`, `bun run check`, and `bun run deploy` to publish it. A push does not publish it. While building, it asks GitHub whether this repository is public and words the pages to match, so deploy again after changing that.

@@ -197,8 +197,13 @@ export class ShareSync {
     if (!Number.isInteger(of) || of < 1 || of > PARTS_MAX || n !== (at === job.at ? job.parts.length : 0)) return;
     if (at !== job.at) Object.assign(job, { at, parts: [] }); // It changed since it was offered.
     job.parts.push(data);
-    // It sends one after the other: the ones after this wait for it.
-    for (const other of this.incoming.values()) if (other.from === from.id) other.since = Date.now();
+    // It sends one after the other, in the order asked: the ones after this wait
+    // for it. The ones before it that are still open got lost, and run out.
+    let after = false;
+    for (const other of this.incoming.values()) {
+      after ||= other === job;
+      if (after && other.from === from.id) other.since = Date.now();
+    }
     if (job.parts.length < of) return;
     this.incoming.delete(`${from.id} ${key}`);
     let record: unknown;
