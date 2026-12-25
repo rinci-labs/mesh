@@ -383,8 +383,10 @@ export function claudeActivity(id = process.env.CLAUDE_CODE_SESSION_ID, tasks = 
     const file = claudeChat(id)?.file;
     if (!file) return { state: "idle", task };
     const { size, mtimeMs } = statSync(file);
-    const stamp = `${file} ${size} ${mtimeMs}`;
-    if (known?.stamp !== stamp) known = { stamp, ...(await read(file, size)) };
+    // Just changed: it can change again within the same millisecond, and look the same.
+    const settled = Date.now() - mtimeMs > 100;
+    const stamp = settled ? `${file} ${size} ${mtimeMs}` : "";
+    if (!known || !settled || known.stamp !== stamp) known = { stamp, ...(await read(file, size)) };
     const { state, title, usage, doing } = known;
     await tasks.read(file, size);
     const { progress } = tasks;
