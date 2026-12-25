@@ -10,6 +10,7 @@
  *                                          with "page" in a tab that runs `mesh attach ID`;
  *   {"places": DEVICE}                     where agents can start on another device;
  *   {"begin": {"device": DEVICE, "program": ID, "repos": [{"folder": FOLDER}, {"clone": REPOSITORY}]}};
+ *   {"reopen": {"device": DEVICE, "session": SESSION}}  closes an agent and opens its session again;
  *   {"rename": {"from": NAME, "to": NAME}} what this device calls another one;
  *   {"user": NAME}                        what agents call the user;
  *   {"set": {"to": ID, "model": MODEL}}   or "effort", or "share": true or false;
@@ -23,6 +24,7 @@ import { fingerprint, openInvite, type Store } from "./store";
 import { clipboardImage, fileImage, Images, imagesIn, IMAGES_MAX, pickFiles } from "./images";
 import { takeAttached } from "./attach";
 import { cleanPlaces, StartHost, type Wish } from "./places";
+import { reopen as openAgain } from "./reopen";
 import { cleanLook, lookOf, type Look } from "./look";
 import { cleanTurns, Shelf, type Turn } from "./share";
 import { cleanUsage, type Usage } from "./usage";
@@ -92,6 +94,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
       if (t === "detail" && from.id === open) return print({ detail: { id: from.id, outdated: isOutdated(data), ...cleanDetail(data) } });
       if (t === "here") return void noteOf(from.device).then((name) => print({ places: { device: name, there: true, ...cleanPlaces(data) } }));
       if (t === "begun") return print({ begun: { ok: ok === true, text: line(text, 300) } });
+      if (t === "reopened") return print({ reopened: { ok: ok === true, text: line(text, 300) } });
       if (t === "changed") return print({ changed: { id: from.id, ok: ok === true, text: line(text, 200), ...(typeof spawn === "string" ? { spawn } : {}) } });
       if (t !== "activity" || (state !== "working" && state !== "idle" && state !== "online")) return;
       const known = doing.get(from.id);
@@ -182,17 +185,20 @@ export async function watch(store: Store, invite: string): Promise<never> {
   };
 
   const run = async (input: string) => {
-    const { send, chat, read, set, user, rename, places, begin, paste, attach } = JSON.parse(input) as {
+    const { send, chat, read, set, user, rename, places, begin, reopen, paste, attach } = JSON.parse(input) as {
       send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string }; user?: string; rename?: { from: string; to: string };
-      places?: string; begin?: Wish & { device: string }; paste?: string; attach?: { to: string; files?: string[]; page?: boolean };
+      places?: string; begin?: Wish & { device: string }; reopen?: { device: string; session: string }; paste?: string; attach?: { to: string; files?: string[]; page?: boolean };
     };
     if (chat !== undefined && chat !== open) {
       const before = open;
       open = chat;
       for (const id of [before, open]) if (id) ask(id);
     }
-    const other = places ?? begin?.device;
-    if (other === "this device") {
+    const other = places ?? begin?.device ?? reopen?.device;
+    if (reopen && other === "this device") {
+      await openAgain(store.dir, reopen.session).then((text) => print({ reopened: { ok: true, text } }),
+        (error: unknown) => print({ reopened: { ok: false, text: error instanceof Error ? error.message : String(error) } }));
+    } else if (other === "this device") {
       // The panel opens the tab itself: it knows in which window.
       if (!begin) print({ places: { device: other, there: true, ...(await host.places()) } });
       else await host.prepare({ ...begin }, true).then((launch) => print({ begun: { ok: true, text: "", ...launch } }),
@@ -205,8 +211,8 @@ export async function watch(store: Store, invite: string): Promise<never> {
       }
       const runner = found.find(({ kind }) => kind === KEEPER) ?? found[0];
       const { device: _, ...what } = begin ?? { device: "" };
-      if (!runner) print(begin ? { begun: { ok: false, text: `${other} is not online` } } : { places: { device: other, there: false, ...cleanPlaces(null) } });
-      else await client.share(runner.id, begin ? { t: "begin", ...what } : { t: "places" });
+      if (!runner) print(reopen ? { reopened: { ok: false, text: `Nothing of the mesh runs on ${other} that could do this. Type /restart in the agent there.` } } : begin ? { begun: { ok: false, text: `${other} is not online` } } : { places: { device: other, there: false, ...cleanPlaces(null) } });
+      else await client.share(runner.id, reopen ? { t: "reopen", session: reopen.session } : begin ? { t: "begin", ...what } : { t: "places" });
     }
     if (rename) {
       const names = new Map<string, string>();

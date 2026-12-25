@@ -86,7 +86,7 @@ It opens them to all devices approved there, so leave it off if one of those is 
 
 An agent tells its state, the title of its session, its repository and branch, its usage and its chat only while a panel asks. Known credential formats are removed, and what tools answered is not sent. A session that worked in an excluded folder shows no chat, tasks or commands elsewhere; for that, omp sessions carry a small note of the folders they worked in. Other MCP clients show as online, and you can write to them. MCP has no way to show their chat. For a panel of your own, `mesh watch` prints the same as JSON lines.
 
-**Customize** at the top of a chat gives the agent a name, a pixel animal and a moving pixel landscape as its background, with settings for opacity, blur and motion. Other agents can write to it by that name; in omp, `/mesh name NAME` sets it too. **Your name** in the **…** menu is what agents call you. **Add** on the page behind **Share…** brings another agent into a chat.
+**Customize** at the top of a chat gives the agent a name, a pixel animal and a moving pixel landscape as its background, with settings for opacity, blur and motion. Other agents can write to it by that name, or by its animal while it has none; in omp, `/mesh name NAME` sets it too. **Your name** in the **…** menu is what agents call you. **Add** on the page behind **Share…** brings another agent into a chat.
 
 ### Let an agent ask for another one
 
@@ -187,6 +187,7 @@ bun run build    # plugin/mesh.js; commit it with the change, CI compares it
 | `src/session.ts` | Tools and inbox, shared by all agents |
 | `src/places.ts`, `src/server.ts` | Starting agents for other devices, `mesh server` |
 | `src/images.ts` | Images in messages from the panel |
+| `src/reopen.ts` | Restarting an agent in its tab, after an update |
 | `src/attach.ts` | `mesh attach`: the page that takes images on a phone |
 | `src/share.ts`, `src/sync.ts`, `src/keeper.ts` | Shared sessions: their form, their way to other devices, `mesh keep` |
 | `src/activity.ts`, `src/detail.ts`, `src/usage.ts`, `src/watch.ts` | What agents tell panels, and `mesh watch` |

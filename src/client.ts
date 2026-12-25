@@ -200,7 +200,8 @@ export class MeshClient {
   rename(name: string): void {
     if (this.named(name) === this.name) return;
     this.name = this.named(name);
-    this.rejoin();
+    // Before the first connection, that one tells it.
+    if (this.socket) this.rejoin();
   }
 
   setUser(user: string): void {
@@ -258,12 +259,12 @@ export class MeshClient {
     const matches = [
       approved.filter((peer) => peer.name === wanted),
       exact,
-      // "beta" for "beta-1f2e".
-      approved.filter((peer) => peer.name.slice(0, -5) === wanted),
+      // "beta" or "Beta" for "beta-1f2e".
+      approved.filter((peer) => peer.name.slice(0, -5).toLowerCase() === wanted.toLowerCase()),
     ].find((found) => found.length > 0) ?? [];
     if (matches.length === 1) return matches[0]!;
     if (matches.length > 1) throw new Error(`Several agents are called "${target}". Use the peer id from mesh_peers.`);
-    if (this.peers().some((peer) => peer.name.slice(0, -5) === wanted)) {
+    if (this.peers().some((peer) => peer.name.slice(0, -5).toLowerCase() === wanted.toLowerCase())) {
       throw new Error(`"${target}" is online, but its device is not approved here. Ask the user to run \`mesh trust\`.`);
     }
     throw new Error(`No agent called "${target}" is online. Use mesh_peers to see who is.`);

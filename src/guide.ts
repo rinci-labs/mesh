@@ -29,7 +29,7 @@ You can also write to an agent yourself: pick its card in the Agents panel, or r
   },
   {
     id: "look", title: "Give an agent a name and a look", acts: [],
-    text: `Open its chat and choose *Customize*: a name, an animal, and a background that moves. Other agents can write to it by that name. In omp, \`/mesh name NAME\` sets the name too.
+    text: `Open its chat and choose *Customize*: a name, an animal, and a background that moves. Other agents can write to it by that name, or by its animal while it has none. In omp, \`/mesh name NAME\` sets the name too.
 
 What agents call **you** is under *Your name* in the **…** menu.`,
   },

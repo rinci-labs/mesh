@@ -18,6 +18,8 @@ export interface Detail {
   effort?: string;
   /** Devices that get this session, named on its own device only. Null when it is not shared. */
   sharedWith: string[] | null;
+  /** Text stands in its own field, not sent yet. */
+  typed?: boolean;
 }
 
 /** One of these at a time. */
@@ -51,7 +53,7 @@ export function isOutdated(value: unknown): boolean {
 
 /** As another device sent it, or as put together here: short, and nothing taken as it is. */
 export function cleanDetail(value: unknown): Detail {
-  const { session, tasks, models, model, efforts, effort, sharedWith } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const { session, tasks, models, model, efforts, effort, sharedWith, typed } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   return {
     session: text(session, 100),
     tasks: list(tasks, 20).map(({ title, items }) => ({
@@ -65,6 +67,7 @@ export function cleanDetail(value: unknown): Detail {
     efforts: strings(efforts, 12),
     ...(effort ? { effort: text(effort, 20) } : {}),
     sharedWith: Array.isArray(sharedWith) ? strings(sharedWith, 50) : null,
+    ...(typed === true ? { typed } : {}),
   };
 }
 

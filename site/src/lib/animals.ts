@@ -3,9 +3,9 @@ import source from "../../../plugin/animals.luau?raw"
 
 const BLACK = "#1f2024"
 
-/** An animal of 12 by 12 pixels with one pixel of space around, without its background. The eyes are a group on top, which can blink. */
+/** An animal of 12 by 12 pixels with one pixel of space around. The eyes are a group on top, which can blink. */
 export function face(name: string): string {
-  const found = new RegExp(`\\t${name} = \\{ back = "#\\w+", colors = \\{([^}]*)\\}, rows = \\{([^}]*)\\}`).exec(source)
+  const found = new RegExp(`\\t${name} = \\{ colors = \\{([^}]*)\\}, rows = \\{([^}]*)\\}`).exec(source)
   if (!found) throw new Error(`plugin/animals.luau has no ${name}`)
   const [, palette = "", drawing = ""] = found
   const colors: Record<string, string> = { k: BLACK, w: "#ffffff" }

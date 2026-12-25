@@ -6,6 +6,8 @@ import { cleanText, INSTRUCTIONS, SESSIONS_TOOL, SPAWN_TOOL } from "./guard";
 import { guideText } from "./guide";
 import { withoutNames } from "./images";
 import type { Change, Detail, Task } from "./detail";
+import { notePane } from "./reopen";
+import { Store } from "./store";
 import { action, FOLDER_ENTRY, sharedText, shortId } from "./share";
 import { OmpLimits, type Usage } from "./usage";
 import { MAX_WAIT_SECONDS, MeshSession, type SendArguments, type SpawnArguments } from "./session";
@@ -42,6 +44,10 @@ export default function mesh(pi: ExtensionAPI) {
     }
   }
 
+  const { dir } = new Store();
+  /** So that a panel can open it again after an update. */
+  const noteTab = (ctx: ExtensionContext) => notePane(dir, ctx.sessionManager.getSessionFile());
+
   pi.setLabel("Rinci Mesh");
 
   // The person sees who wrote and what. The tag around it is for the model.
@@ -59,7 +65,7 @@ export default function mesh(pi: ExtensionAPI) {
     pi.registerTool({
       name: "mesh_peers",
       label: "Mesh peers",
-      description: "List the other AI agents online in the mesh, on this and other machines.",
+      description: "List the other AI agents online.",
       parameters: z.object({}),
       approval: "read",
       loadMode: "essential",
@@ -69,14 +75,13 @@ export default function mesh(pi: ExtensionAPI) {
       name: "mesh_send",
       label: "Mesh send",
       description:
-        "Send a message to another agent in the mesh. It arrives in that agent's running session. " +
-        "Its reply arrives here as a <mesh_message> on its own; end your turn instead of polling.",
+        "Write to another agent. Its answer arrives here as a <mesh_message> on its own: end your turn, do not poll.",
       parameters: z.object({
-        to: z.string().describe("Agent name or peer id from mesh_peers"),
-        text: z.string().describe("The message. The other agent sees nothing else of your session"),
-        reply_to: z.string().optional().describe("Id of the message this answers"),
-        reply_expected: z.boolean().optional().describe("Set true when you need an answer"),
-        wait_seconds: z.number().optional().describe(`Wait here for the reply, at most ${MAX_WAIT_SECONDS}. Usually leave out`),
+        to: z.string().describe("Name from mesh_peers"),
+        text: z.string().describe("All it needs: it sees nothing of your session"),
+        reply_to: z.string().optional().describe("Id of the message you answer"),
+        reply_expected: z.boolean().optional().describe("You need an answer"),
+        wait_seconds: z.number().optional().describe(`Wait here for it, at most ${MAX_WAIT_SECONDS}. Usually leave out`),
       }),
       approval: "write",
       loadMode: "essential",
@@ -88,12 +93,12 @@ export default function mesh(pi: ExtensionAPI) {
       description: SPAWN_TOOL,
       parameters: z.object({
         name: z.string().describe("Short name, such as reviewer"),
-        task: z.string().describe("All it needs to know: it sees nothing of your session"),
+        task: z.string().describe("All it needs: it sees nothing of your session"),
         folder: z.string().optional().describe("Where it works. Yours if left out"),
       }),
       // The user approves it in the panel.
       approval: "read",
-      loadMode: "essential",
+      loadMode: "discoverable",
       execute: async (_id, params) => text(active.spawn(params as SpawnArguments)),
     });
     pi.registerTool({
@@ -105,7 +110,7 @@ export default function mesh(pi: ExtensionAPI) {
         page: z.number().optional().describe("Page of a long session. The last one if left out"),
       }),
       approval: "read",
-      loadMode: "essential",
+      loadMode: "discoverable",
       execute: async (_id, params) => {
         const { session: id, page } = params as { session?: string; page?: number };
         return text(await active.sessions(id, page));
@@ -186,6 +191,7 @@ export default function mesh(pi: ExtensionAPI) {
       model: `${model.provider}/${model.id}`,
       efforts: model.thinking ? ["off", ...model.thinking.efforts] : [],
       effort: pi.getThinkingLevel() ?? "off",
+      typed: current.hasUI && current.ui.getEditorText().trim() !== "",
     };
   }
 
@@ -243,7 +249,9 @@ export default function mesh(pi: ExtensionAPI) {
         return blocks.map(({ type, text }) => (type === "text" && text ? text : "")).filter(Boolean).join("\n\n");
       },
     });
-    if (session) registerTools(session);
+    if (!session) return;
+    registerTools(session);
+    noteTab(ctx);
   }
 
   pi.on("session_start", async (_event, ctx) => {
@@ -255,7 +263,7 @@ export default function mesh(pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", (event) => {
-    if (session) return { systemPrompt: [...event.systemPrompt, INSTRUCTIONS] };
+    if (session) return { systemPrompt: [...event.systemPrompt, `${INSTRUCTIONS} ${session.identity()}`] };
   });
 
   // Subagents have their own turns; the panel shows the main session.
@@ -278,6 +286,7 @@ export default function mesh(pi: ExtensionAPI) {
     doing = "";
     answer = null;
     noted.clear();
+    if (session) noteTab(ctx);
     if (reason === "fork") return noteFolders();
     folders.clear();
     folders.add(ctx.cwd);
@@ -288,6 +297,7 @@ export default function mesh(pi: ExtensionAPI) {
     if (ctx.agent.kind !== "main") return;
     current = ctx;
     noted.clear();
+    if (session) noteTab(ctx);
     noteFolders();
   });
   pi.on("agent_end", (_event, ctx) => {

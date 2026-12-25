@@ -11,6 +11,8 @@ local RETRY_MS = 5000
 local SETTLE_S = 10
 -- A chat comes within a second or two, or its program does not send it.
 local CHAT_S = 6
+-- So long a restart may take.
+local REOPEN_S = 45
 local STALE_S = 60
 
 type Limit = { label: string, used: number, resetsAt: number? }
@@ -40,6 +42,8 @@ type Detail = {
 	id: string, session: string, tasks: { { title: string, items: { Task } } }, models: { { id: string, name: string } },
 	model: string?, efforts: { string }, effort: string?, sharedWith: { string }?,
 	outdated: boolean?,
+	-- Text stands in its own field.
+	typed: boolean?,
 }
 -- `device` is where a message came from: "this device", the user's name for it, or its fingerprint.
 type Turn = { role: string, text: string, from: string?, user: string?, to: string?, failed: boolean?, peer: string?, device: string?, actions: { string }?, live: boolean? }
@@ -105,6 +109,8 @@ type State = {
 	adding: { [string]: boolean },
 	-- The user allowed it here. It starts once its agent agrees, which only one panel hears.
 	starting: Spawn?,
+	-- An agent that restarts, which gives it a new id: those that were there before.
+	reopening: { id: string, device: string, kind: string, known: { [string]: boolean } }?,
 	drafts: { [string]: Draft }, note: { ok: boolean, text: string }?,
 }
 
@@ -275,6 +281,23 @@ local function choose(state: State, id: string?)
 	tell(state, { chat = if agent then agent.id else tern.json.null })
 	if session_of(state) then
 		tell(state, { read = id })
+	end
+end
+
+-- Shows the agent that was opened again in place of the one that closed.
+local function follow_reopened(state: State)
+	local wanted = state.reopening
+	if not wanted or not state.mesh then
+		return
+	end
+	for _, agent in state.mesh.agents do
+		if agent.approved and not wanted.known[agent.id] and agent.device == wanted.device and agent.kind == wanted.kind then
+			state.reopening = nil
+			if state.open == wanted.id then
+				choose(state, agent.id)
+			end
+			return
+		end
 	end
 end
 
@@ -708,6 +731,7 @@ local function connect(state: State, cx: any)
 				elseif data.agents then
 					state.setup = false
 					update(state, data)
+					follow_reopened(state)
 					state.add()
 				elseif data.sent then
 					for at, message in state.sent do
@@ -772,6 +796,11 @@ local function connect(state: State, cx: any)
 						if page and page.act == "new" then
 							state.page, state.away = nil, true
 						end
+					end
+				elseif data.reopened then
+					if not data.reopened.ok then
+						state.reopening = nil
+						cx:toast("error", "Mesh", data.reopened.text)
 					end
 				elseif data.changed and data.changed.spawn and state.starting and state.starting.id == data.changed.spawn then
 					if data.changed.ok then
@@ -1118,7 +1147,10 @@ end
 local function who(mesh: Mesh?, name: string, peer: string?, device: string?): (string, string?, Look?)
 	local found: Agent? = nil
 	for _, agent in if mesh then mesh.agents else {} do
-		if agent.approved and (agent.id == (peer or name) or (not peer and not device and agent.name == name)) then
+		local called = string.lower(agent.name or "")
+		if agent.approved and (agent.id == (peer or name) or (not peer and not device
+			-- An agent can leave out the digits.
+			and (called == string.lower(name) or string.match(called, "^(.+)%-%x%x%x%x$") == string.lower(name)))) then
 			found = agent
 		end
 	end
@@ -1754,6 +1786,27 @@ local function box(key: string, mark: any, title: { any }, text: string, actions
 	})
 end
 
+-- An open agent keeps the version it was opened with. This says so, and opens it again.
+local function outdated(state: State, agent: Agent): any?
+	if not state.detail or not state.detail.outdated then
+		return nil
+	end
+	local claude = string.find(string.lower(agent.kind or ""), "claude") ~= nil
+	local wait = if agent.state == "working" then "Wait until it is done"
+		elseif state.detail.typed then "Send or delete the text in its own field first" else nil
+	return ui.node("row", { key = "outdated", align = "center", justify = "between", gap = "md" }, given(
+		ui.node("row", { key = "about", align = "center", gap = "sm", shrink = 1 }, {
+			ui.node("icon", { name = "refresh", tone = "muted" }),
+			ui.text(given(span(if claude then "Opened before an update. To use all of it, close it and run " else "Opened before an update. Reopen it to use all of it", "muted"),
+				if claude then span("claude -c", "code") else nil), { key = "text" }),
+		}),
+		if claude then nil else ui.node("button", {
+			key = "reopen", text = "Reopen", size = "sm", busy = state.reopening ~= nil and state.reopening.id == agent.id, disabled = wait ~= nil,
+			title = wait or "Restarts it in its tab and goes on with the same session. Text in its own field that was not sent is lost", actions = { click = "reopen" },
+		})
+	))
+end
+
 local function share_page(state: State, mesh: Mesh, detail: Detail, agent: Agent): any
 	local shared, count = detail.sharedWith ~= nil, #mesh.devices
 	local here = agent.device == "this device"
@@ -1807,7 +1860,11 @@ local function share_page(state: State, mesh: Mesh, detail: Detail, agent: Agent
 	end
 	table.insert(children, part("agents", if shared or count == 0 then "Add an agent" else "Add an agent. This also shares the chat with " .. (if here then receivers else "the devices approved on " .. agent.device) .. ".", others))
 	table.insert(children, ui.text({ span("A copy has the conversation and one line for each step, such as a command. Not the output of tools, contents of files or thinking. Known credential formats are removed.", "dim") }))
-	if state.note then
+	-- An older one refuses what this page asks for, in words that no longer hold.
+	local older = outdated(state, agent)
+	if older then
+		table.insert(children, 1, older)
+	elseif state.note then
 		table.insert(children, 1, ui.text({ span(state.note.text, if state.note.ok then "muted" else "error") }))
 	end
 	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, {
@@ -2213,12 +2270,9 @@ local function pane(state: State, mesh: Mesh): any
 		if online and agent.spawn then
 			table.insert(children, spawn_box(agent, agent.spawn, state.starting ~= nil))
 		end
-		if online and state.detail and state.detail.outdated then
-			table.insert(children, ui.node("row", { key = "outdated", align = "center", gap = "sm" }, {
-				ui.node("icon", { name = "refresh", tone = "muted" }),
-				ui.text({ span("Opened before an update. To see all of its chat, close it and run ", "muted"),
-					span(if string.find(string.lower(agent.kind), "claude") then "claude -c" else "omp -c", "code") }, { key = "text" }),
-			}))
+		local older = if online then outdated(state, agent) else nil
+		if older then
+			table.insert(children, older)
 		end
 		table.insert(children, composer(state, agent, online))
 		table.insert(children, scene(agent.look))
@@ -2729,6 +2783,24 @@ tern.block.define("panel", {
 				end
 			end
 			return
+		elseif ev.act == "reopen" then
+			local agent = agent_of(state)
+			if agent and state.mesh and state.detail and state.detail.id == agent.id and not state.reopening then
+				local known = {}
+				for _, other in state.mesh.agents do
+					known[other.id] = true
+				end
+				local asked = { id = agent.id, device = agent.device, kind = agent.kind or "", known = known }
+				state.reopening = asked
+				tern.timer(REOPEN_S * 1000, function()
+					if state.reopening == asked then
+						state.reopening = nil
+						cx:toast("error", "Mesh", "It did not come back. Look at its tab")
+						state.redraw()
+					end
+				end)
+				tell(state, { reopen = { device = agent.device, session = state.detail.session } })
+			end
 		elseif ev.act == "resume" then
 			open_page(state, cx, "new", session_of(state))
 			return

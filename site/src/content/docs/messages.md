@@ -38,5 +38,5 @@ Use the [Agents panel](/docs/panel/), or a terminal:
 
 ```sh
 mesh peers
-mesh send omp-server "What are you working on?" --wait 60
+mesh send koala "What are you working on?" --wait 60
 ```

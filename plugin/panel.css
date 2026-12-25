@@ -184,6 +184,20 @@
 	min-width: 0;
 }
 
+/* A shared session is one line, with the corners and the inset of a card. */
+[data-surface^='plugin.mesh.'] [data-id$='.side.list'] .sf-item:not(:has([data-id$='.card'])) {
+	height: auto;
+	min-height: 36px;
+	padding: 6px 12px;
+	border-radius: var(--r-card);
+}
+[data-surface^='plugin.mesh.'] [data-id$='.side.list'] .sf-item:not(:has([data-id$='.card'])).sel {
+	box-shadow: inset 0 0 0 1px var(--l3);
+}
+[data-surface^='plugin.mesh.'] [data-id$='.side.list'] .sf-item:not(:has([data-id$='.card'])) + .sf-item {
+	margin-top: 2px;
+}
+
 /* The background the user gave an agent. The key of its face names it, and colors
    its card and its chat. */
 [data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child):has([data-id$='.bg-ocean']) { --look: #2b8fe0; }
@@ -244,9 +258,10 @@
 	color: var(--t1) !important;
 }
 /* That an agent was opened before an update: a quiet line right above the field. */
-[data-surface^='plugin.mesh.'] [data-id$='.chat.outdated'] {
+[data-surface^='plugin.mesh.'] [data-id$='.outdated'] {
 	box-sizing: border-box;
-	padding: 7px 14px;
+	min-height: 40px;
+	padding: 6px 8px 6px 14px;
 	border-radius: var(--r-card);
 	background: var(--bg-3);
 	box-shadow: inset 0 0 0 1px var(--l1);
@@ -363,6 +378,15 @@
 /* Room for the line of what it did, also under a short answer. */
 [data-surface^='plugin.mesh.'] .sf-split .sf-message[data-side='start'] > .sf-msg-body:has([data-id$='.steps']) {
 	min-width: min(17rem, 100%);
+}
+/* What to do with a message, in line with its bubble. Tern moves it out by some pixels, which the edge of the chat cuts off. */
+[data-surface^='plugin.mesh.'] .sf-split .sf-msg-acts {
+	margin-left: 0;
+}
+[data-surface^='plugin.mesh.'] .sf-split .sf-msg-act {
+	width: 28px;
+	height: 28px;
+	border-radius: var(--r-ctl);
 }
 /* Only steps, or that it is at work: no words, so no bubble. */
 [data-surface^='plugin.mesh.'] .sf-split .sf-message[data-side='start']:is([data-id$='-steps'], [data-id$='.busy']) > .sf-msg-body {
@@ -500,7 +524,7 @@
 	cursor: pointer;
 }
 [data-surface^='plugin.mesh.'] [data-id$='.chosen'] > .sf-avatar {
-	border-radius: 12px;
+	border-radius: var(--r-ctl);
 	outline: 2px solid var(--accent);
 	outline-offset: 2px;
 }
@@ -514,8 +538,28 @@
 	animation: mesh-pop 0.32s ease-out;
 }
 
-/* Animals blink, not all at once, hop while their agent works, and look up when
-   the pointer is on them. Nothing moves in a hidden pane or under Reduce Motion. */
+/* An animal stands free, without a tile. The thin edge keeps a white one visible on
+   white and a black one on black. */
+[data-surface^='plugin.mesh.'] .av-face:has(.sf-img-svg) {
+	overflow: visible;
+	background: transparent !important;
+	box-shadow: none !important;
+	color: transparent !important;
+}
+/* Tern draws a person there until the picture is in. */
+[data-surface^='plugin.mesh.'] .av-face:has(.sf-img-svg) > svg:not(.sf-img-svg, .sf-thumb) {
+	display: none;
+}
+[data-surface^='plugin.mesh.'] .av-face .sf-img-svg {
+	filter: drop-shadow(0 0 0.6px color-mix(in srgb, var(--t1) 60%, transparent));
+}
+[data-surface^='plugin.mesh.'] .av-face > .sf-thumb {
+	inset: -8% !important;
+	width: 116% !important;
+	height: 116% !important;
+}
+/* Animals blink, not all at once, and grow while their agent works or the pointer
+   is on them. Nothing moves in a hidden pane or under Reduce Motion. */
 [data-surface^='plugin.mesh.'] .mesh-eyes {
 	animation: mesh-blink 4.8s step-end infinite;
 }
@@ -527,13 +571,16 @@
 	animation-duration: 5.3s;
 }
 [data-surface^='plugin.mesh.'] :is(.sf-avatar:has(.av-dot[data-tone='pending']), [data-id$='.busy.face']) .sf-img-svg {
-	animation: mesh-hop 0.9s ease-in-out infinite;
+	animation: mesh-zoom 0.65s ease-in-out infinite alternate;
 }
 [data-surface^='plugin.mesh.'] .sf-item:hover .sf-avatar:not(:has(.av-dot[data-tone='pending'])) .sf-img-svg {
-	animation: mesh-hop 0.45s ease-in-out;
+	transform: scale(1.12);
 }
 [data-surface^='plugin.mesh.'] .sf-item {
 	transition: box-shadow 0.15s ease-out;
+}
+[data-surface^='plugin.mesh.'] .sf-avatar .sf-img-svg {
+	transition: transform 0.2s ease-out;
 }
 [data-surface^='plugin.mesh.'] .sf-item:has([data-id$='.card']):hover {
 	box-shadow: inset 0 0 0 1px var(--l3);
@@ -550,9 +597,9 @@
 	98% { opacity: 1; }
 	100% { opacity: 1; }
 }
-@keyframes mesh-hop {
-	0%, 100% { transform: translateY(0); }
-	45% { transform: translateY(-9%); }
+@keyframes mesh-zoom {
+	from { transform: scale(1); }
+	to { transform: scale(1.2); }
 }
 @keyframes mesh-pop {
 	0% { transform: scale(0.86); }
@@ -598,7 +645,7 @@
 	align-items: center !important;
 	align-self: center !important;
 	justify-content: center !important;
-	border-radius: 13px;
+	border-radius: var(--r-card);
 }
 [data-surface^='plugin.mesh.'] [data-id*='.rail.faces.'].sf-row[data-id*='.other-']:not([data-id*='.of-']):hover {
 	background: var(--fill-2);

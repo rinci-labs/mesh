@@ -2,13 +2,15 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ActivityFeed, claudeActivity, ClaudeTasks } from "../src/activity";
 import type { MeshClient, Peer } from "../src/client";
 import { serveRoom, type LocalRelay } from "../src/serve";
 import { MeshSession } from "../src/session";
 import { version } from "../package.json";
 import { isOutdated } from "../src/detail";
+import { sha256 } from "../src/protocol";
+import { notedPane, notePane, ompSession, titledPane } from "../src/reopen";
 import { cleanTurns, liveChat, readTranscript, Shelf, shortId, type ShareRecord } from "../src/share";
 import { folderKey, newInvite, openInvite, Store } from "../src/store";
 import { ShareSync } from "../src/sync";
@@ -333,7 +335,7 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   activity.state = "idle";
   await until(() => mine.agents().some((one: any) => one.state === "idle" && one.since > 0), 10_000);
   // The stranger's panel hears from its own agent, and nothing from the laptop's.
-  await until(() => theirs.agents().some((one: any) => one.name?.startsWith("obey-me") && one.state === "idle"), 10_000);
+  await until(() => theirs.agents().some((one: any) => one.kind === "obey-me" && one.state === "idle"), 10_000);
   expect(theirs.agents().find((one: any) => one.id === agent.client.id)).toMatchObject({ state: "unknown", task: "" });
 
   mine.child.stdin.write(JSON.stringify({ send: { to: agent.client.id, text: "hello" } }) + "\n");
@@ -684,4 +686,26 @@ test("what agents write to each other shows as turns of their own, also an answe
 
 test("a panel knows an agent that runs an older version than its own", () => {
   expect(["0.0.1", undefined, "new", version, "999.0.0"].map((version) => isOutdated({ version }))).toEqual([true, true, true, false, false]);
+});
+
+test("the tab of an agent is found for certain, or not at all", async () => {
+  const home = temporary();
+  const file = join(home, ".omp", "profiles", "work", "agent", "sessions", "-w", "2026_abc.jsonl");
+  mkdirSync(dirname(file), { recursive: true });
+  await Bun.write(file, lines({ type: "title", title: "MESH: Fix the port" }, { type: "session", id: "0b1c-2d", cwd: "/w" }));
+  const key = `${"a".repeat(43)}.${(await sha256("2026_abc.jsonl")).subarray(0, 8).toHex()}`;
+  expect(await ompSession(key, home)).toEqual({ file, title: "MESH: Fix the port" });
+  expect(await ompSession(`${"a".repeat(43)}.0000000000000000`, home)).toBeNull();
+
+  const tab = (id: number, title: string, live = true) => ({ id, title, live });
+  expect(titledPane([tab(1, "o MESH: Fix the port"), tab(2, "bash")], "MESH: Fix the port")).toBe(1);
+  expect(titledPane([tab(1, "o MESH: Fix the port"), tab(2, "MESH: Fix the port")], "MESH: Fix the port")).toBeNull();
+  expect(titledPane([tab(1, "o MESH: Fix the port", false)], "MESH: Fix the port")).toBeNull();
+  expect(titledPane([tab(1, "bash")], "")).toBeNull();
+
+  notePane(home, file, "42");
+  expect(notedPane(home, file)).toEqual({ pane: 42, pid: process.pid });
+  expect(notedPane(home, join(home, "other.jsonl"))).toBeNull();
+  notePane(home, file, "../x");
+  expect(notedPane(home, file)?.pane).toBe(42);
 });

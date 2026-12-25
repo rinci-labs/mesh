@@ -50,6 +50,7 @@ function start(root: HTMLElement) {
     for (const button of both(who)) button.classList.remove("news")
     find("[data-face]").replaceChildren(face(who))
     find("[data-name]").textContent = cast[who].name
+    find("[data-context]").textContent = String(cast[who].context)
     about()
     log(who).scrollTop = log(who).scrollHeight
     draft.textContent = EMPTY

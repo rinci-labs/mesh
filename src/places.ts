@@ -9,6 +9,7 @@ import { isAbsolute, join } from "node:path";
 import { CLOCKS_APART_MS, type Peer } from "./client";
 import { cleanText, redact } from "./guard";
 import { remoteName, repoOf } from "./repo";
+import { reopen } from "./reopen";
 import { findProgram, selfCommand, startable } from "./setup";
 import type { Store } from "./store";
 
@@ -155,9 +156,9 @@ export class StartHost {
   /** True when it was about this. Only approved devices get here. */
   receive(from: Peer, data: unknown, sentAt: number): boolean {
     const { t } = (data ?? {}) as { t?: unknown };
-    if (t !== "places" && t !== "begin") return false;
-    const work = t === "places" ? this.tell(from) : this.begin(from, data as Record<string, unknown>, sentAt);
-    void work.catch((error: unknown) => this.answer(from, { t: "begun", ok: false, text: error instanceof Error ? error.message : String(error) })).catch(() => {});
+    if (t !== "places" && t !== "begin" && t !== "reopen") return false;
+    const work = t === "places" ? this.tell(from) : t === "begin" ? this.begin(from, data as Record<string, unknown>, sentAt) : this.reopen(from, data as Record<string, unknown>, sentAt);
+    void work.catch((error: unknown) => this.answer(from, { t: t === "reopen" ? "reopened" : "begun", ok: false, text: error instanceof Error ? error.message : String(error) })).catch(() => {});
     return true;
   }
 
@@ -209,7 +210,8 @@ export class StartHost {
     await this.answer(from, { t: "here", ...places });
   }
 
-  private async begin(from: Peer, wish: Record<string, unknown>, sentAt: number): Promise<void> {
+  /** Throws unless another device may do this now. */
+  private admit(sentAt: number): void {
     if (!this.store.config().starts) throw new Error("That device does not let others start agents: run `mesh starts on` there");
     // The relay can hold a message back, or send it again.
     if (Date.now() - sentAt > 30_000 + CLOCKS_APART_MS || sentAt <= this.last) throw new Error("That arrived too late and was not done. Try again.");
@@ -217,6 +219,21 @@ export class StartHost {
     this.starts = this.starts.filter((at) => Date.now() - at < HOUR_MS);
     if (this.busy) throw new Error("That device is still busy with the last one");
     if (this.starts.length >= STARTS_MAX) throw new Error(`That device started ${STARTS_MAX} agents in the last hour. Try again later.`);
+  }
+
+  private async reopen(from: Peer, { session }: Record<string, unknown>, sentAt: number): Promise<void> {
+    this.admit(sentAt);
+    this.busy = true;
+    this.starts.push(Date.now());
+    try {
+      await this.answer(from, { t: "reopened", ok: true, text: await reopen(this.store.dir, String(session)) });
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async begin(from: Peer, wish: Record<string, unknown>, sentAt: number): Promise<void> {
+    this.admit(sentAt);
     const tern = findProgram("tern");
     if (!tern) throw new Error("Agents start in Tern, which that device does not have");
     this.busy = true;

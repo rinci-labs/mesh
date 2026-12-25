@@ -16,21 +16,21 @@ import { MAX_WAIT_SECONDS, MeshSession, NOT_JOINED, type SendArguments } from ".
 const TOOLS = [
   {
     name: "mesh_peers",
-    description: "List the other AI agents online in the mesh, on this and other machines.",
+    description: "List the other AI agents online.",
     inputSchema: { type: "object" as const, properties: {} },
     annotations: { readOnlyHint: true },
   },
   {
     name: "mesh_send",
-    description: "Send a message to another agent in the mesh. It arrives in that agent's running session.",
+    description: "Write to another agent.",
     inputSchema: {
       type: "object" as const,
       properties: {
-        to: { type: "string", description: "Agent name or peer id from mesh_peers" },
-        text: { type: "string", description: "The message. The other agent sees nothing else of your session" },
-        reply_to: { type: "string", description: "Id of the message this answers" },
-        reply_expected: { type: "boolean", description: "Set true when you need an answer" },
-        wait_seconds: { type: "number", description: `Wait here for the reply, at most ${MAX_WAIT_SECONDS}` },
+        to: { type: "string", description: "Name from mesh_peers" },
+        text: { type: "string", description: "All it needs: it sees nothing of your session" },
+        reply_to: { type: "string", description: "Id of the message you answer" },
+        reply_expected: { type: "boolean", description: "You need an answer" },
+        wait_seconds: { type: "number", description: `Wait here for it, at most ${MAX_WAIT_SECONDS}` },
       },
       required: ["to", "text"],
     },
@@ -42,7 +42,7 @@ const TOOLS = [
       type: "object" as const,
       properties: {
         name: { type: "string", description: "Short name, such as reviewer" },
-        task: { type: "string", description: "All it needs to know: it sees nothing of your session" },
+        task: { type: "string", description: "All it needs: it sees nothing of your session" },
         folder: { type: "string", description: "Where it works. Yours if left out" },
       },
       required: ["name", "task"],
@@ -62,7 +62,7 @@ const TOOLS = [
   },
   {
     name: "mesh_inbox",
-    description: "Read messages from other agents that you have not answered or read here. Some may have reached you already.",
+    description: "Read messages from other agents that you have not answered or read. Some may have reached you already.",
     inputSchema: {
       type: "object" as const,
       properties: { recent: { type: "boolean", description: "Show the last messages again, read or not" } },

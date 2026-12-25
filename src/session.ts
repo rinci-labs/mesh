@@ -95,6 +95,8 @@ export class MeshSession {
   private look: Look;
   /** The session the look belongs to, once it is saved. */
   private lookOwner = "";
+  /** It began without a saved session, and has none yet. */
+  private started = false;
   private spawning: (SpawnRequest & { at: number }) | null = null;
   private spawned = 0;
 
@@ -104,6 +106,7 @@ export class MeshSession {
   ) {
     this.client = client(this);
     this.look = this.firstLook(this.client.id);
+    this.client.rename(this.title(this.look));
     this.images = new Images(store.dir, shelf.device.pub, (to, data) => this.client.share(to, data));
     this.sync = new ShareSync(this.client, store, shelf);
     this.feed = new ActivityFeed(this.client, {
@@ -176,6 +179,7 @@ export class MeshSession {
     // Before it joins, so that a resumed session has its name from the start.
     await session.recall().catch(() => {});
     if (options.kind !== KEEPER && existsSync(join(options.cwd, ".git"))) store.keepPlace(options.cwd);
+    session.started = session.lookOwner === "";
     session.client.start();
     return session;
   }
@@ -191,16 +195,35 @@ export class MeshSession {
     this.feed.poke();
   }
 
+  /** What it is called without a name from the user: the animal that the panel shows. */
+  private title(look: Look): string {
+    return look.name || (this.options.kind === KEEPER ? this.defaultName : look.animal);
+  }
+
+  /** For the agent itself, which cannot see how the user's panel shows it. */
+  private self(): string {
+    const { name, animal } = this.look;
+    return `You are ${name || animal[0]!.toUpperCase() + animal.slice(1)} (${this.client.name}), shown to the user as a ${animal}.`;
+  }
+
+  identity(): string {
+    return `On the mesh: ${this.self()} Others have such names, too: "Koala" is koala-1a2b.`;
+  }
+
+  /** Short, since agents ask often: ids and fingerprints only where a name does not do. */
   peers(): string {
     const { client } = this;
-    const lines = client.peers().filter(({ kind }) => kind !== MONITOR).map((peer) => {
+    const others = client.peers().filter(({ kind }) => kind !== MONITOR && kind !== KEEPER);
+    const { trusted } = this.store.config();
+    const lines = others.map((peer) => {
       // A stranger picks its own name, so the agent does not get to read it.
       if (!client.isTrusted(peer)) return `- an agent on the unapproved device ${peer.fingerprint}: its messages are held until the user runs \`mesh trust\``;
-      if (peer.kind === KEEPER) return `- ${peer.name}: no agent, only keeps copies of shared sessions (device ${peer.fingerprint})`;
-      return `- ${peer.name} (${peer.kind}, folder ${peer.folder}, device ${peer.fingerprint}, peer ${peer.id})`;
+      const device = peer.device === this.shelf.device.pub ? "this device" : trusted[peer.device] || `device ${peer.fingerprint}`;
+      const twin = others.some(({ id, name }) => id !== peer.id && name === peer.name);
+      return `- ${peer.name} (${peer.kind} in ${peer.folder}, ${device}${twin ? `, id ${peer.id}` : ""})`;
     });
     const connection = client.status === "online" ? "" : ` Connection: ${client.status}${client.reason ? `, ${client.reason}` : ""}.`;
-    return `You are ${client.name}.${connection}\n${lines.length ? `Online:\n${lines.join("\n")}` : "No other agent is online."}${this.unread()}`;
+    return `${this.self()}${connection}\n${lines.length ? `Online:\n${lines.join("\n")}` : "No other agent is online."}${this.unread()}`;
   }
 
   async send(args: SendArguments, signal?: AbortSignal): Promise<string> {
@@ -216,12 +239,12 @@ export class MeshSession {
     // An answer proves the agent saw the message.
     if (replyTo) this.inbox = this.inbox.filter(({ id }) => id !== replyTo);
     const state = result.state === "delivered"
-      ? "Delivered to the agent's program."
-      : "Queued: the agent is away or has not approved this device. The relay keeps the message for up to 24 hours.";
+      ? "Delivered."
+      : "Queued: the agent is away or has not approved this device. The relay keeps it for up to 24 hours.";
     const answer = result.reply
       ? `\n${result.reply.replyTo ? "Reply:" : "This arrived while waiting. It does not say which message it answers:"}\n${renderMessage(result.reply)}`
       : wait > 0 ? `\nNo reply within ${wait} seconds. A later reply arrives as a normal message.` : "";
-    return `${state} Message id ${result.id.slice(0, SHORT_ID)}.${answer}${this.unread()}`;
+    return `${state} Id ${result.id.slice(0, SHORT_ID)}.${answer}${this.unread()}`;
   }
 
   /** Asks the user for one more agent. A panel shows it and starts the agent: nothing here can. */
@@ -298,11 +321,13 @@ export class MeshSession {
     const session = await this.current();
     if (!session || session === this.lookOwner) return;
     const known = this.store.config().looks[session];
-    // Given before the session was saved for the first time.
-    if (!known && !this.lookOwner && (this.look.name || this.look.color)) return this.dress(session, this.look);
+    // Saved for the first time now. It stays who it was until then, also when it is resumed.
+    const { started } = this;
+    this.started = false;
+    if (!known && started) return this.dress(session, this.look);
     this.lookOwner = session;
     this.look = cleanLook(known ?? {}, this.firstLook(session))!;
-    this.client.rename(this.look.name || this.defaultName);
+    this.client.rename(this.title(this.look));
   }
 
   /** MESH_NAME also names it on its card. */
@@ -316,7 +341,7 @@ export class MeshSession {
     if (session) {
       this.store.keepLook(session, look);
     }
-    this.client.rename(look.name || this.defaultName);
+    this.client.rename(this.title(look));
   }
 
   /** `/mesh name`, and the panel. */

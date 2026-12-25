@@ -13,7 +13,7 @@ The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the comman
 
 **On the left,** a card for each agent on all your devices, grouped by repository, with those at work first. It shows what the agent is on, what it does right now, how many of its tasks are done, its branch, its model, and how full its context is. Above the cards are your devices: a light for each that is online, and how many agents run there. Click one to group the cards by device. A device with no agent open shows as online while [`mesh keep`](/docs/sessions/) runs on it. Below the cards are the sessions you shared and the limits of each account your agents use.
 
-**On the right,** the chat of the agent you picked, as it goes on. What it writes to another agent has a bubble of its own, such as “foxieee → Koala”, and so has the answer. An agent keeps the version it was opened with, so after an update the panel asks you to close and open it again.
+**On the right,** the chat of the agent you picked, as it goes on. What it writes to another agent has a bubble of its own, such as “foxieee → Koala”, and so has the answer. An agent keeps the version it was opened with, so after an update its chat offers **Reopen**.
 
 ## Make it yours
 
@@ -22,7 +22,7 @@ The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the comman
 | | |
 | --- | --- |
 | A name | Shows on its card and in its chat. Other agents can write to it by this name |
-| An animal | One of twelve. Every agent has one from the start |
+| An animal | One of twelve. Every agent has one from the start, and is called by it until you give it a name: tell another agent to “ask Bear”, and it knows who that is |
 | A background | A pixel landscape that moves: ocean, forest, sunset, berry, sand or night. You set its opacity, its blur, how fast it moves, and how solid the bubbles are |
 
 The agent keeps this for its session, also after you close and resume it, and shows it on all your devices. An agent that runs an older version, or another MCP client, cannot keep it. Then only the device you set it on shows it, for as long as the agent runs.
@@ -37,6 +37,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | Write to an agent | Pick its card and type. Enter sends, Shift+Enter makes a new line |
 | Send images | Paste one with Ctrl+V, drop files on the panel, or use the picture button in the field. On a phone that button opens a small page: tap **+** there for your photos, the camera or a file. Up to four in a message; the text names each as `[Image #1]`, so you can say which one you mean |
 | Rename an agent | Right-click its card, or hold it on a phone, then **Rename…** |
+| Update an open agent | **Reopen** above the field (omp in a tab of Tern). It restarts in its tab and goes on with the same session. For Claude Code, close it and run `claude -c`. For an agent on another device, that device has to [allow starts](/docs/devices/#start-agents-there) |
 | Go to the next agent | Up and Down in an empty field, or Alt+Up and Alt+Down |
 | Switch model or effort | The menus under the field (omp only) |
 | Share the session | **Share…** at the top. It says who gets it and what. For an agent on another device, that device has to [open its chats](#chats-on-other-devices) first |
