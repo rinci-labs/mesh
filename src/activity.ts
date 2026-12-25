@@ -1,6 +1,7 @@
 /** Tells the user's own panels, on approved devices, what an agent is doing. Only while a panel asks. */
 import { statSync } from "node:fs";
 import { CLOCKS_APART_MS, type MeshClient, type Peer } from "./client";
+import { version } from "../package.json";
 import { cleanDetail, readChange, type Change, type Detail, type Task } from "./detail";
 import { cleanText, redact } from "./guard";
 import type { Look } from "./look";
@@ -293,7 +294,7 @@ export class ActivityFeed {
         this.tellTurns(id, watcher, "private", { t: "chat", private: true });
         continue;
       }
-      const detail = { t: "detail", ...cleanDetail(await this.watched.detail(this.watched.isOwn(watcher.device))) };
+      const detail = { t: "detail", version, ...cleanDetail(await this.watched.detail(this.watched.isOwn(watcher.device))) };
       if (this.watched.chat()?.file !== source?.file) return;
       const text = JSON.stringify(detail);
       if (watcher.detail !== text && Date.now() - watcher.detailAt >= CHAT_SPACE_MS) {

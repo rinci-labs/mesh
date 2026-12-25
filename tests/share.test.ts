@@ -7,6 +7,8 @@ import { ActivityFeed, claudeActivity, ClaudeTasks } from "../src/activity";
 import type { MeshClient, Peer } from "../src/client";
 import { serveRoom, type LocalRelay } from "../src/serve";
 import { MeshSession } from "../src/session";
+import { version } from "../package.json";
+import { isOutdated } from "../src/detail";
 import { cleanTurns, liveChat, readTranscript, Shelf, shortId, type ShareRecord } from "../src/share";
 import { folderKey, newInvite, openInvite, Store } from "../src/store";
 import { ShareSync } from "../src/sync";
@@ -678,4 +680,8 @@ test("what agents write to each other shows as turns of their own, also an answe
   const ofClaude = join(temporary(), "claude.jsonl");
   await Bun.write(ofClaude, lines(...steps.map(([type, content], at) => ({ type, uuid: `e${at}`, parentUuid: at ? `e${at - 1}` : null, cwd: "/w", message: { role: type, content } }))));
   expect(await liveChat(ofClaude, "claude-code")).toEqual(expected as never);
+});
+
+test("a panel knows an agent that runs an older version than its own", () => {
+  expect(["0.0.1", undefined, "new", version, "999.0.0"].map((version) => isOutdated({ version }))).toEqual([true, true, true, false, false]);
 });

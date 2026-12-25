@@ -39,6 +39,7 @@ type Task = { text: string, status: string }
 type Detail = {
 	id: string, session: string, tasks: { { title: string, items: { Task } } }, models: { { id: string, name: string } },
 	model: string?, efforts: { string }, effort: string?, sharedWith: { string }?,
+	outdated: boolean?,
 }
 -- `device` is where a message came from: "this device", the user's name for it, or its fingerprint.
 type Turn = { role: string, text: string, from: string?, user: string?, to: string?, failed: boolean?, peer: string?, device: string?, actions: { string }?, live: boolean? }
@@ -2211,6 +2212,10 @@ local function pane(state: State, mesh: Mesh): any
 		end
 		if online and agent.spawn then
 			table.insert(children, spawn_box(agent, agent.spawn, state.starting ~= nil))
+		end
+		if online and state.detail and state.detail.outdated then
+			table.insert(children, ui.text({ span("This agent still runs an older version of the mesh, so its chat can show less. Close it, then open it again with "),
+				span(if string.find(string.lower(agent.kind), "claude") then "claude -c" else "omp -c", "code"), span(".") }, { key = "outdated", tone = "warning", size = "sm" }))
 		end
 		table.insert(children, composer(state, agent, online))
 		table.insert(children, scene(agent.look))

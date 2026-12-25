@@ -17,7 +17,7 @@
  */
 import { WATCH_MS, type SpawnRequest } from "./activity";
 import { hasAgent, KEEPER, MeshClient, MONITOR, type Peer } from "./client";
-import { cleanDetail, type Change } from "./detail";
+import { cleanDetail, isOutdated, type Change } from "./detail";
 import { cleanName, cleanText, cleanUser } from "./guard";
 import { fingerprint, openInvite, type Store } from "./store";
 import { clipboardImage, fileImage, Images, imagesIn, IMAGES_MAX, pickFiles } from "./images";
@@ -89,7 +89,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
         const written = cleanTurns([{ role: "agent", text: t === "chat" ? writing : text, live: true }]);
         return printChat("chat", { id: from.id, private: said.private, turns: withAnswer(said.turns, written[0]) }, from.device === device.pub);
       }
-      if (t === "detail" && from.id === open) return print({ detail: { id: from.id, ...cleanDetail(data) } });
+      if (t === "detail" && from.id === open) return print({ detail: { id: from.id, outdated: isOutdated(data), ...cleanDetail(data) } });
       if (t === "here") return void noteOf(from.device).then((name) => print({ places: { device: name, there: true, ...cleanPlaces(data) } }));
       if (t === "begun") return print({ begun: { ok: ok === true, text: line(text, 300) } });
       if (t === "changed") return print({ changed: { id: from.id, ok: ok === true, text: line(text, 200), ...(typeof spawn === "string" ? { spawn } : {}) } });

@@ -1,4 +1,5 @@
 /** What a panel shows about the one agent it has open, and what it can change there. */
+import { version as own } from "../package.json";
 import { cleanText, redact } from "./guard";
 
 export interface Task {
@@ -38,6 +39,15 @@ const text = (value: unknown, max: number) => redact(cleanText(String(value ?? "
 const list = (value: unknown, max: number): Record<string, unknown>[] =>
   (Array.isArray(value) ? value.slice(0, max) : []).filter((entry) => typeof entry === "object" && entry !== null);
 const strings = (value: unknown, max: number) => (Array.isArray(value) ? value.slice(0, max).map((entry) => text(entry, 60)) : []);
+
+/**
+ * An open agent keeps the version it started with, and one from before 0.14.1 does
+ * not tell its own. Then its chat can lack what the panel knows to show.
+ */
+export function isOutdated(value: unknown): boolean {
+  const { version } = (typeof value === "object" && value !== null ? value : {}) as { version?: unknown };
+  return typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version) || Bun.semver.order(version, own) < 0;
+}
 
 /** As another device sent it, or as put together here: short, and nothing taken as it is. */
 export function cleanDetail(value: unknown): Detail {

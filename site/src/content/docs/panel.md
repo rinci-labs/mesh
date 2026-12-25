@@ -13,7 +13,7 @@ The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the comman
 
 **On the left,** a card for each agent on all your devices, grouped by repository, with those at work first. It shows what the agent is on, what it does right now, how many of its tasks are done, its branch, its model, and how full its context is. Above the cards are your devices: a light for each that is online, and how many agents run there. Click one to group the cards by device. A device with no agent open shows as online while [`mesh keep`](/docs/sessions/) runs on it. Below the cards are the sessions you shared and the limits of each account your agents use.
 
-**On the right,** the chat of the agent you picked, as it goes on. What it writes to another agent has a bubble of its own, such as “foxieee → Koala”, and so has the answer.
+**On the right,** the chat of the agent you picked, as it goes on. What it writes to another agent has a bubble of its own, such as “foxieee → Koala”, and so has the answer. An agent keeps the version it was opened with, so after an update the panel asks you to close and open it again.
 
 ## Make it yours
 
