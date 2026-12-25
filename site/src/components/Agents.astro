@@ -1,199 +1,565 @@
 ---
 /**
- * Four agents that write to each other. All of it is CSS: one round of
- * `lines.length` beats, in which a line shows, then goes to the agent it is for.
+ * A simulation of the Agents panel. What happens in it is in content/demo.ts, how in
+ * scripts/demo.ts. The landscapes in public/scenes are those of plugin/scenes.luau.
  */
-import { cast, lines, talkLabel } from "../content/site"
+import { cast } from "../content/demo"
 import { face } from "../lib/animals"
 
-const BEAT = 3
-const round = lines.length * BEAT
-const at = (column: number) => `${((column + 0.5) / cast.length) * 100}%`
-const percent = (beat: number) => `${(beat * 100) / lines.length}%`
-
-/** An agent hops when it starts to speak. */
-const hops = cast.map((_, who) => {
-  const frames = lines.flatMap(({ from }, beat) =>
-    from === who ? [`${percent(beat)},${percent(beat + 0.12)}{translate:0 0}${percent(beat + 0.05)}{translate:0 -14%}`] : [])
-  return `@keyframes hop-${who}{${frames.join("")}}`
-})
+const agents = Object.entries(cast)
+const repos = [...new Set(agents.map(([, { repo }]) => repo))]
+const devices = [...new Set(agents.map(([, { device }]) => device))]
 ---
 
-<div class="agents" role="group" aria-label={talkLabel} style={`--round:${round}s;--all:${cast.length}`}>
-  <div aria-hidden="true">
-    <div class="talk">
-      {lines.map(({ from, text }, beat) => (
-        <p class:list={["line", { first: from === 0, last: from === cast.length - 1 }]} style={`--at:${at(from)};--delay:${beat * BEAT}s`}>
-          <span>{text}</span>
-        </p>
-      ))}
-    </div>
-    <div class="stage">
-      {lines.map(({ from, to }, beat) => <i class="packet" style={`--from:${at(from)};--to:${at(to)};--delay:${beat * BEAT}s`} />)}
-      {cast.map(({ animal, name, where }, who) => (
-        <div class="agent">
-          <svg viewBox="0 0 14 14" shape-rendering="crispEdges" style={`animation-name:hop-${who};--blink:${-1.7 * who}s`} set:html={face(animal)} />
-          <b>{name}</b>
-          <small>{where}</small>
+<div class="demo" data-demo role="group" aria-label="A simulation of the Agents panel, with four agents that work together">
+  <div class="stage">
+    {agents.map(([id, { name, program, device }], at) => (
+      <button type="button" class="agent" data-agent={id} aria-pressed={at === 0 ? "true" : "false"} style={`--blink:${-1.7 * at}s`}>
+        <svg viewBox="0 0 14 14" shape-rendering="crispEdges" aria-hidden="true" set:html={face(id)} />
+        <b>{name}</b>
+        <small>{program}, {device}</small>
+        <span class="state" data-state>Ready</span>
+      </button>
+    ))}
+  </div>
+
+  <div class="app">
+    <div class="tabs" aria-hidden="true"><span>shop-web</span><span class="on">Agents</span></div>
+    <div class="body">
+      <div class="side">
+        <p class="top"><b>Agents</b><i class="light"></i>home</p>
+        <p class="devices">{devices.map((device) => <span><i class="light"></i>{device}</span>)}</p>
+        {repos.map((repo) => {
+          const here = agents.filter(([, agent]) => agent.repo === repo)
+          return (
+            <>
+            <p class="repo">{repo} <span>{here.length}</span></p>
+            {here.map(([id, { name, program, device, tint, context }], at) => (
+              <button type="button" class="card" data-agent={id} aria-pressed="false" style={`--tint:${tint};--blink:${-1.3 * at}s`}>
+                <span class="face"><svg viewBox="0 0 14 14" shape-rendering="crispEdges" aria-hidden="true" set:html={face(id)} /><i class="light"></i></span>
+                <span class="about">
+                  <b>{name}</b>
+                  <span class="state" data-state>Ready</span>
+                  <span class="facts"><span>{program} on {device}</span><span>{context}% context</span></span>
+                </span>
+              </button>
+            ))}
+            </>
+          )
+        })}
+      </div>
+
+      <div class="chat">
+        {agents.map(([id, { scene }], at) => <img class="scene" data-scene={id} src={`/scenes/${scene}.svg`} alt="" data-on={at === 0 ? "" : undefined} />)}
+        <div class="head">
+          <span class="face"><span data-face><svg viewBox="0 0 14 14" shape-rendering="crispEdges" aria-hidden="true" set:html={face("fox")} /></span><i class="light"></i></span>
+          <p><b data-name>Fox</b><span data-about>Ready · omp in shop-web</span></p>
         </div>
-      ))}
+        {agents.map(([id, { name }], at) => (
+          <div class="log" data-log={id} role="log" aria-live="off" aria-label={`Chat with ${name}`} tabindex="0" hidden={at !== 0}>
+            <p class="none">Nothing said yet</p>
+          </div>
+        ))}
+        <div class="asks" data-asks></div>
+        <div class="field" aria-hidden="true">
+          <p class="draft" data-draft>Write to this agent</p>
+          <p class="bar"><b>Claude Haiku 4.5</b><span>Effort <b>high</b></span><span class="send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 13V3.5M4 7.2 8 3.2l4 4" /></svg></span></p>
+        </div>
+      </div>
     </div>
   </div>
-  <label class="pause"><input type="checkbox" /> Pause</label>
+  <p class="note">A simulation with prepared answers. Pick an agent, or a question for it.</p>
 </div>
-<style is:inline set:html={hops.join("")}></style>
 
-<style>
-  .agents {
-    position: relative;
+<script>
+  import "../scripts/demo"
+</script>
+
+<style is:global>
+  .demo {
     container-type: inline-size;
-  }
-  .talk {
-    position: relative;
-    height: 4.75rem;
-  }
-  .line {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    animation: say var(--round) var(--delay) infinite;
 
-    & span {
-      position: absolute;
-      bottom: 14px;
-      left: var(--at);
-      width: max-content;
-      max-width: 75%;
-      translate: -50% 0;
-      border: 1px solid var(--color-signal);
-      background: var(--color-ink-2);
-      padding: 0.5rem 0.85rem;
-      font-size: 15px;
-      line-height: 1.4;
-      text-wrap: balance;
+    /* Colors and corners of the app, not of this site. */
+    --bg: #14171f;
+    --raised: #22252f;
+    --edge: rgb(255 255 255 / 0.1);
+    --text: #eceef2;
+    --soft: #a3a8b4;
+    --blue: #1592d6;
+    --green: #12e27c;
+
+    & .light {
+      display: inline-block;
+      flex: none;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
     }
-    &.first span {
-      left: 0;
-      translate: 0 0;
+    & .face {
+      position: relative;
+      flex: none;
+
+      & svg {
+        display: block;
+        width: 42px;
+        height: 42px;
+        margin: -2px;
+      }
+      & .light {
+        position: absolute;
+        right: -3px;
+        bottom: -3px;
+        width: 11px;
+        height: 11px;
+        border: 2px solid var(--bg);
+      }
     }
-    &.last span {
-      right: 0;
-      left: auto;
-      translate: 0 0;
+    & .eyes {
+      animation: demo-blink 5.3s var(--blink, 0s) infinite;
     }
-    /* The tail, in two pixels. */
-    &::before,
-    &::after {
+
+    /* The agents above the app, on one line, which messages follow. */
+    & .stage {
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      align-items: start;
+      margin-bottom: 0.75rem;
+      --face: clamp(3.25rem, 9.5cqw, 5.25rem);
+
+      &::before {
+        content: "";
+        position: absolute;
+        inset: calc(0.75rem + var(--face) / 2 - 1px) 12.5% auto;
+        height: 2px;
+        background: repeating-linear-gradient(90deg, var(--color-faint) 0 6px, transparent 6px 14px);
+      }
+    }
+    & .agent {
+      position: relative;
+      padding: 0.75rem 0.25rem;
+      cursor: pointer;
+      text-align: center;
+
+      & svg {
+        position: relative;
+        display: block;
+        width: var(--face);
+        height: var(--face);
+        margin: 0 auto 0.6rem;
+        transition: scale 300ms cubic-bezier(0.3, 1.5, 0.5, 1);
+      }
+      &:hover svg {
+        scale: 1.08;
+      }
+      &[aria-pressed="true"] svg {
+        scale: 1.16;
+      }
+      &[aria-pressed="true"] b {
+        color: var(--color-signal);
+      }
+      & b {
+        display: block;
+        font-size: 15px;
+        font-weight: 500;
+      }
+      & small,
+      & .state {
+        display: block;
+        color: var(--color-dim);
+        font-size: clamp(11.5px, 2cqw, 13px);
+        line-height: 1.35;
+      }
+      & .state {
+        margin-top: 0.2rem;
+      }
+      &.busy .state {
+        color: var(--color-signal);
+      }
+      &.busy svg {
+        animation: demo-zoom 650ms ease-in-out infinite alternate;
+      }
+    }
+    & .state {
+      overflow: hidden;
+      height: 1.35em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    & .news b::after {
       content: "";
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      margin-left: 6px;
+      background: var(--color-signal);
+      vertical-align: 1px;
+    }
+    & .packet {
       position: absolute;
-      bottom: 8px;
-      left: var(--at);
-      width: 6px;
-      height: 6px;
+      top: calc(0.75rem + var(--face) / 2 - 6px);
+      width: 12px;
+      height: 12px;
       margin-left: -6px;
       background: var(--color-signal);
+      pointer-events: none;
     }
-    &::after {
-      bottom: 2px;
-      margin-left: -12px;
-    }
-  }
-  .stage {
-    position: relative;
-    display: grid;
-    grid-template-columns: repeat(var(--all), 1fr);
-    --face: clamp(3.5rem, 13cqw, 7rem);
 
-    /* The line that they are on. */
-    &::before {
-      content: "";
+    & .app {
+      overflow: hidden;
+      border: 1px solid var(--edge);
+      border-radius: 14px;
+      background: #0f1117;
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.45;
+
+      & b {
+        font-weight: 550;
+      }
+      & button {
+        cursor: pointer;
+      }
+    }
+    & .tabs {
+      display: flex;
+      gap: 0.35rem;
+      padding: 0.45rem 0.6rem;
+      color: var(--soft);
+      font-size: 13px;
+
+      & span {
+        padding: 0.3rem 0.8rem;
+        border-radius: 7px;
+      }
+      & .on {
+        background: var(--raised);
+        color: var(--text);
+      }
+    }
+    & .body {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      height: 34rem;
+      border-top: 1px solid var(--edge);
+      border-radius: 14px;
+      background: var(--bg);
+
+      @container (width >= 46rem) {
+        grid-template-columns: 19rem minmax(0, 1fr);
+      }
+    }
+    & .side {
+      display: none;
+      overflow-y: auto;
+      padding: 1rem;
+      scrollbar-width: none;
+
+      @container (width >= 46rem) {
+        display: block;
+      }
+      & .top {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        color: var(--soft);
+
+        & b {
+          color: var(--text);
+          font-size: 16px;
+        }
+      }
+      & .devices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.2rem 0.9rem;
+        margin-top: 0.45rem;
+        color: var(--soft);
+        font-size: 12.5px;
+
+        & span {
+          display: flex;
+          align-items: center;
+          gap: 0.35rem;
+        }
+        & .light {
+          width: 6px;
+          height: 6px;
+        }
+      }
+      & .repo {
+        margin: 1rem 0 0.4rem;
+        color: var(--soft);
+      }
+    }
+    & .card {
+      display: flex;
+      gap: 0.7rem;
+      width: 100%;
+      margin-bottom: 0.45rem;
+      border: 1px solid var(--edge);
+      border-radius: 11px;
+      background: linear-gradient(100deg, color-mix(in srgb, var(--tint) 42%, var(--bg)), color-mix(in srgb, var(--tint) 12%, var(--bg)));
+      padding: 0.65rem 0.75rem;
+      text-align: left;
+      transition: border-color 150ms;
+
+      &:hover {
+        border-color: rgb(255 255 255 / 0.24);
+      }
+      &[aria-pressed="true"] {
+        border-color: rgb(255 255 255 / 0.4);
+      }
+      &.busy .face svg {
+        animation: demo-zoom 650ms ease-in-out infinite alternate;
+      }
+      &.busy .light {
+        background: #ffb52e;
+      }
+      & .face {
+        align-self: flex-start;
+      }
+      & .about {
+        flex: 1;
+        min-width: 0;
+      }
+      & :is(b, .state) {
+        display: block;
+      }
+      & .state {
+        color: var(--soft);
+      }
+      &.busy .state {
+        color: var(--text);
+      }
+      & .facts {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.5rem;
+        color: var(--soft);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+    }
+
+    & .chat {
+      position: relative;
+      isolation: isolate;
+      display: flex;
+      overflow: hidden;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      margin: 0.5rem;
+      border-radius: 13px;
+      background: var(--bg);
+    }
+    & .scene {
       position: absolute;
-      inset: calc(var(--face) / 2 - 1px) calc(50% / var(--all)) auto;
-      height: 2px;
-      background: repeating-linear-gradient(90deg, var(--color-faint) 0 6px, transparent 6px 14px);
-    }
-  }
-  .agent {
-    position: relative;
-    text-align: center;
+      z-index: -1;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: bottom;
+      opacity: 0;
+      transition: opacity 400ms;
 
-    & svg {
-      display: block;
-      width: var(--face);
-      height: var(--face);
-      margin: 0 auto 0.7rem;
-      animation: var(--round) steps(4) infinite;
+      &[data-on] {
+        opacity: 0.5;
+      }
     }
-    & b {
-      display: block;
-      font-size: 15px;
-      font-weight: 500;
+    & .head {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.75rem 1rem;
+      background: rgb(20 23 31 / 0.35);
+
+      & p {
+        min-width: 0;
+      }
+      & p > * {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
     }
-    & small {
-      display: block;
-      padding-inline: 0.3rem;
+    & .log {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 0.9rem 1rem 0.4rem;
+      scrollbar-width: none;
+
+      &[hidden] {
+        display: none;
+      }
+      &:focus-visible {
+        outline-offset: -2px;
+      }
+    }
+    & .none {
+      display: grid;
+      height: 100%;
+      place-items: center;
+      color: var(--text);
+    }
+    & .said {
+      width: fit-content;
+      max-width: min(32rem, 88%);
+      margin-bottom: 0.9rem;
+      animation: demo-in 180ms;
+
+      & .by {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 0.3rem;
+        font-weight: 550;
+        text-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+
+        & svg {
+          width: 22px;
+          height: 22px;
+        }
+      }
+      & .text {
+        width: fit-content;
+        min-height: 1.45em;
+        box-sizing: content-box;
+        border-radius: 13px;
+        background: rgb(28 31 40 / 0.84);
+        box-shadow: inset 0 0 0 1px var(--edge);
+        padding: 0.5rem 0.85rem;
+        overflow-wrap: anywhere;
+      }
+      &.to .text {
+        background: color-mix(in srgb, var(--blue) 17%, rgb(28 31 40 / 0.92));
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 45%, transparent);
+      }
+      &.you {
+        margin-left: auto;
+
+        & .text {
+          background: rgb(18 90 130 / 0.88);
+        }
+      }
+      &.did .text {
+        display: flex;
+        align-items: baseline;
+        gap: 0.5rem;
+        padding-block: 0.3rem;
+        color: #cdd1da;
+        font-size: 13px;
+
+        &::before {
+          content: "";
+          flex: none;
+          width: 9px;
+          height: 5px;
+          rotate: -45deg;
+          translate: 0 -3px;
+          border-bottom: 1.6px solid var(--green);
+          border-left: 1.6px solid var(--green);
+        }
+      }
+    }
+    & .asks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      padding: 0.4rem 1rem 0.6rem;
+
+      & button {
+        border-radius: 9px;
+        background: rgb(28 31 40 / 0.88);
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2);
+        padding: 0.4rem 0.75rem;
+        font-size: 13.5px;
+        text-align: left;
+        transition: background-color 150ms;
+
+        &:hover {
+          background: var(--blue);
+        }
+      }
+    }
+    & .field {
+      margin: 0 0.75rem 0.75rem;
+      border-radius: 13px;
+      background: rgb(34 37 47 / 0.94);
+      box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+      padding: 0.7rem 0.75rem 0.6rem 1rem;
+
+      & .bar {
+        display: flex;
+        align-items: center;
+        gap: 1.1rem;
+        margin-top: 0.4rem;
+        color: var(--soft);
+        font-size: 13px;
+
+        & b {
+          color: var(--text);
+        }
+      }
+      & .send {
+        display: grid;
+        width: 28px;
+        height: 28px;
+        margin-left: auto;
+        border-radius: 50%;
+        background: var(--blue);
+        color: var(--bg);
+        place-items: center;
+
+        & svg {
+          width: 16px;
+        }
+      }
+    }
+    & .draft {
+      min-height: 1.45em;
+      color: var(--soft);
+
+      &.typing {
+        color: var(--text);
+
+        &::after {
+          content: "";
+          display: inline-block;
+          width: 2px;
+          height: 1.1em;
+          margin-left: 1px;
+          background: var(--blue);
+          vertical-align: -3px;
+        }
+      }
+    }
+    & .note {
+      margin-top: 0.75rem;
       color: var(--color-dim);
-      font-size: clamp(12px, 2cqw, 13px);
-      line-height: 1.35;
+      font-size: 13px;
     }
-    & :global(.eyes) {
-      animation: blink 5.3s var(--blink) infinite;
-    }
-  }
-  .packet {
-    position: absolute;
-    top: calc(var(--face) / 2 - 5px);
-    left: var(--from);
-    width: 10px;
-    height: 10px;
-    margin-left: -5px;
-    background: var(--color-signal);
-    opacity: 0;
-    animation: fly var(--round) var(--delay) infinite;
-  }
-  .pause {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    margin-top: 1rem;
-    color: var(--color-dim);
-    cursor: pointer;
-    font-size: 13px;
-
-    & input {
-      accent-color: var(--color-signal);
-    }
-  }
-  .agents:has(:checked) :is(.line, .packet, .agent svg, .agent :global(.eyes)) {
-    animation-play-state: paused;
   }
 
-  /* Of a round of six beats, a line has the first one. */
-  @keyframes say {
-    0% { opacity: 0; transform: translateY(6px); }
-    1%, 15.4% { opacity: 1; transform: none; }
-    16.4%, 100% { opacity: 0; }
+  @keyframes demo-zoom {
+    from { scale: 1; }
+    to { scale: 1.22; }
   }
-  @keyframes fly {
-    0%, 10.9% { left: var(--from); opacity: 0; }
-    11% { left: var(--from); opacity: 1; }
-    16% { left: var(--to); opacity: 1; }
-    16.1%, 100% { left: var(--to); opacity: 0; }
-  }
-  @keyframes blink {
+  @keyframes demo-blink {
     0%, 96% { opacity: 1; }
     96.1%, 99.9% { opacity: 0; }
   }
-
+  @keyframes demo-in {
+    from { opacity: 0; transform: translateY(5px); }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .line, .packet, .agent svg, .agent :global(.eyes) {
-      animation: none;
-    }
-    .line:first-child {
-      opacity: 1;
-    }
-    .pause {
-      display: none;
+    .demo :is(svg, .eyes, .said) {
+      animation: none !important;
     }
   }
 </style>

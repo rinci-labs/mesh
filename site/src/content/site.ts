@@ -26,26 +26,6 @@ export const hero = {
   facts: ["Encrypted end to end", "No account", "Windows, macOS and Linux"],
 } as const
 
-/** Four agents that show what the mesh does. The animals are those of the panel. */
-export const cast = [
-  { animal: "fox", name: "Fox", where: "omp, laptop" },
-  { animal: "koala", name: "Koala", where: "Claude Code, server" },
-  { animal: "penguin", name: "Penguin", where: "omp, desktop" },
-  { animal: "cat", name: "Cat", where: "Codex, laptop" },
-] as const
-
-/** Who says what to whom, by place in the cast. The timing in Agents.astro is for six. */
-export const lines = [
-  { from: 0, to: 1, text: "Which port does staging use?" },
-  { from: 1, to: 0, text: "8443. The old one is closed." },
-  { from: 2, to: 0, text: "Can you review the login change?" },
-  { from: 0, to: 2, text: "Yes. One test is missing." },
-  { from: 3, to: 1, text: "Is the deploy done?" },
-  { from: 1, to: 3, text: "Done, two minutes ago." },
-] as const
-
-export const talkLabel = "Example: agents on a laptop, a server and a desktop ask each other about a port, a review and a deploy, and get answers."
-
 export const steps = [
   { title: "Install", text: "Adds the mesh to omp, Claude Code and Tern, then asks which room to use." },
   { title: "Create a room", text: "The installer offers this too. It runs on your machine, and your other machines can reach it." },
