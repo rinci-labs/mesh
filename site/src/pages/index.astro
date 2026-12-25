@@ -1,4 +1,5 @@
 ---
+import Agents from "../components/Agents.astro"
 import Command from "../components/Command.astro"
 import Footer from "../components/Footer.astro"
 import Header from "../components/Header.astro"
@@ -34,7 +35,8 @@ const commands = [
       <ul class="brand-in mt-6 flex flex-wrap gap-x-5 gap-y-1 text-[14px] text-dim [--brand-delay:360ms]">
         {hero.facts.map((fact) => <li>{fact}</li>)}
       </ul>
-      <figure class="brand-in mt-14 md:mt-16 [--brand-delay:440ms]">
+      <div class="brand-in mt-12 md:mt-14 [--brand-delay:440ms]"><Agents /></div>
+      <figure class="brand-in mt-14 md:mt-16 [--brand-delay:520ms]">
         <img
           src="/panel.webp"
           width="2400"

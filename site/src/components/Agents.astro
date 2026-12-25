@@ -1,0 +1,199 @@
+---
+/**
+ * Four agents that write to each other. All of it is CSS: one round of
+ * `lines.length` beats, in which a line shows, then goes to the agent it is for.
+ */
+import { cast, lines, talkLabel } from "../content/site"
+import { face } from "../lib/animals"
+
+const BEAT = 3
+const round = lines.length * BEAT
+const at = (column: number) => `${((column + 0.5) / cast.length) * 100}%`
+const percent = (beat: number) => `${(beat * 100) / lines.length}%`
+
+/** An agent hops when it starts to speak. */
+const hops = cast.map((_, who) => {
+  const frames = lines.flatMap(({ from }, beat) =>
+    from === who ? [`${percent(beat)},${percent(beat + 0.12)}{translate:0 0}${percent(beat + 0.05)}{translate:0 -14%}`] : [])
+  return `@keyframes hop-${who}{${frames.join("")}}`
+})
+---
+
+<div class="agents" role="group" aria-label={talkLabel} style={`--round:${round}s;--all:${cast.length}`}>
+  <div aria-hidden="true">
+    <div class="talk">
+      {lines.map(({ from, text }, beat) => (
+        <p class:list={["line", { first: from === 0, last: from === cast.length - 1 }]} style={`--at:${at(from)};--delay:${beat * BEAT}s`}>
+          <span>{text}</span>
+        </p>
+      ))}
+    </div>
+    <div class="stage">
+      {lines.map(({ from, to }, beat) => <i class="packet" style={`--from:${at(from)};--to:${at(to)};--delay:${beat * BEAT}s`} />)}
+      {cast.map(({ animal, name, where }, who) => (
+        <div class="agent">
+          <svg viewBox="0 0 14 14" shape-rendering="crispEdges" style={`animation-name:hop-${who};--blink:${-1.7 * who}s`} set:html={face(animal)} />
+          <b>{name}</b>
+          <small>{where}</small>
+        </div>
+      ))}
+    </div>
+  </div>
+  <label class="pause"><input type="checkbox" /> Pause</label>
+</div>
+<style is:inline set:html={hops.join("")}></style>
+
+<style>
+  .agents {
+    position: relative;
+    container-type: inline-size;
+  }
+  .talk {
+    position: relative;
+    height: 4.75rem;
+  }
+  .line {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    animation: say var(--round) var(--delay) infinite;
+
+    & span {
+      position: absolute;
+      bottom: 14px;
+      left: var(--at);
+      width: max-content;
+      max-width: 75%;
+      translate: -50% 0;
+      border: 1px solid var(--color-signal);
+      background: var(--color-ink-2);
+      padding: 0.5rem 0.85rem;
+      font-size: 15px;
+      line-height: 1.4;
+      text-wrap: balance;
+    }
+    &.first span {
+      left: 0;
+      translate: 0 0;
+    }
+    &.last span {
+      right: 0;
+      left: auto;
+      translate: 0 0;
+    }
+    /* The tail, in two pixels. */
+    &::before,
+    &::after {
+      content: "";
+      position: absolute;
+      bottom: 8px;
+      left: var(--at);
+      width: 6px;
+      height: 6px;
+      margin-left: -6px;
+      background: var(--color-signal);
+    }
+    &::after {
+      bottom: 2px;
+      margin-left: -12px;
+    }
+  }
+  .stage {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(var(--all), 1fr);
+    --face: clamp(3.5rem, 13cqw, 7rem);
+
+    /* The line that they are on. */
+    &::before {
+      content: "";
+      position: absolute;
+      inset: calc(var(--face) / 2 - 1px) calc(50% / var(--all)) auto;
+      height: 2px;
+      background: repeating-linear-gradient(90deg, var(--color-faint) 0 6px, transparent 6px 14px);
+    }
+  }
+  .agent {
+    position: relative;
+    text-align: center;
+
+    & svg {
+      display: block;
+      width: var(--face);
+      height: var(--face);
+      margin: 0 auto 0.7rem;
+      animation: var(--round) steps(4) infinite;
+    }
+    & b {
+      display: block;
+      font-size: 15px;
+      font-weight: 500;
+    }
+    & small {
+      display: block;
+      padding-inline: 0.3rem;
+      color: var(--color-dim);
+      font-size: clamp(12px, 2cqw, 13px);
+      line-height: 1.35;
+    }
+    & :global(.eyes) {
+      animation: blink 5.3s var(--blink) infinite;
+    }
+  }
+  .packet {
+    position: absolute;
+    top: calc(var(--face) / 2 - 5px);
+    left: var(--from);
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    background: var(--color-signal);
+    opacity: 0;
+    animation: fly var(--round) var(--delay) infinite;
+  }
+  .pause {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-top: 1rem;
+    color: var(--color-dim);
+    cursor: pointer;
+    font-size: 13px;
+
+    & input {
+      accent-color: var(--color-signal);
+    }
+  }
+  .agents:has(:checked) :is(.line, .packet, .agent svg, .agent :global(.eyes)) {
+    animation-play-state: paused;
+  }
+
+  /* Of a round of six beats, a line has the first one. */
+  @keyframes say {
+    0% { opacity: 0; transform: translateY(6px); }
+    1%, 15.4% { opacity: 1; transform: none; }
+    16.4%, 100% { opacity: 0; }
+  }
+  @keyframes fly {
+    0%, 10.9% { left: var(--from); opacity: 0; }
+    11% { left: var(--from); opacity: 1; }
+    16% { left: var(--to); opacity: 1; }
+    16.1%, 100% { left: var(--to); opacity: 0; }
+  }
+  @keyframes blink {
+    0%, 96% { opacity: 1; }
+    96.1%, 99.9% { opacity: 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .line, .packet, .agent svg, .agent :global(.eyes) {
+      animation: none;
+    }
+    .line:first-child {
+      opacity: 1;
+    }
+    .pause {
+      display: none;
+    }
+  }
+</style>
