@@ -1,12 +1,13 @@
 --!strict
--- The faces of agents: twelve animals of 12 by 12 pixels. Each row is the left
+-- The faces of agents: twenty animals of 12 by 12 pixels. Each row is the left
 -- half, which the right one mirrors. "." is nothing, "k" and "w" are black
 -- and white, "e" is a black eye and "g" a white one, which blink. The other letters are
 -- colors of that animal.
 type Animal = { colors: { [string]: string }, rows: { string } }
 
 -- The order is that of ANIMALS in src/look.ts.
-local ORDER = { "cat", "dog", "fox", "bunny", "bear", "panda", "frog", "penguin", "owl", "pig", "koala", "chick" }
+local ORDER = { "cat", "dog", "fox", "bunny", "bear", "panda", "frog", "penguin", "owl", "pig", "koala", "chick",
+	"tiger", "lion", "monkey", "raccoon", "mouse", "cow", "wolf", "octopus" }
 
 local ART: { [string]: Animal } = {
 	cat = { colors = { a = "#f39a3d", b = "#d4761f", p = "#f58fa0" }, rows = {
@@ -33,6 +34,22 @@ local ART: { [string]: Animal } = {
 		"......", "aaa...", "apaa..", "apaaaa", "aaaaaa", ".aaaaa", ".aaeaa", ".aaaab", ".aaaab", ".aaaab", "..aaaa", "......" } },
 	chick = { colors = { a = "#ffd447", b = "#e9b021", o = "#f28a1b", p = "#f9a58c" }, rows = {
 		"......", ".....b", "....aa", "..aaaa", ".aaaaa", ".aaaaa", ".aaeaa", ".paaoo", ".aaaao", ".aaaaa", "..aaaa", "......" } },
+	tiger = { colors = { a = "#f08c2e", b = "#2b2b33", p = "#f58fa0" }, rows = {
+		"......", ".aa...", ".apaab", ".aaaab", ".aaaaa", "bbaaab", ".aaeaa", "bbaeaa", ".wwwwp", ".wwwww", "..awww", "......" } },
+	lion = { colors = { a = "#f2b84b", b = "#b5651d", p = "#7a3b1d" }, rows = {
+		"..bbbb", ".bbbbb", "bbbaaa", "bbaaaa", "bbaaaa", "bbaeaa", "bbaeaa", "bbaaap", "bbawww", "bbbaww", ".bbbbb", "..bbbb" } },
+	monkey = { colors = { a = "#8a5a3a", b = "#e8c39e" }, rows = {
+		"......", "..aaaa", ".aaaaa", ".aabba", "baabbb", "baabeb", "baabeb", ".aabbb", ".abbbk", ".abbbb", "..abbb", "...aaa" } },
+	raccoon = { colors = { a = "#8d939c", b = "#33363d" }, rows = {
+		"......", ".bb...", ".baa..", ".aaaab", ".aaaab", ".wwwab", ".bbgba", ".bbgba", "wwwwww", ".wwwwk", "..wwww", "......" } },
+	mouse = { colors = { a = "#b9bec7", p = "#f4a9b8" }, rows = {
+		"......", ".aaa..", "aappa.", "appaaa", "aappaa", ".aaaaa", "..aeaa", "..aeaa", "..aaaa", "...aap", "....aa", "......" } },
+	cow = { colors = { a = "#fafafa", b = "#2b2b33", h = "#d9c7a3", p = "#f3a9b5" }, rows = {
+		"......", ".h....", ".hbbaa", "bbbbaa", ".bbbaa", "..bbaa", "..bgaa", "..bgaa", "..pppp", "..pkpp", "..pppp", "...ppp" } },
+	wolf = { colors = { a = "#6f7a8a", b = "#4a5362" }, rows = {
+		"a.....", "aa....", "aba...", "aaaaab", "aaaaab", "aaaaaa", "waaeaa", "wwaeaa", ".wwwaa", "..wwww", "...wwk", "....ww" } },
+	octopus = { colors = { a = "#b07be0", b = "#8e58c2", p = "#f3a9d0" }, rows = {
+		"......", "...aaa", "..aaaa", ".aaaaa", ".aaaaa", ".aaeaa", ".aaeaa", ".paaab", ".aaaaa", "aa.aa.", "a.aa.a", "..a..a" } },
 }
 
 local WHITE, BLACK = "#ffffff", "#1f2024"
@@ -54,6 +71,25 @@ local function draw(parts: { string }, half: string, y: number, colors: { [strin
 	end
 end
 
+-- A faint edge around it all, so that a white animal shows on white and a black one on black.
+local function edge(parts: { string }, rows: { string })
+	local function filled(x: number, y: number): boolean
+		local half = rows[y]
+		if not half or x < 1 or x > 12 then
+			return false
+		end
+		local at = if x <= 6 then x else 13 - x
+		return string.sub(half, at, at) ~= "."
+	end
+	for y = 0, 13 do
+		for x = 0, 13 do
+			if not filled(x, y) and (filled(x - 1, y) or filled(x + 1, y) or filled(x, y - 1) or filled(x, y + 1)) then
+				table.insert(parts, string.format('<rect x="%d" y="%d" width="1" height="1" fill="#808692" fill-opacity="0.28"/>', x, y))
+			end
+		end
+	end
+end
+
 -- The eyes are a group of their own on top, which panel.css hides for a blink. What
 -- is left of an eye is also under it.
 local function svg(name: string): string
@@ -61,6 +97,7 @@ local function svg(name: string): string
 	local colors = table.clone(animal.colors)
 	colors.k, colors.w = BLACK, WHITE
 	local parts = { '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="112" height="112" shape-rendering="crispEdges">' }
+	edge(parts, animal.rows)
 	for y, half in animal.rows do
 		draw(parts, (string.gsub(half, "(%a)([eg]+)", function(left, eye)
 			return string.rep(left, 1 + #eye)

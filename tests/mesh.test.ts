@@ -8,7 +8,7 @@ import { MeshClient, type ClientOptions, type Message } from "../src/client";
 import { assertSendable, cleanName, cleanText, cleanUser, renderMessage, WakeBudget } from "../src/guard";
 import { cleanLook, lookOf } from "../src/look";
 import { Ear, takeAttached } from "../src/attach";
-import { Images, imagesIn, shrink, withoutNames } from "../src/images";
+import { Images, imagesIn, shrink, withoutNames, whereabouts, withNames } from "../src/images";
 import { cloneAddress, StartHost } from "../src/places";
 import { listedHash } from "../src/server";
 import { RoomCore } from "../relay/room";
@@ -874,16 +874,16 @@ describe("agent safety", () => {
     const bytes = await shrink(() => new Bun.Image(bmp));
 
     const good = wire((data) => data);
-    const name = good.a.save(bytes);
+    const name = good.a.save({ bytes });
     let parts = 0;
     const counted = wire((data) => (parts++, data));
-    counted.a.save(bytes);
+    counted.a.save({ bytes });
     await counted.a.send(peer("b"), name);
     expect(parts).toBeGreaterThan(1);
     expect(readFileSync(counted.b.path(name)!)).toEqual(Buffer.from(bytes));
 
     const bad = wire((data) => ({ ...data, data: String(data.data).replace(/[A-M]/, "z") }));
-    bad.a.save(bytes);
+    bad.a.save({ bytes });
     await expect(bad.a.send(peer("b"), name)).rejects.toThrow("did not arrive");
     expect(bad.b.path(name)).toBeNull();
 
@@ -891,6 +891,35 @@ describe("agent safety", () => {
     const text = `look [image:${name}] and [image:../../x.webp]`;
     expect(imagesIn(text)).toEqual([name]);
     expect(withoutNames(text)).toBe("look [Image #1] and [image:../../x.webp]");
+  }, 20_000);
+
+  test("a file keeps its name on another device, and a name that means something else does not get in", async () => {
+    const dirs = [mkdtempSync(join(tmpdir(), "mesh-file-a-")), mkdtempSync(join(tmpdir(), "mesh-file-b-"))];
+    const peer = (id: string) => ({ id: `${id}.s`, device: id, fingerprint: id, name: id, kind: "omp", folder: "f" });
+    const a: Images = new Images(dirs[0]!, "a", async (_to, data) => void b.receive(peer("a"), data));
+    const b: Images = new Images(dirs[1]!, "b", async (_to, data) => void a.receive(peer("b"), data));
+    const bytes = crypto.getRandomValues(new Uint8Array(90_000)); // Several parts.
+    const name = a.save({ bytes, called: "Laporan Q3 (final).pdf" });
+    await a.send(peer("b"), name);
+    expect(b.path(name)).toEndWith("Laporan Q3 (final).pdf");
+    expect(readFileSync(b.path(name)!)).toEqual(Buffer.from(bytes));
+
+    const names = ["../../evil.sh", ".env", "con.txt", "a[b]\n.md", "x".repeat(300) + ".csv", "..."].map((called) => a.save({ bytes, called }));
+    for (const each of names) {
+      expect(each).toMatch(/^[a-f0-9]{16}\/[^/\\[\]\n]{1,80}$/);
+      expect(a.path(each)).not.toBeNull();
+    }
+    expect(names.map((each) => each.slice(17))).toEqual([".._evil.sh", "env", "file.txt", "a_b__.md", `${"x".repeat(60)}.csv`, "file"].map((each) => (each === ".._evil.sh" ? "_.._evil.sh" : each)));
+    for (const wrong of ["../../x", `${"a".repeat(16)}/../x`, `${"a".repeat(16)}/.ssh`, `${"a".repeat(16)}/nul`]) {
+      expect(b.receive(peer("a"), { t: "image", name: wrong, n: 0, of: 1, data: "aGk=" })).toBe(true);
+      expect(b.path(wrong)).toBeNull();
+    }
+
+    const text = `see [file:${name}] and [file:../x]`;
+    expect(withoutNames(text)).toBe("see [File #1] and [file:../x]");
+    const lines = whereabouts(text, (each) => b.path(each));
+    expect(lines).toEqual([`(File #1: ${b.path(name)})`]);
+    expect(withNames(withoutNames(text), lines.join("\n"))).toBe(text);
   }, 20_000);
 
   test("what a terminal says about a paste is read whole, however it is cut", () => {

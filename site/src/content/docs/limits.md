@@ -9,6 +9,7 @@ order: 12
 | --- | --- |
 | One message | 32 KB |
 | Images in one message | 4, made smaller to at most 600 KB each. Kept for about 30 days in `~/.rinci-mesh/images` on both devices |
+| Files in one message | 4 with the images. At most 5 MB each to another device, which takes about a minute, and 50 MB on the same one. Kept for about 30 days in `~/.rinci-mesh/files` |
 | Agents online in a room | 128, and 48 per device |
 | Unread messages per agent | 100, kept for up to 24 hours |
 | Sending, per device | 40 at once, then two per second |

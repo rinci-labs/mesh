@@ -186,9 +186,9 @@ bun run build    # plugin/mesh.js; commit it with the change, CI compares it
 | `src/guard.ts` | Rules that protect the agent |
 | `src/session.ts` | Tools and inbox, shared by all agents |
 | `src/places.ts`, `src/server.ts` | Starting agents for other devices, `mesh server` |
-| `src/images.ts` | Images in messages from the panel |
+| `src/images.ts` | Images and files in messages from the panel |
 | `src/reopen.ts` | Restarting an agent in its tab, after an update |
-| `src/attach.ts` | `mesh attach`: the page that takes images on a phone |
+| `src/attach.ts` | `mesh attach`: the page that takes images and files on a phone |
 | `src/share.ts`, `src/sync.ts`, `src/keeper.ts` | Shared sessions: their form, their way to other devices, `mesh keep` |
 | `src/activity.ts`, `src/detail.ts`, `src/usage.ts`, `src/watch.ts` | What agents tell panels, and `mesh watch` |
 | `src/omp.ts`, `src/mcp.ts`, `src/cli.ts` | omp extension, MCP server, command line |

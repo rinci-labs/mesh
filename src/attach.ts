@@ -1,5 +1,5 @@
 /**
- * `mesh attach`: a small page of its own that takes images for the panel.
+ * `mesh attach`: a small page of its own that takes images and files for the panel.
  *
  * Tern hands no pasted image to a plugin's pane, but does to a program that reads
  * pastes itself (OSC 5522). On a phone it then also shows its + button, with the
@@ -9,7 +9,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileImage, IMAGES_MAX, Images, shrink } from "./images";
+import { IMAGES_MAX, Images, openFile, shrink } from "./images";
 import type { Store } from "./store";
 
 const ESC = "\x1b";
@@ -92,14 +92,14 @@ const tsp = (verb: string, body: object) => `${ESC}_tsp;${verb};${JSON.stringify
 
 const page = (said: string) => [
   tsp("q", { q: "hello", v: [1], app: "mesh", features: [] }),
-  tsp("o", { id: SURFACE, mode: "inline", title: "Add images", closable: true, font: "sans" }),
+  tsp("o", { id: SURFACE, mode: "inline", title: "Add images or files", closable: true, font: "sans" }),
   tsp("f", { sf: SURFACE, s: 1, ops: [
     ["add", "main", SURFACE, null, { id: "main", k: "col", p: { grow: 1 }, c: [
-      { id: "about", k: "empty", p: { icon: "image", title: "Add images", text: said, grow: 1 } },
+      { id: "about", k: "empty", p: { icon: "image", title: "Add images or files", text: said, grow: 1 } },
     ] }],
     ["add", "dock", SURFACE, null, { id: "dock", k: "col", c: [
       { id: "composer", k: "col", p: { composerPart: "composer", foldUnfocused: false, gap: "sm" }, c: [
-        { id: "field", k: "editor", p: { text: "", cursor: 0, placeholder: "Paste an image here" } },
+        { id: "field", k: "editor", p: { text: "", cursor: 0, placeholder: "Paste here" } },
         { id: "bar", k: "row", p: { composerPart: "bar", responsive: false, hostChips: [], justify: "between", align: "center" }, c: [
           { id: "cancel", k: "button", p: { text: "Cancel", variant: "quiet", actions: { click: "cancel" } } },
         ] },
@@ -158,8 +158,8 @@ export async function attach(store: Store, to: string): Promise<void> {
         // A file from elsewhere is copied here first, and pasted as its path.
         : bytes.toString().split(/\r?\n/).map((line) => line.trim().replace(/^(["'])(.*)\1$/, "$2")).filter(Boolean);
       for (const file of files.slice(0, IMAGES_MAX - taken)) {
-        const image = file === null ? await shrink(() => new Bun.Image(bytes)) : await fileImage(file.startsWith("file://") ? Bun.fileURLToPath(file) : file);
-        give(store.dir, to, images.save(image), taken++);
+        const found = file === null ? { bytes: await shrink(() => new Bun.Image(bytes)) } : await openFile(file.startsWith("file://") ? Bun.fileURLToPath(file) : file);
+        give(store.dir, to, images.save(found), taken++);
       }
       tell(taken === 1 ? "Added. Back to your message…" : `${taken} added. Back to your message…`);
       clearTimeout(leaving);
@@ -174,7 +174,7 @@ export async function attach(store: Store, to: string): Promise<void> {
     if (heard.t === "types") {
       clearTimeout(leaving);
       const wanted = [...PICTURES, "text/uri-list", "text/plain"].find((type) => heard.types.includes(type));
-      if (!wanted) return tell("That is not an image");
+      if (!wanted) return tell("That is not an image or a file");
       const encode = (text: string) => Buffer.from(text).toString("base64");
       say(`${ESC}]5522;type=read:id=mesh:pw=${heard.pw}:name=${encode("Rinci Mesh")};${encode(wanted)}${ESC}\\`);
     } else if (heard.t === "data") {
@@ -190,7 +190,7 @@ export async function attach(store: Store, to: string): Promise<void> {
 
   process.stdin.setRawMode(true);
   try {
-    say(`${ESC}[?5522h${page("Tap + for your photos, the camera or a file. Or paste an image. It goes into your message, which is not sent yet.")}`);
+    say(`${ESC}[?5522h${page("Tap + for your photos, the camera or a file. Or paste one. It goes into your message, which is not sent yet.")}`);
     const decoder = new TextDecoder();
     let quiet: Timer | undefined;
     process.stdin.on("data", (chunk: Buffer) => {

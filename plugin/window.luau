@@ -233,9 +233,9 @@ for id, action in ACTIONS do
 	tern.command({ id = id, title = action.title, description = action.description, icon = action.icon, run = action.run })
 end
 
--- An image dropped while the panel has the focus goes into the message, in place of a pane of its own.
+-- A file dropped while the panel has the focus goes into the message, in place of a pane of its own.
 tern.route.open(function(req, cx)
-	if req.origin ~= "drop" or not table.find({ "png", "jpg", "jpeg", "webp", "gif", "bmp" }, string.lower(string.match(req.path, "%.(%a+)$") or "")) then
+	if req.origin ~= "drop" then
 		return nil
 	end
 	local pane = cx.session:focused()

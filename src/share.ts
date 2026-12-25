@@ -10,6 +10,7 @@ import { basename, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { cleanName, cleanText, cleanUser, redact } from "./guard";
 import { fromBase64Url, LIMITS, PEER_PATTERN, KEY_PATTERN, sha256, sign, toBase64Url, utf8, verify, type Statement } from "./protocol";
+import { withNames, withoutNames } from "./images";
 import { fingerprint, type Config, type Device, type Store } from "./store";
 
 export type Program = "omp" | "claude-code";
@@ -135,7 +136,7 @@ function meshMessage(shown: string): { text: string; from?: string; peer?: strin
   if (text === undefined) return { text: shown };
   // After the end of the message, where its sender cannot write.
   const user = /^\(From your user (.{1,40}) in the Agents panel\./m.exec(shown.slice(shown.lastIndexOf("</mesh_message>")))?.[1];
-  return { text, from, ...(PEER_PATTERN.test(peer) ? { peer } : {}), ...(user ? { user } : {}) };
+  return { text: withNames(text, shown.slice(shown.lastIndexOf("</mesh_message>"))), from, ...(PEER_PATTERN.test(peer) ? { peer } : {}), ...(user ? { user } : {}) };
 }
 
 /** Written into an omp session for each folder it works in. */
@@ -624,7 +625,7 @@ export class Shelf {
     const { title, program, folder, turns, dropped } = transcript;
     const names = { user: "User", agent: "Agent", other: "Another agent", summary: "Summary of what came before" };
     const text = turns.map(({ role, text, to, actions = [] }) =>
-      [`## ${names[role]}${to ? `, to ${to}` : ""}`, text, ...actions.map((entry) => `- did ${entry}`)].filter(Boolean).join("\n")).join("\n\n");
+      [`## ${names[role]}${to ? `, to ${to}` : ""}`, withoutNames(text), ...actions.map((entry) => `- did ${entry}`)].filter(Boolean).join("\n")).join("\n\n");
     const pages = Math.max(1, Math.ceil(text.length / PAGE));
     const page = Math.min(pages, Math.max(1, Math.trunc(wanted ?? pages)));
     const opening = turns.find(({ role }) => role === "user" || role === "other")?.text ?? "";

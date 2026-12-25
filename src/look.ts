@@ -2,7 +2,10 @@
 import { cleanText } from "./guard";
 
 /** Drawn in plugin/animals.luau. */
-export const ANIMALS = ["cat", "dog", "fox", "bunny", "bear", "panda", "frog", "penguin", "owl", "pig", "koala", "chick"] as const;
+export const ANIMALS = ["cat", "dog", "fox", "bunny", "bear", "panda", "frog", "penguin", "owl", "pig", "koala", "chick",
+  "tiger", "lion", "monkey", "raccoon", "mouse", "cow", "wolf", "octopus"] as const;
+/** An agent starts as one of the first ones: with more to choose from, those that are open would turn into others. */
+const FIRST = 12;
 /** Colored in plugin/panel.css. "" is none. */
 export const COLORS = ["", "ocean", "forest", "sunset", "berry", "sand", "night"] as const;
 
@@ -27,7 +30,7 @@ const NAME_MAX = 24;
 export function lookOf(seed: string): Look {
   let sum = 0;
   for (const letter of seed) sum = (sum * 31 + letter.codePointAt(0)!) >>> 0;
-  return { name: "", animal: ANIMALS[sum % ANIMALS.length]!, color: "", opacity: 40, blur: 0, speed: "normal", box: 0 };
+  return { name: "", animal: ANIMALS[sum % FIRST]!, color: "", opacity: 40, blur: 0, speed: "normal", box: 0 };
 }
 
 /** panel.css has a rule for each of these steps. */

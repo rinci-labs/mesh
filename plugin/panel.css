@@ -26,9 +26,24 @@
 	min-height: 120px;
 }
 
-[data-surface^='plugin.mesh.'] [data-id$='.side.limits'] {
-	padding-top: 10px;
-	border-top: 1px solid var(--l1);
+/* What is used of each account: a card like those of the agents. */
+[data-surface^='plugin.mesh.'] [data-id$='.side.limits'] > .sf-col {
+	padding: 10px 12px;
+	border-radius: var(--r-card);
+	box-shadow: inset 0 0 0 1px var(--l1);
+}
+[data-surface^='plugin.mesh.'] [data-id*='.side.limits.'][data-id$='.label'] {
+	flex: none;
+	width: 56px;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.side.limits.'][data-id$='.part'] {
+	flex: none;
+	width: 36px;
+	text-align: right;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.side.limits.'][data-id$='.used'] {
+	flex: 1;
+	min-width: 0;
 }
 
 /* Room for numbers of two digits, which the edge of the chat would cut. */
@@ -85,14 +100,14 @@
 		flex: 1 1 100% !important;
 		min-width: 0 !important;
 	}
-	[data-surface^='plugin.mesh.'] .sf-split-box:has([data-id$='.back'], [data-id*='.chat.head.'][data-id$='.close']) > .sf-split-pane:first-child,
-	[data-surface^='plugin.mesh.'] .sf-split-box:not(:has([data-id$='.back'], [data-id*='.chat.head.'][data-id$='.close'])) > .sf-split-pane:last-child {
+	[data-surface^='plugin.mesh.'] .sf-split-box:has([data-id$='.back']) > .sf-split-pane:first-child,
+	[data-surface^='plugin.mesh.'] .sf-split-box:not(:has([data-id$='.back'])) > .sf-split-pane:last-child {
 		display: none;
 	}
 }
 
 /* Three corner sizes in all: controls, cards, and what floats or fills the pane. */
-[data-surface^='plugin.mesh.'] .sf-split :is(.sf-button, .sf-select, .sf-input, .sf-menu, .sf-menu > button) {
+[data-surface^='plugin.mesh.'] :is(.sf-split, [data-id$='.over.page']) :is(.sf-button, .sf-select, .sf-input, .sf-menu, .sf-menu > button) {
 	border-radius: var(--r-ctl);
 }
 [data-surface^='plugin.mesh.'] .sf-split .sf-attachment {
@@ -106,12 +121,13 @@
 @media (max-width: 720px) {
 	/* All but the fields: Tern scales the place of a caret twice inside of a zoom. */
 	[data-surface^='plugin.mesh.'] [data-id$='.split.side'],
-	[data-surface^='plugin.mesh.'] [data-id$='.split.chat'] > :not([data-id$='.composer'], [data-id$='.path'], [data-id*='.scene-'], :has([data-id$='.path'])),
-	[data-surface^='plugin.mesh.'] [data-id$='.split.chat'] > :has([data-id$='.path']) > .sf-scroll-view > :not(:has([data-id$='.path'])),
+	[data-surface^='plugin.mesh.'] [data-id$='.split.chat'] > :not([data-id$='.composer'], [data-id*='.scene-']),
+	[data-surface^='plugin.mesh.'] [data-id$='.over.page'] > :not([data-id$='.path'], [data-id$='.log'], :has([data-id$='.path'])),
+	[data-surface^='plugin.mesh.'] [data-id$='.over.page'] > [data-id$='.log'] > .sf-scroll-view > :not(:has([data-id$='.path'])),
 	[data-surface^='plugin.mesh.'] [data-id$='.composer'] > :is([data-id$='.bar'], [data-id$='.shots']) {
 		zoom: 1.15;
 	}
-	[data-surface^='plugin.mesh.'] .sf-split :is(.sf-editor, .sf-input) {
+	[data-surface^='plugin.mesh.'] :is(.sf-split, [data-id$='.over.page']) :is(.sf-editor, .sf-input) {
 		font-size: 15px;
 		line-height: 22px;
 	}
@@ -238,13 +254,10 @@
 	flex: none;
 	width: 76px;
 }
-[data-surface^='plugin.mesh.'] [data-id$='.chat.log.name.path'] {
+[data-surface^='plugin.mesh.'] [data-id$='.page.log.name.path'] {
 	font-family: var(--font-ui);
 }
 
-[data-surface^='plugin.mesh.'] [data-id$='.chat']:has([data-id*='.scene-']):has([data-id$='.head.close']) > [data-id$='.log'] > .sf-scroll-view {
-	padding: 16px !important;
-}
 /* The landscape of that background, behind the chat. Its key says how it is shown. */
 [data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-']) > .sf-split-body {
 	position: relative;
@@ -304,16 +317,6 @@
 		flex: 1 1 0;
 		justify-content: center;
 	}
-}
-/* What stands on it, stands on a card. */
-[data-surface^='plugin.mesh.'] [data-id$='.chat']:has([data-id*='.scene-']):has([data-id$='.head.close']) > [data-id$='.log'] {
-	flex: 0 1 auto !important;
-	padding: 0 !important;
-	overflow: hidden;
-	border-radius: var(--r-panel);
-	background: color-mix(in srgb, var(--bg-3) 78%, transparent);
-	backdrop-filter: blur(14px);
-	box-shadow: inset 0 0 0 1px var(--l2);
 }
 [data-surface^='plugin.mesh.'] .sf-image[data-id*='.scene-'] {
 	position: absolute;
@@ -518,6 +521,21 @@
 	background: var(--ok);
 }
 
+/* What to pick from, in even columns on a quiet ground. */
+[data-surface^='plugin.mesh.'] [data-id$='.page.log.animals.grid'],
+[data-surface^='plugin.mesh.'] [data-id$='.page.log.tints.grid'] {
+	display: grid !important;
+	grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+	gap: 8px 0;
+	justify-items: center;
+	padding: 12px 8px;
+	border-radius: var(--r-card);
+	background: var(--fill-1);
+	box-shadow: inset 0 0 0 1px var(--l1);
+}
+[data-surface^='plugin.mesh.'] [data-id$='.page.log.tints.grid'] {
+	grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+}
 /* The animals to pick from. */
 [data-surface^='plugin.mesh.'] .sf-avatar[data-id*='.animal-'] {
 	zoom: 1.2;
@@ -538,8 +556,7 @@
 	animation: mesh-pop 0.32s ease-out;
 }
 
-/* An animal stands free, without a tile. The thin edge keeps a white one visible on
-   white and a black one on black. */
+/* An animal stands free, without a tile. Tern puts black or white under a picture that is mostly light or dark. */
 [data-surface^='plugin.mesh.'] .av-face:has(.sf-img-svg) {
 	overflow: visible;
 	background: transparent !important;
@@ -550,8 +567,8 @@
 [data-surface^='plugin.mesh.'] .av-face:has(.sf-img-svg) > svg:not(.sf-img-svg, .sf-thumb) {
 	display: none;
 }
-[data-surface^='plugin.mesh.'] .av-face .sf-img-svg {
-	filter: drop-shadow(0 0 0.6px color-mix(in srgb, var(--t1) 60%, transparent));
+[data-surface^='plugin.mesh.'] .av-face :is(.sf-thumb, .sf-img-svg) {
+	background: transparent !important;
 }
 [data-surface^='plugin.mesh.'] .av-face > .sf-thumb {
 	inset: -8% !important;
@@ -667,13 +684,92 @@
 	}
 }
 
-/* A page in place of a chat, which has a button to close it: one column in the middle. */
-[data-surface^='plugin.mesh.'] [data-id$='.chat']:has([data-id$='.head.close']) > :not([data-id*='.scene-']) {
-	width: 100%;
-	max-width: 640px !important;
-	margin-inline: auto;
+/* Settings, sharing and the like: a window over the whole panel, which dims behind it. */
+[data-surface^='plugin.mesh.'] [data-id$='main.over'] {
+	position: absolute !important;
+	z-index: 20;
+	top: -12px;
+	left: -12px;
+	width: calc(100% + 24px) !important;
+	max-width: none !important;
+	height: calc(100% + 24px) !important;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	margin: 0 !important;
 }
-[data-surface^='plugin.mesh.'] [data-id$='.chat'] .sf-col > .sf-row[data-id*='.box-']:not([data-id*='.about']) {
+[data-surface^='plugin.mesh.'] [data-id$='.over.shade'] {
+	position: absolute !important;
+	inset: 0;
+	width: 100% !important;
+	height: 100% !important;
+	border-radius: 0;
+	background: rgb(0 0 0 / 0.5) !important;
+	animation: mesh-dim 0.18s ease-out;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.over.page'] {
+	position: relative;
+	box-sizing: border-box;
+	width: min(664px, calc(100% - 32px));
+	max-height: min(720px, calc(100% - 48px));
+	padding: 18px;
+	overflow: hidden;
+	border-radius: var(--r-panel);
+	background: var(--bg-3);
+	box-shadow: inset 0 0 0 1px var(--l2), 0 8px 24px rgb(0 0 0 / 0.24), 0 24px 64px rgb(0 0 0 / 0.32);
+	animation: mesh-rise 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+[data-surface^='plugin.mesh.'] [data-id$='.over.page'] > [data-id$='.log'] {
+	flex: 0 1 auto !important;
+	min-height: 0;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.over.page'] .sf-input {
+	min-height: 36px;
+	padding-inline: 12px;
+	font-family: var(--font-ui);
+	font-size: 14px;
+}
+/* On a phone it comes up from the bottom, as wide as the screen. */
+@media (max-width: 720px) {
+	[data-surface^='plugin.mesh.'] [data-id$='main.over'] {
+		justify-content: flex-end;
+	}
+	[data-surface^='plugin.mesh.'] [data-id$='.over.page'],
+	[data-surface^='plugin.mesh.'] [data-id$='.over.page']:has(> [data-id$='.where']) {
+		width: 100%;
+		max-height: calc(100% - 40px);
+		padding: 18px 26px 32px;
+		border-radius: var(--r-panel) var(--r-panel) 0 0;
+	}
+	[data-surface^='plugin.mesh.'] [data-id$='.over.page'] > [data-id$='.acts'] > .sf-button {
+		flex: 1 1 0;
+		justify-content: center;
+	}
+}
+/* Room for the ring around what is picked, which the edge of a list cuts off. */
+[data-surface^='plugin.mesh.'] [data-id$='.over.page'] > .sf-scroll[data-id$='.log'] {
+	margin-inline: -6px;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.over.page'] > .sf-scroll[data-id$='.log'] > .sf-scroll-view {
+	padding: 5px 6px !important;
+}
+/* The list of repositories comes in later and gets shorter as one types: the window keeps its size. */
+[data-surface^='plugin.mesh.'] [data-id$='.over.page']:has(> [data-id$='.where']) {
+	height: min(720px, calc(100% - 48px));
+}
+[data-surface^='plugin.mesh.'] [data-id$='.over.page']:has(> [data-id$='.where']) > [data-id$='.log'] {
+	flex: 1 1 0 !important;
+}
+.sf-still[data-surface^='plugin.mesh.'] :is([data-id$='.over.shade'], [data-id$='.over.page']) {
+	animation: none !important;
+}
+@keyframes mesh-dim {
+	from { opacity: 0; }
+}
+@keyframes mesh-rise {
+	from { opacity: 0; transform: translateY(14px) scale(0.98); }
+}
+[data-surface^='plugin.mesh.'] [data-id$='.over.page'] .sf-col > .sf-row[data-id*='.box-']:not([data-id*='.about']) {
 	padding: 8px 12px;
 	border-radius: var(--r-card);
 	box-shadow: inset 0 0 0 1px var(--l1);
@@ -743,7 +839,7 @@
 }
 
 /* The heading of a group. The button of a device sits at its end, inside the shade it gets under the pointer. */
-[data-surface^='plugin.mesh.'] .sf-split .sf-section-head {
+[data-surface^='plugin.mesh.'] :is(.sf-split, [data-id$='.over.page']) .sf-section-head {
 	box-sizing: border-box;
 	width: auto !important;
 	min-height: 32px;

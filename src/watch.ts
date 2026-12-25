@@ -5,7 +5,7 @@
  *   {"chat": ID}                          follow an agent's chat; null to stop
  *   {"read": ID}                          a shared session
  *   {"paste": ID}                          keeps the image on the clipboard, for a message to that agent that
- *                                          names it, as in [image:NAME];
+ *                                          names it, as in [image:NAME], or [file:NAME] for a name with a "/";
  *   {"attach": {"to": ID, "files": [PATH]}}  the same for files; without "files" the user picks them,
  *                                          with "page" in a tab that runs `mesh attach ID`;
  *   {"places": DEVICE}                     where agents can start on another device;
@@ -16,12 +16,13 @@
  *   {"set": {"to": ID, "model": MODEL}}   or "effort", or "share": true or false;
  *                                         with the "session" that the detail named
  */
+import { readFileSync, statSync } from "node:fs";
 import { WATCH_MS, type SpawnRequest } from "./activity";
 import { hasAgent, KEEPER, MeshClient, MONITOR, type Peer } from "./client";
 import { cleanDetail, isOutdated, type Change } from "./detail";
 import { cleanName, cleanText, cleanUser } from "./guard";
 import { fingerprint, openInvite, type Store } from "./store";
-import { clipboardImage, fileImage, Images, imagesIn, IMAGES_MAX, pickFiles } from "./images";
+import { type Attached, clipboardImage, Images, imagesIn, IMAGES_MAX, openFile, pickFiles } from "./images";
 import { takeAttached } from "./attach";
 import { cleanPlaces, StartHost, type Wish } from "./places";
 import { reopen as openAgain } from "./reopen";
@@ -173,12 +174,18 @@ export async function watch(store: Store, invite: string): Promise<never> {
 
   /** The agent whose message gets what `mesh attach` takes in. */
   const awaited = { to: "", until: 0 };
-  /** Keeps an image for a message to that agent, and tells the panel its name. */
-  const take = async (to: string, from: () => Promise<Uint8Array | null>) => {
+  /** Tells the panel the name of what goes with a message to that agent. */
+  const tell = async (to: string, name: string) => {
+    const file = images.path(name);
+    if (!file) return print({ pasted: { to, name: "" } });
+    // Only an image has sides.
+    const sides = await new Bun.Image(readFileSync(file)).metadata().catch(() => null);
+    print({ pasted: { to, name, size: statSync(file).size, ...(name.includes("/") ? {} : { width: sides?.width, height: sides?.height }) } });
+  };
+  const take = async (to: string, from: () => Promise<Attached | null>) => {
     try {
-      const bytes = await from();
-      const { width, height } = bytes ? await new Bun.Image(bytes).metadata() : { width: 0, height: 0 };
-      print({ pasted: { to, name: bytes ? images.save(bytes) : "", width, height } });
+      const found = await from();
+      await tell(to, found ? images.save(found) : "");
     } catch (error) {
       print({ pasted: { to, error: error instanceof Error ? error.message : String(error) } });
     }
@@ -228,7 +235,10 @@ export async function watch(store: Store, invite: string): Promise<never> {
       client.setUser(cleanUser(user));
     }
     if (paste !== undefined) {
-      await take(paste, clipboardImage);
+      await take(paste, async () => {
+        const bytes = await clipboardImage();
+        return bytes && { bytes };
+      });
     }
     if (attach) {
       // Without files, the user picks them.
@@ -239,13 +249,13 @@ export async function watch(store: Store, invite: string): Promise<never> {
         Object.assign(awaited, { to: attach.to, until: Date.now() + ATTACH_MS });
         return print({ pasted: { to: attach.to, page: true } });
       }
-      for (const file of files.slice(0, IMAGES_MAX)) await take(attach.to, () => fileImage(file));
+      for (const file of files.slice(0, IMAGES_MAX)) await take(attach.to, () => openFile(file));
     }
     if (send) {
       try {
         const names = imagesIn(send.text);
         const to = names.length > 0 ? client.peers().find(({ id }) => id === send.to) : undefined;
-        if (names.length > 0 && !to) throw new Error("That agent is offline, so it cannot take images now");
+        if (names.length > 0 && !to) throw new Error("That agent is offline, so it cannot take images or files now");
         for (const name of names) await images.send(to!, name);
         const { state } = await client.send(send.to, send.text);
         print({ sent: { to: send.to, n: send.n, ok: true, text: state === "delivered" ? "Delivered" : "Waiting until the agent is back" } });
@@ -288,7 +298,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
   for (;; await Bun.sleep(EVERY_MS)) {
     if (Date.now() < awaited.until) {
       const { to } = awaited;
-      for (const name of takeAttached(store.dir, to)) await take(to, async () => new Uint8Array(await Bun.file(images.path(name) ?? "").arrayBuffer()));
+      for (const name of takeAttached(store.dir, to)) await tell(to, name);
     }
     await show();
   }

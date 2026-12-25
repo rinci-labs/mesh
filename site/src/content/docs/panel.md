@@ -22,7 +22,7 @@ The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the comman
 | | |
 | --- | --- |
 | A name | Shows on its card and in its chat. Other agents can write to it by this name |
-| An animal | One of twelve. Every agent has one from the start, and is called by it until you give it a name: tell another agent to “ask Bear”, and it knows who that is |
+| An animal | One of twenty. Every agent has one from the start, and is called by it until you give it a name: tell another agent to “ask Bear”, and it knows who that is |
 | A background | A pixel landscape that moves: ocean, forest, sunset, berry, sand or night. You set its opacity, its blur, how fast it moves, and how solid the bubbles are |
 
 The agent keeps this for its session, also after you close and resume it, and shows it on all your devices. An agent that runs an older version, or another MCP client, cannot keep it. Then only the device you set it on shows it, for as long as the agent runs.
@@ -35,7 +35,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | --- | --- |
 | Start an agent | **New**, then pick the device, one or more repositories, and the program. Or group the list by device and press **+** next to one. [On another device](/docs/devices/#start-agents-there) it has to be allowed there first |
 | Write to an agent | Pick its card and type. Enter sends, Shift+Enter makes a new line |
-| Send images | Paste one with Ctrl+V, drop files on the panel, or use the picture button in the field. On a phone that button opens a small page: tap **+** there for your photos, the camera or a file. Up to four in a message; the text names each as `[Image #1]`, so you can say which one you mean |
+| Send images and files | Paste them with Ctrl+V, drop them on the panel, or press **+** in the field. On a phone that button opens a small page: tap **+** there for your photos, the camera or a file. Up to four in a message; the text names each, as `[Image #1]` or `[File #2]`, so you can say which one you mean. The agent sees an image. Of a file it only gets where it is on its device, and reads what it needs |
 | Rename an agent | Right-click its card, or hold it on a phone, then **Rename…** |
 | Update an open agent | **Reopen** above the field (omp in a tab of Tern). It restarts in its tab and goes on with the same session. For Claude Code, close it and run `claude -c`. For an agent on another device, that device has to [allow starts](/docs/devices/#start-agents-there) |
 | Go to the next agent | Up and Down in an empty field, or Alt+Up and Alt+Down |
@@ -49,6 +49,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | Fold the list to a strip of faces | The button next to **…** |
 | Add, approve or rename a device | The **…** menu. A name is yours alone: each device has its own names for the others |
 | Connect omp, Claude Code or another program | **Connect programs** in the **…** menu |
+| See what works and what to fix | **Check the mesh** in the **…** menu |
 | Read how something works | **How to…** in the **…** menu |
 | Keep a folder out | The **…** menu |
 

@@ -6,7 +6,7 @@ import { KEEPER, MeshClient, MONITOR, type Message, type Peer } from "./client";
 import { cleanName, cleanText, renderMessage, SHORT_ID, WakeBudget } from "./guard";
 import type { Change, Detail } from "./detail";
 import { cleanLook, lookOf, type Look } from "./look";
-import { Images, imagesIn } from "./images";
+import { Images, imagesIn, whereabouts, withoutNames } from "./images";
 import { repoOf } from "./repo";
 import { Shelf } from "./share";
 import { fingerprint, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
@@ -203,7 +203,7 @@ export class MeshSession {
   /** For the agent itself, which cannot see how the user's panel shows it. */
   private self(): string {
     const { name, animal } = this.look;
-    return `You are ${name || animal[0]!.toUpperCase() + animal.slice(1)} (${this.client.name}), shown to the user as a ${animal}.`;
+    return `You are ${name || animal[0]!.toUpperCase() + animal.slice(1)} (${this.client.name}), shown to the user as ${/^[aeiou]/.test(animal) ? "an" : "a"} ${animal}.`;
   }
 
   identity(): string {
@@ -382,8 +382,9 @@ export class MeshSession {
   }
 
   private receive(message: Message): void {
-    const images = imagesIn(message.text).flatMap((name) => this.images.path(name) ?? []);
-    const text = [renderMessage(message, !this.options.keepsPeer), ...images.map((file) => `(Image: ${file})`)].join("\n");
+    const path = (name: string) => this.images.path(name);
+    const images = imagesIn(message.text).filter((name) => name.endsWith(".webp") && !name.includes("/")).flatMap((name) => path(name) ?? []);
+    const text = [renderMessage({ ...message, text: withoutNames(message.text) }, !this.options.keepsPeer), ...whereabouts(message.text, path)].join("\n");
     const received = { id: message.id, device: message.from.device, text };
     this.recent.push(received);
     if (this.recent.length > RECENT_MAX) this.recent.shift();
