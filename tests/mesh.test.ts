@@ -7,7 +7,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { MeshClient, type ClientOptions, type Message } from "../src/client";
 import { assertSendable, cleanName, cleanText, cleanUser, renderMessage, WakeBudget } from "../src/guard";
 import { cleanLook, lookOf } from "../src/look";
-import { Ear, takeAttached } from "../src/attach";
+import { Ear, pastedPaths, takeAttached } from "../src/attach";
 import { Images, imagesIn, shrink, withoutNames, whereabouts, withNames } from "../src/images";
 import { cloneAddress, StartHost } from "../src/places";
 import { listedHash } from "../src/server";
@@ -938,9 +938,20 @@ describe("agent safety", () => {
       expect(Buffer.concat(heard.flatMap((one) => (one.t === "data" ? one.bytes : []))).toString()).toBe("onetwo");
     }
     const ear = new Ear();
+    expect(ear.hear(`\x1b]877;tsp;e;{"ev":"action","act":"cancel"}${end}`)).toEqual([{ t: "event", event: { ev: "action", act: "cancel" } }]);
     expect(ear.hear("\x1b")).toEqual([]);
     expect(ear.settle()).toEqual([{ t: "key", key: "escape" }]);
     expect(takeAttached(mkdtempSync(join(tmpdir(), "mesh-none-")), "x")).toEqual([]);
+  });
+
+  test("files are found in a paste, whichever way they are written", () => {
+    const none = () => false;
+    expect(pastedPaths("/home/a/Data\\ Toko\\ \\(1\\).csv /home/a/b.pdf", none)).toEqual(["/home/a/Data Toko (1).csv", "/home/a/b.pdf"]);
+    expect(pastedPaths("D:\\\\x\\\\Data\\ Toko.csv", none)).toEqual(["D:\\x\\Data Toko.csv"]);
+    expect(pastedPaths('"C:\\a b\\c.csv"\r\n', none)).toEqual(["C:\\a b\\c.csv"]);
+    expect(pastedPaths("C:\\a b\\c.csv", (path) => path === "C:\\a b\\c.csv")).toEqual(["C:\\a b\\c.csv"]);
+    const path = join(tmpdir(), "Data Toko.csv");
+    expect(pastedPaths(Bun.pathToFileURL(path).href, none)).toEqual([path]);
   });
 
   test("a download is only taken with the hash listed for that very file", () => {

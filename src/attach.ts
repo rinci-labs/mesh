@@ -7,7 +7,7 @@
  * file, which `mesh watch` looks for while it waits.
  * https://docs.stencil.so/tern/protocol/input.html
  */
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { IMAGES_MAX, Images, openFile, shrink } from "./images";
 import type { Store } from "./store";
@@ -39,7 +39,7 @@ export class Ear {
         if (!end) return heard; // The rest is on its way.
         const body = this.rest.slice(2, 2 + end.index);
         this.rest = this.rest.slice(2 + end.index + end[0].length);
-        const found = kind === `${ESC}]` ? this.packet(body) : this.event(body);
+        const found = this.event(body) ?? this.packet(body);
         if (found) heard.push(found);
         continue;
       }
@@ -67,9 +67,11 @@ export class Ear {
   }
 
   private event(body: string): Heard | null {
-    if (!body.startsWith("tsp;e;")) return null;
+    // On Windows an event comes as OSC 877, elsewhere as APC.
+    const event = /^(?:877;)?tsp;e;/.exec(body);
+    if (!event) return null;
     try {
-      return { t: "event", event: JSON.parse(body.slice(6)) as Record<string, unknown> };
+      return { t: "event", event: JSON.parse(body.slice(event[0].length)) as Record<string, unknown> };
     } catch {
       return null;
     }
@@ -88,24 +90,32 @@ export class Ear {
   }
 }
 
+/** The files a paste names: one a line, or as Tern writes them, with a space between and `\` before what a shell would read. */
+export function pastedPaths(text: string, exists: (path: string) => boolean = existsSync): string[] {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).flatMap((line) => {
+    if (line.startsWith("file://")) return [Bun.fileURLToPath(line)];
+    const whole = line.replace(/^(["'])(.*)\1$/, "$2");
+    return whole !== line || exists(whole) ? [whole] : (line.match(/(?:\\.|[^\s\\])+/g) ?? []).map((path) => path.replace(/\\(.)/g, "$1"));
+  });
+}
+
 const tsp = (verb: string, body: object) => `${ESC}_tsp;${verb};${JSON.stringify(body)}${ESC}\\`;
 
-const page = (said: string) => [
+const page = (said: string, under: number) => [
   tsp("q", { q: "hello", v: [1], app: "mesh", features: [] }),
-  tsp("o", { id: SURFACE, mode: "inline", title: "Add images or files", closable: true, font: "sans" }),
+  tsp("o", { id: SURFACE, mode: "inline", title: "Add files", closable: true, font: "sans" }),
   tsp("f", { sf: SURFACE, s: 1, ops: [
-    ["add", "main", SURFACE, null, { id: "main", k: "col", p: { grow: 1 }, c: [
-      { id: "about", k: "empty", p: { icon: "image", title: "Add images or files", text: said, grow: 1 } },
-    ] }],
+    // Tern shows its + only in the bar of the area at the bottom. So all is in that area, with room under it.
     ["add", "dock", SURFACE, null, { id: "dock", k: "col", c: [
-      { id: "composer", k: "col", p: { composerPart: "composer", foldUnfocused: false, gap: "sm" }, c: [
-        { id: "field", k: "editor", p: { text: "", cursor: 0, placeholder: "Paste here" } },
-        { id: "bar", k: "row", p: { composerPart: "bar", responsive: false, hostChips: [], justify: "between", align: "center" }, c: [
+      { id: "about", k: "empty", p: { icon: "image", title: "Add to your message", text: said } },
+      { id: "composer", k: "card", p: { composerPart: "composer", foldUnfocused: false }, c: [
+        { id: "bar", k: "row", p: { composerPart: "bar", responsive: false, hostChips: [], gap: "md", align: "center" }, c: [
+          { id: "what", k: "text", p: { text: "Photos, camera or files", tone: "muted", grow: 1 } },
           { id: "cancel", k: "button", p: { text: "Cancel", variant: "quiet", actions: { click: "cancel" } } },
         ] },
       ] },
+      { id: "under", k: "text", p: { text: "\n".repeat(under) } },
     ] }],
-    ["focus", "field"],
   ] }),
 ].join("");
 
@@ -154,11 +164,10 @@ export async function attach(store: Store, to: string): Promise<void> {
   const take = (bytes: Buffer, kind: string) => {
     clearTimeout(leaving);
     work = work.then(async () => {
-      const files = kind.startsWith("image/") ? [null]
-        // A file from elsewhere is copied here first, and pasted as its path.
-        : bytes.toString().split(/\r?\n/).map((line) => line.trim().replace(/^(["'])(.*)\1$/, "$2")).filter(Boolean);
+      // A file from elsewhere is copied here first, and pasted as its path.
+      const files = kind.startsWith("image/") ? [null] : pastedPaths(bytes.toString());
       for (const file of files.slice(0, IMAGES_MAX - taken)) {
-        const found = file === null ? { bytes: await shrink(() => new Bun.Image(bytes)) } : await openFile(file.startsWith("file://") ? Bun.fileURLToPath(file) : file);
+        const found = file === null ? { bytes: await shrink(() => new Bun.Image(bytes)) } : await openFile(file);
         give(store.dir, to, images.save(found), taken++);
       }
       tell(taken === 1 ? "Added. Back to your message…" : `${taken} added. Back to your message…`);
@@ -190,7 +199,7 @@ export async function attach(store: Store, to: string): Promise<void> {
 
   process.stdin.setRawMode(true);
   try {
-    say(`${ESC}[?5522h${page("Tap + for your photos, the camera or a file. Or paste one. It goes into your message, which is not sent yet.")}`);
+    say(`${ESC}[?5522h${page("Tap + to choose, or paste. Nothing is sent yet.", Math.floor(process.stdout.rows * 0.45))}`);
     const decoder = new TextDecoder();
     let quiet: Timer | undefined;
     process.stdin.on("data", (chunk: Buffer) => {

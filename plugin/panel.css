@@ -838,6 +838,12 @@
 	margin-inline: auto;
 }
 
+/* The chat reaches behind what stands above the field, and would take the clicks meant for it. */
+[data-surface^='plugin.mesh.'] [data-id$='.chat'] > :is([data-id$='.tasks'], [data-id$='.outdated']) {
+	position: relative;
+	z-index: 1;
+}
+
 /* The heading of a group. The button of a device sits at its end, inside the shade it gets under the pointer. */
 [data-surface^='plugin.mesh.'] :is(.sf-split, [data-id$='.over.page']) .sf-section-head {
 	box-sizing: border-box;
