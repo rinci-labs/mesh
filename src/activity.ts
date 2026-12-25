@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { CLOCKS_APART_MS, type MeshClient, type Peer } from "./client";
 import { cleanDetail, readChange, type Change, type Detail, type Task } from "./detail";
 import { cleanText, redact } from "./guard";
+import type { Look } from "./look";
 import type { Repo } from "./repo";
 import type { Usage } from "./usage";
 import { action, claudeSessionFile, fitChat, foldersIn, liveChat, type Program, type Turn } from "./share";
@@ -19,6 +20,8 @@ export interface Activity {
   progress?: { done: number; total: number };
   /** The repository it works in. */
   repo?: Repo;
+  /** How panels show it. */
+  look?: Look;
 }
 
 export interface Source {
@@ -230,14 +233,15 @@ export class ActivityFeed {
     const activity = await this.watched.activity();
     if (!activity) return;
     const task = redact(activity.task).replace(/\p{Co}/gu, "").trim().slice(0, 120);
-    const { state, usage, doing, progress, repo } = activity;
+    const { usage, doing, progress, repo, look } = activity;
+    // A new state or look is worth a message of its own.
+    const state = `${activity.state} ${JSON.stringify(look)}`;
     // After the activity, so that its folder is among them.
     const source = this.forOthers(this.watchers.values()) ? await this.learn() : this.watched.chat();
     for (const [id, watcher] of this.watchers) {
       // A command says as much as the chat it is in.
-      const frame = { t: "activity", state, task, usage, repo, ...(this.mayRead(watcher.device, source) ? { doing, progress } : {}) };
+      const frame = { t: "activity", state: activity.state, task, usage, repo, look, ...(this.mayRead(watcher.device, source) ? { doing, progress } : {}) };
       const text = JSON.stringify(frame);
-      // Whether it works is worth a message of its own.
       if (watcher.told === text || (watcher.state === state && Date.now() - watcher.toldAt < (watcher.chat ? SPACE_MS : CLOSED_SPACE_MS))) continue;
       Object.assign(watcher, { told: text, toldAt: Date.now(), state });
       this.client.share(id, frame).catch(() => void (watcher.told = ""));

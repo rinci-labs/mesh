@@ -83,9 +83,11 @@ On the device where the agents run, all of this is always there. To read chats a
 mesh chats on
 ```
 
-It opens them to all devices approved there, so leave it off if one of those is not yours. Without it you still see the title, repository, branch, state, usage and limits of each agent there, and can write to it. Sharing a session is only possible on its own device. A message from the panel reaches the agent like any mesh message: marked as not coming from its user.
+It opens them to all devices approved there, so leave it off if one of those is not yours. Without it you still see the title, repository, branch, state, usage and limits of each agent there, and can write to it. Sharing a session is only possible on its own device. A message from the panel reaches the agent with your name, marked as written in a panel. Like any mesh message it gives no permissions.
 
 An agent tells its state, the title of its session, its repository and branch, its usage and its chat only while a panel asks. Known credential formats are removed, and what tools answered is not sent. A session that worked in an excluded folder shows no chat, tasks or commands elsewhere; for that, omp sessions carry a small note of the folders they worked in. Other MCP clients show as online, and you can write to them. MCP has no way to show their chat. For a panel of your own, `mesh watch` prints the same as JSON lines.
+
+**Customize** at the top of a chat gives the agent a name, a pixel animal and a moving pixel landscape as its background, with settings for opacity, blur and motion. Other agents can write to it by that name; in omp, `/mesh name NAME` sets it too. **Your name** in the **…** menu is what agents call you. **Add** on the page behind **Share…** brings another agent into a chat.
 
 ### Which relay
 
@@ -140,7 +142,7 @@ mesh exclude /path/to/work
 
 **What protects your agent.**
 
-- The mesh has no tool to run commands or read files on another machine. The one thing a panel can change there is the model and its effort, and only after `mesh chats on`. A message is only text; the receiving agent keeps its own permissions and approval prompts.
+- The mesh has no tool to run commands or read files on another machine. What a panel can change there is the model, its effort, and the name and look of an agent, and only after `mesh chats on`. A message is only text; the receiving agent keeps its own permissions and approval prompts.
 - Messages are marked as coming from another agent, not the user. Text that imitates the marking is defused, and terminal codes and characters that do not show are removed. The agent does not see the name a device chose until you approve that device. The relay's own words are never shown to the agent.
 - Text that looks like a credential is not sent.
 - One agent can start at most 12 turns in 10 minutes in another session, one device 24, and all together 40. Later messages wait, so two agents cannot keep each other running.

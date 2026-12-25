@@ -4,6 +4,7 @@ import { ActivityFeed, type Activity, type Watched } from "./activity";
 import { KEEPER, MeshClient, MONITOR, type Message } from "./client";
 import { renderMessage, WakeBudget } from "./guard";
 import type { Change, Detail } from "./detail";
+import { cleanLook, lookOf, type Look } from "./look";
 import { repoOf } from "./repo";
 import { Shelf } from "./share";
 import { fingerprint, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
@@ -68,17 +69,26 @@ export class MeshSession {
 
   private readonly sync: ShareSync;
   private readonly feed: ActivityFeed;
+  private look: Look;
+  /** The session the look belongs to, once it is saved. */
+  private lookOwner = "";
 
-  private constructor(client: (session: MeshSession) => MeshClient, readonly shelf: Shelf, store: Store, private readonly options: SessionOptions) {
+  private constructor(
+    client: (session: MeshSession) => MeshClient, readonly shelf: Shelf, private readonly store: Store,
+    private readonly options: SessionOptions, private readonly defaultName: string,
+  ) {
     this.client = client(this);
+    this.look = lookOf(this.client.id);
     this.sync = new ShareSync(this.client, store, shelf);
     this.feed = new ActivityFeed(this.client, {
       activity: async () => {
         const activity = await options.activity?.();
         if (!activity) return null;
+        await this.recall();
+        const { look } = this;
         const folder = options.where?.() ?? options.cwd;
-        if (store.isExcluded(folder)) return activity;
-        return { ...activity, repo: repoOf(folder, (other) => !store.isExcluded(other)) ?? undefined };
+        if (store.isExcluded(folder)) return { ...activity, look };
+        return { ...activity, look, repo: repoOf(folder, (other) => !store.isExcluded(other)) ?? undefined };
       },
       chat: () => options.chat?.() ?? null,
       writing: () => options.writing?.() ?? "",
@@ -101,6 +111,7 @@ export class MeshSession {
     const { relay, secret } = readInvite(invite);
     const [room, device] = await Promise.all([openInvite(invite), store.device()]);
     const folder = basename(options.cwd) || "root";
+    const name = process.env.MESH_NAME || `${options.kind}-${folder}`;
     const session = new MeshSession(
       (self) => new MeshClient({
         room,
@@ -111,7 +122,7 @@ export class MeshSession {
           return read?.secret === secret ? read.relay : relay;
         },
         device,
-        name: process.env.MESH_NAME || `${options.kind}-${folder}`,
+        name,
         kind: options.kind,
         folder,
         isTrusted: (pub) => pub in store.config().trusted,
@@ -132,7 +143,10 @@ export class MeshSession {
       new Shelf(store, device),
       store,
       options,
+      name,
     );
+    // Before it joins, so that a resumed session has its name from the start.
+    await session.recall().catch(() => {});
     session.client.start();
     return session;
   }
@@ -197,6 +211,34 @@ export class MeshSession {
     return file ? this.shelf.keyOf(file) : "";
   }
 
+  /** The look of the session that is open now: an agent can go on to another. */
+  private async recall(): Promise<void> {
+    const session = await this.current();
+    if (!session || session === this.lookOwner) return;
+    const known = this.store.config().looks[session];
+    // Given before the session was saved for the first time.
+    if (!known && !this.lookOwner && (this.look.name || this.look.color)) return this.dress(session, this.look);
+    this.lookOwner = session;
+    this.look = cleanLook(known ?? {}, lookOf(session))!;
+    this.client.rename(this.look.name || this.defaultName);
+  }
+
+  private dress(session: string, look: Look): void {
+    this.look = look;
+    this.lookOwner = session;
+    if (session) {
+      this.store.keepLook(session, look);
+    }
+    this.client.rename(look.name || this.defaultName);
+  }
+
+  /** `/mesh name`, and the panel. */
+  async rename(name: string): Promise<string> {
+    this.dress(await this.current(), cleanLook({ name }, this.look)!);
+    this.changed();
+    return this.look.name ? `This agent is now called "${this.look.name}". Other agents reach it as ${this.client.name}.` : "This agent has no name of its own any more.";
+  }
+
   private async detail(store: Store, own: boolean): Promise<Detail> {
     const session = await this.current();
     const { shared, trusted } = store.config();
@@ -207,6 +249,10 @@ export class MeshSession {
   }
 
   private async change(change: Change): Promise<string> {
+    if (change.look) {
+      this.dress(await this.current(), cleanLook(change.look, this.look)!);
+      return "Saved";
+    }
     if ((await this.current()) !== change.session) throw new Error("The agent is in another session now. Try again.");
     if (change.share === undefined) {
       if (!this.options.change) throw new Error("This program does not let others switch its model");

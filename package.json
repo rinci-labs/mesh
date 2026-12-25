@@ -1,10 +1,15 @@
 {
   "name": "@rinci/mesh",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "description": "Live, end-to-end encrypted messages between AI agents on any machine.",
   "license": "MIT",
   "type": "module",
-  "private": true,
+  "repository": { "type": "git", "url": "git+https://github.com/rinci-labs/mesh.git" },
+  "homepage": "https://mesh.rin.ci",
+  "engines": { "bun": ">=1.4" },
+  "bin": { "rinci-mesh": "scripts/setup.ts" },
+  "files": ["src", "plugin", "relay", "scripts", ".claude-plugin"],
+  "publishConfig": { "access": "public" },
   "packageManager": "bun@1.4.4",
   "omp": {
     "extensions": ["./src/omp.ts"]

@@ -4,14 +4,16 @@
  *   {"send": {"to": ID, "text": TEXT}}   to an agent; the answer repeats an "n" given with it
  *   {"chat": ID}                          follow an agent's chat; null to stop
  *   {"read": ID}                          a shared session
+ *   {"user": NAME}                        what agents call the user;
  *   {"set": {"to": ID, "model": MODEL}}   or "effort", or "share": true or false;
  *                                         with the "session" that the detail named
  */
 import { WATCH_MS } from "./activity";
 import { hasAgent, KEEPER, MeshClient, MONITOR, type Peer } from "./client";
 import { cleanDetail, type Change } from "./detail";
-import { cleanText } from "./guard";
+import { cleanText, cleanUser } from "./guard";
 import { fingerprint, openInvite, type Store } from "./store";
+import { cleanLook, lookOf, type Look } from "./look";
 import { cleanTurns, Shelf, type Turn } from "./share";
 import { cleanUsage, type Usage } from "./usage";
 
@@ -33,7 +35,11 @@ export async function watch(store: Store, invite: string): Promise<never> {
   const [room, device] = await Promise.all([openInvite(invite), store.device()]);
   const label = store.currentLabel() ?? "";
   const shelf = new Shelf(store, device);
-  const doing = new Map<string, { state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null; repo: string; branch: string }>();
+  const doing = new Map<string, { state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null; repo: string; branch: string; look: Look }>();
+  /** When an agent left. One that is soon back, as after a new name, tells only what changed since. */
+  const gone = new Map<string, number>();
+  /** Those that sent a look. Others run a version that cannot change it. */
+  const dressable = new Set<string>();
   const asked = new Map<string, number>();
   // Text cut in the middle of an emoji is no valid text, and the panel would drop the whole line.
   const print = (value: object) =>
@@ -53,11 +59,11 @@ export async function watch(store: Store, invite: string): Promise<never> {
     void (chats = chats.then(async () => print({ [kind]: { ...chat, turns: await placed(chat.turns, here) } })).catch(() => {}));
 
   const client = new MeshClient({
-    room, device, name: "panel", kind: MONITOR, folder: "panel",
+    room, device, name: "panel", kind: MONITOR, folder: "panel", user: cleanUser(store.config().user),
     isTrusted: (pub) => pub in store.config().trusted,
     onMessage: () => {},
     onShare(from, data) {
-      const { t, state, task, usage, doing: now, progress, repo, ok, text, turns, private: hidden } = (data ?? {}) as Record<string, unknown>;
+      const { t, state, task, usage, doing: now, progress, repo, look, ok, text, turns, private: hidden } = (data ?? {}) as Record<string, unknown>;
       if (t === "chat" && from.id === open) return printChat("chat", { id: from.id, private: hidden === true, turns: cleanTurns(turns) }, from.device === device.pub);
       if (t === "detail" && from.id === open) return print({ detail: { id: from.id, ...cleanDetail(data) } });
       if (t === "changed") return print({ changed: { id: from.id, ok: ok === true, text: line(text, 200) } });
@@ -65,19 +71,21 @@ export async function watch(store: Store, invite: string): Promise<never> {
       const known = doing.get(from.id);
       // How long it was so before this panel asked, nobody said.
       const since = !known ? 0 : known.state === state ? known.since : Date.now();
-      doing.set(from.id, { state, task: line(task, 120), since, usage: cleanUsage(usage), doing: line(now, 200), progress: cleanProgress(progress), ...cleanRepo(repo) });
+      const shown = cleanLook(look ?? {}, lookOf(from.id))!;
+      if (look) dressable.add(from.id);
+      doing.set(from.id, { state, task: line(task, 120), since, usage: cleanUsage(usage), doing: line(now, 200), progress: cleanProgress(progress), ...cleanRepo(repo), look: shown });
       void show();
     },
   });
   client.start();
 
-  const describe = (peer: Peer) => {
+  const describe = (peer: Peer, given: Record<string, Look>) => {
     const approved = client.isTrusted(peer);
     const note = peer.device === device.pub ? "this device" : store.config().trusted[peer.device] || peer.fingerprint;
     // A stranger chose its own name, so it is not shown.
     if (!approved) return { id: peer.id, approved, device: peer.fingerprint, fingerprint: peer.fingerprint };
-    const now = doing.get(peer.id) ?? { state: "unknown", task: "", since: 0, usage: null, doing: "", progress: null, repo: "", branch: "" };
-    return { id: peer.id, approved, name: peer.name, kind: peer.kind, folder: peer.folder, device: note, fingerprint: peer.fingerprint, ...now };
+    const now = doing.get(peer.id) ?? { state: "unknown", task: "", since: 0, usage: null, doing: "", progress: null, repo: "", branch: "", look: lookOf(peer.id) };
+    return { id: peer.id, approved, name: peer.name, kind: peer.kind, folder: peer.folder, device: note, fingerprint: peer.fingerprint, dressable: dressable.has(peer.id), ...now, ...(dressable.has(peer.id) ? {} : { look: cleanLook(given[peer.id] ?? {}, now.look)! }) };
   };
 
   let open: string | null = null;
@@ -107,21 +115,26 @@ export async function watch(store: Store, invite: string): Promise<never> {
   const look = async () => {
     const peers = client.peers();
     const online = new Set(peers.map(({ id }) => id));
-    for (const id of [...doing.keys(), ...asked.keys()]) {
-      if (online.has(id)) continue;
-      doing.delete(id);
-      asked.delete(id);
+    for (const id of asked.keys()) if (!online.has(id)) asked.delete(id);
+    for (const id of doing.keys()) {
+      if (online.has(id)) gone.delete(id);
+      else if (!gone.has(id)) gone.set(id, Date.now());
+      else if (Date.now() - gone.get(id)! > WATCH_MS) {
+        doing.delete(id);
+        gone.delete(id);
+      }
     }
     for (const peer of peers) {
       if (!hasAgent(peer) || !client.isTrusted(peer) || Date.now() - (asked.get(peer.id) ?? 0) < WATCH_MS / 2) continue;
       ask(peer.id);
     }
     const devices = await Promise.all(Object.keys(store.config().trusted).map(noteOf));
+    const { looks: given } = store.config();
     const state = {
-      devices,
+      devices, user: cleanUser(store.config().user),
       chats: store.config().chats === true, room: label, status: client.status, reason: client.reason ?? "", fingerprint: await fingerprint(device.pub),
-      agents: peers.filter(hasAgent).map(describe),
-      keepers: peers.filter((peer) => peer.kind === KEEPER && client.isTrusted(peer)).map(describe),
+      agents: peers.filter(hasAgent).map((peer) => describe(peer, given)),
+      keepers: peers.filter((peer) => peer.kind === KEEPER && client.isTrusted(peer)).map((peer) => describe(peer, given)),
       sessions: await shelf.summaries(),
     };
     const text = JSON.stringify(state);
@@ -130,13 +143,17 @@ export async function watch(store: Store, invite: string): Promise<never> {
   };
 
   const run = async (input: string) => {
-    const { send, chat, read, set } = JSON.parse(input) as {
-      send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string };
+    const { send, chat, read, set, user } = JSON.parse(input) as {
+      send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string }; user?: string;
     };
     if (chat !== undefined && chat !== open) {
       const before = open;
       open = chat;
       for (const id of [before, open]) if (id) ask(id);
+    }
+    if (user !== undefined) {
+      store.update((config) => void (config.user = cleanUser(user)));
+      client.setUser(cleanUser(user));
     }
     if (send) {
       try {
@@ -148,6 +165,12 @@ export async function watch(store: Store, invite: string): Promise<never> {
     }
     if (set) {
       const { to, ...change } = set;
+      // It cannot keep a look itself, so this device does, for as long as the agent runs.
+      if (change.look && !dressable.has(to)) {
+        store.keepLook(to, cleanLook(change.look, lookOf(to))!);
+        await show();
+        return;
+      }
       await client.share(to, { t: "set", ...change }).catch((error: unknown) =>
         print({ changed: { id: to, ok: false, text: error instanceof Error ? error.message : String(error) } }));
     }

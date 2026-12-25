@@ -4,8 +4,9 @@ import {
   statSync, writeFileSync,
 } from "node:fs";
 import type { webcrypto } from "node:crypto";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import type { Look } from "./look";
 import { fromBase64Url, KEY_PATTERN, sha256, toBase64Url, utf8, type Bytes } from "./protocol";
 
 export interface RoomKeys {
@@ -25,6 +26,17 @@ export interface Device {
   key: CryptoKey;
 }
 
+const LOOKS_MAX = 300;
+
+/** Until the user says otherwise. */
+function accountName(): string {
+  try {
+    return userInfo().username;
+  } catch {
+    return ""; // An account without an entry, as in some containers.
+  }
+}
+
 export interface Config {
   /** Label to invite. */
   rooms: Record<string, string>;
@@ -40,6 +52,10 @@ export interface Config {
   shared: Record<string, { file: string; folders: string[] }>;
   /** Whether panels on approved devices may show the chats of agents here. Panels here always do. */
   chats: boolean;
+  /** Names, animals and colors the user gave agents, by session. The newest last. */
+  looks: Record<string, Look>;
+  /** What agents call the user who writes in a panel here. */
+  user: string;
 }
 
 /** One spelling per folder: absolute, links resolved, case folded on Windows. */
@@ -172,7 +188,7 @@ export class Store {
   config(): Config {
     const file = join(this.dir, "config.json");
     const stored = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Partial<Config>) : {};
-    return { rooms: {}, trusted: {}, excluded: [], hosted: [], shared: {}, chats: false, ...stored };
+    return { rooms: {}, trusted: {}, excluded: [], hosted: [], shared: {}, chats: false, looks: {}, user: accountName(), ...stored };
   }
 
   isExcluded(folder: string): boolean {
@@ -205,6 +221,14 @@ export class Store {
     } finally {
       rmSync(lock, { force: true });
     }
+  }
+
+  /** `owner` is a session, or an agent that cannot keep its look itself. */
+  keepLook(owner: string, look: Look): void {
+    this.update((config) => {
+      delete config.looks[owner];
+      config.looks = Object.fromEntries([...Object.entries(config.looks), [owner, look] as const].slice(-LOOKS_MAX));
+    });
   }
 
   /** The room agents join: MESH_ROOM, else the one picked with `mesh use`, else the first. */

@@ -1,5 +1,6 @@
+#!/usr/bin/env bun
 /**
- * bun run setup: puts the `mesh` command on this machine and adds the mesh to
+ * bun run setup, or rinci-mesh when installed as a package: puts the `mesh` command on this machine and adds the mesh to
  * the agent programs it finds. Run it again after an update.
  */
 import { rmSync } from "node:fs";

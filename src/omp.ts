@@ -88,7 +88,8 @@ export default function mesh(pi: ExtensionAPI) {
 
   async function run(active: MeshSession, command: string, ctx: ExtensionContext): Promise<string> {
     if (command === "sessions") return active.sessions();
-    if (command !== "share" && command !== "unshare") return "Use /mesh, /mesh help, /mesh share, /mesh unshare or /mesh sessions.";
+    if (/^name(\s|$)/.test(command)) return active.rename(command.slice(4));
+    if (command !== "share" && command !== "unshare") return "Use /mesh, /mesh help, /mesh name NAME, /mesh share, /mesh unshare or /mesh sessions.";
     const file = ctx.sessionManager.getSessionFile();
     if (!file) return "This session is not saved, so it cannot be shared.";
     try {
@@ -274,7 +275,7 @@ export default function mesh(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("mesh", {
-    description: "Who is online in the mesh; `help` shows how to use it, `share` or `unshare` this session, `sessions` lists the shared ones",
+    description: "Who is online in the mesh; `help` shows how to use it, `name NAME` gives this agent a name, `share` or `unshare` this session, `sessions` lists the shared ones",
     handler: async (args, ctx) => {
       const command = args.trim();
       if (command === "help") return ctx.ui.notify(guideText(), "info");

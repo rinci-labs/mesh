@@ -260,7 +260,8 @@ export async function readTranscript(file: string): Promise<{ transcript: Transc
   const { title, turns: raw, folders } = program === "omp" ? readOmp(entries) : readClaude(entries);
 
   const turns = tidy(raw);
-  const first = turns.find(({ role }) => role === "user");
+  // In a panel the user writes as a message, so a chat can be without a turn of the user.
+  const first = turns.find(({ role }) => role === "user") ?? turns.find(({ role }) => role === "other");
   if (!first) return null;
 
   // Too long: the first request, the last summary of what is left out, and the end.
@@ -580,7 +581,7 @@ export class Shelf {
       [`## ${names[role]}`, text, ...actions.map((entry) => `- did ${entry}`)].filter(Boolean).join("\n")).join("\n\n");
     const pages = Math.max(1, Math.ceil(text.length / PAGE));
     const page = Math.min(pages, Math.max(1, Math.trunc(wanted ?? pages)));
-    const opening = turns.find(({ role }) => role === "user")?.text ?? "";
+    const opening = turns.find(({ role }) => role === "user" || role === "other")?.text ?? "";
     const attributes = [
       `id="${this.nameOf(key)}"`, `program="${program}"`, `device="${await fingerprint(deviceOf(key))}"`,
       `updated="${new Date(at).toISOString()}"`, `page="${page} of ${pages}"`,

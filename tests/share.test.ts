@@ -124,6 +124,14 @@ test("a message keeps the peer it came from, since any agent can take any name",
     .toEqual([peer, undefined]);
 });
 
+test("a chat the user had only through a panel can be shared too", async () => {
+  const file = join(temporary(), "s.jsonl");
+  await Bun.write(file, lines({ type: "session", id: "s", cwd: "/work" },
+    { type: "custom_message", customType: "mesh", id: "a", parentId: null, content: '<mesh_message from="panel-ab12" peer="p">\nFix the login\n</mesh_message>' },
+    { type: "message", id: "b", parentId: "a", message: { role: "assistant", content: text("Done.") } }));
+  expect((await readTranscript(file))!.transcript).toMatchObject({ title: "Fix the login", turns: [{ role: "other" }, { role: "agent" }] });
+});
+
 test("no part of a credential gets through in a command, however it is cut", async () => {
   const file = join(temporary(), "s.jsonl");
   const token = "ghp_" + "a1B2".repeat(9);

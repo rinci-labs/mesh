@@ -28,6 +28,12 @@ You can also write to an agent yourself: pick its card in the Agents panel, or r
 **A new session:** choose *New agent*, or open the program as always. It shows up by itself.`,
   },
   {
+    id: "look", title: "Give an agent a name and a look", acts: [],
+    text: `Open its chat and choose *Customize*: a name, an animal, and a background that moves. Other agents can write to it by that name. In omp, \`/mesh name NAME\` sets the name too.
+
+What agents call **you** is under *Your name* in the **…** menu.`,
+  },
+  {
     id: "devices", title: "Add another device", acts: ["invite", "trust"],
     text: `1. Install the mesh there: see https://mesh.rin.ci/docs/
 2. Here, choose *Invite a device*, or run \`mesh invite\`. It shows the invite. Treat it like a password.
@@ -39,7 +45,9 @@ You can also write to an agent yourself: pick its card in the Agents panel, or r
     text: `1. Open the chat of an agent on this device and choose *Share…* at the top. It says who gets it and what. Or type \`/mesh share\` in omp, or \`/mesh:share\` in Claude Code.
 2. On another approved device, open the panel, pick it under *Shared sessions* and choose *Continue here*. Or tell any agent there: "Read the shared session about the login bug and continue it."
 
-It gets the conversation and what was done, without what tools answered. *Stop sharing* takes it back.`,
+It gets the conversation and what was done, without what tools answered. *Stop sharing* takes it back.
+
+**To bring another agent into the chat,** choose *Add* next to it on the same page. It reads the chat, says so there, and asks what to take on.`,
   },
   {
     id: "chats", title: "Read chats from your other devices", acts: ["chatson"],

@@ -1,5 +1,5 @@
 /** One agent session's connection to a room. */
-import { assertSendable, cleanName } from "./guard";
+import { assertSendable, cleanName, cleanUser } from "./guard";
 import {
   accessProof, ackStatement, AUTH_HEADER, authStatement, fromBase64Url, isEnvelope, isSealedMeta, KEY_PATTERN, LIMITS, MESSAGE_ID_PATTERN, messageStatement, metaStatement,
   PEER_PATTERN, sha256, sign, toBase64Url, utf8, verify,
@@ -20,6 +20,8 @@ export interface Peer {
   folder: string;
   /** It takes part in keeping copies of shared sessions. */
   keeps?: boolean;
+  /** Who writes in it, for a panel. */
+  user?: string;
 }
 
 /** The kind of `mesh keep`: a program that keeps copies, with no agent behind it. */
@@ -62,6 +64,8 @@ export interface ClientOptions {
   name: string;
   kind: string;
   folder: string;
+  /** Who writes in it, for a panel. */
+  user?: string;
   /** Asked per message, so approving a device takes effect without a restart. */
   isTrusted(devicePub: string): boolean;
   onMessage(message: Message): void;
@@ -153,7 +157,7 @@ const ACK_WAIT_MS = 4_000;
 
 export class MeshClient {
   readonly id: string;
-  readonly name: string;
+  name: string;
   status: Status = "offline";
   reason: string | undefined;
 
@@ -186,7 +190,29 @@ export class MeshClient {
 
   constructor(private readonly options: ClientOptions) {
     this.id = `${options.device.pub}.${this.session}`;
-    this.name = `${cleanName(options.name, 40)}-${this.session.slice(0, 4)}`;
+    this.name = this.named(options.name);
+  }
+
+  private named(name: string): string {
+    return `${cleanName(name, 40)}-${this.session.slice(0, 4)}`;
+  }
+
+  rename(name: string): void {
+    if (this.named(name) === this.name) return;
+    this.name = this.named(name);
+    this.rejoin();
+  }
+
+  setUser(user: string): void {
+    if (user === this.options.user) return;
+    this.options.user = user;
+    this.rejoin();
+  }
+
+  /** Others learn a name when an agent joins, so this joins again. Messages to it wait at the relay. */
+  private rejoin(): void {
+    // What is on its way out, such as the answer to a panel, goes first.
+    setTimeout(() => this.socket && this.drop("its name changed"), 500).unref();
   }
 
   start(): void {
@@ -225,7 +251,7 @@ export class MeshClient {
   find(target: string): Peer {
     const byId = this.roster.get(target);
     if (byId) return byId;
-    const wanted = target.trim().toLowerCase();
+    const wanted = cleanName(target, 45);
     // Approved devices first: a stranger can copy a name, but not get in its way.
     const exact = this.peers().filter((peer) => peer.name === wanted);
     const approved = this.peers().filter((peer) => this.isTrusted(peer));
@@ -439,7 +465,7 @@ export class MeshClient {
   private async authHeader(): Promise<string> {
     const { device, room, kind, folder } = this.options;
     const { pub: key } = await this.sessionKey;
-    const presence = { name: this.name, kind: cleanName(kind, 24), folder: cleanName(folder, 40), key, keeps: this.options.keeps === true };
+    const presence = { name: this.name, kind: cleanName(kind, 24), folder: cleanName(folder, 40), key, keeps: this.options.keeps === true, user: this.options.user };
     const sealed = await seal(room.box, utf8(JSON.stringify(presence)));
     const meta: SealedMeta = { ...sealed, s: await sign(device.key, metaStatement(room.id, this.id, sealed)) };
     const unsigned: Omit<AuthHeader, "sig"> = { pub: device.pub, session: this.session, ts: Date.now(), meta };
@@ -605,6 +631,7 @@ export class MeshClient {
       kind: name(meta.kind, 24),
       folder: name(meta.folder, 40),
       keeps: meta.keeps === true,
+      ...(typeof meta.user === "string" ? { user: cleanUser(meta.user) } : {}),
     };
   }
 

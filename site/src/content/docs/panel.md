@@ -15,6 +15,20 @@ The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the comman
 
 **On the right,** the chat of the agent you picked, as it goes on.
 
+## Make it yours
+
+**Customize** at the top of a chat gives an agent:
+
+| | |
+| --- | --- |
+| A name | Shows on its card and in its chat. Other agents can write to it by this name |
+| An animal | One of twelve. Every agent has one from the start |
+| A background | A pixel landscape that moves: ocean, forest, sunset, berry, sand or night. You set its opacity, its blur, how fast it moves, and a box behind the answers |
+
+The agent keeps this for its session, also after you close and resume it, and shows it on all your devices. An agent that runs an older version, or another MCP client, cannot keep it. Then only the device you set it on shows it, for as long as the agent runs.
+
+**Your name** in the **…** menu is what agents call you when you write to them from that device. It starts as the name of your account there. Approved devices can see it.
+
 ## What you can do
 
 | To | Do this |
@@ -24,15 +38,17 @@ The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the comman
 | Go to the next agent | Up and Down in an empty field, or Alt+Up and Alt+Down |
 | Switch model or effort | The menus under the field (omp only) |
 | Share the session | **Share…** at the top, on the agent's own device. It says who gets it and what |
+| Bring another agent into a chat | **Share…**, then **Add** next to the agent. This shares the chat, and the agent reads it and says hello there. Its face then shows at the top |
 | Go on with a shared session | Pick it under **Shared sessions**, then **Continue here** starts a new agent that reads it |
 | Group the list by repository, folder, state or device | The **…** menu |
 | Fold a group | Click its name |
+| Fold the list to a strip of faces | The button next to **…** |
 | Add or approve a device | The **…** menu |
 | Connect omp, Claude Code or another program | **Connect programs** in the **…** menu |
 | Read how something works | **How to…** in the **…** menu |
 | Keep a folder out | The **…** menu |
 
-Your message arrives marked as sent from a panel. An agent at work reads it at its next step.
+Your message arrives with your name, marked as written in a panel. It gives the agent no permissions. An agent at work reads it at its next step.
 
 ## What each program tells
 

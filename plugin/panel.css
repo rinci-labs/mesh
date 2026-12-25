@@ -58,14 +58,14 @@
 [data-surface^='plugin.mesh.'] .sf-split {
 	container: mesh / inline-size;
 }
-[data-surface^='plugin.mesh.'] .sf-split [data-id$='.back'] {
+[data-surface^='plugin.mesh.'] .sf-split :is([data-id$='.back'], [data-id$='.marks.actions']) {
 	display: none;
 }
 @container mesh (width < 640px) {
-	[data-surface^='plugin.mesh.'] .sf-split [data-id$='.back'] {
+	[data-surface^='plugin.mesh.'] .sf-split :is([data-id$='.back'], [data-id$='.marks.actions']) {
 		display: flex;
 	}
-	[data-surface^='plugin.mesh.'] [data-id$='.marks.sharing'] .sf-btn-label,
+	[data-surface^='plugin.mesh.'] :is([data-id$='.marks.sharing'], [data-id$='.marks.looks']),
 	[data-surface^='plugin.mesh.'] [data-id$='.composer'] .sf-select-label,
 	[data-surface^='plugin.mesh.'] :is([data-id$='.bar.right.used'], [data-id$='.bar.right.cost']) {
 		display: none;
@@ -126,6 +126,320 @@
 [data-surface^='plugin.mesh.'] .sf-item-field,
 [data-surface^='plugin.mesh.'] .sf-item-field .sf-row > *,
 [data-surface^='plugin.mesh.'] .sf-item-field .sf-col {
+	min-width: 0;
+}
+
+/* The background the user gave an agent. The key of its face names it, and colors
+   its card, its chat, and the button that picks it. */
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-ocean']), [data-id$='.tint-ocean']) { --look: #2b8fe0; }
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-forest']), [data-id$='.tint-forest']) { --look: #35a35a; }
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-sunset']), [data-id$='.tint-sunset']) { --look: #f0703a; }
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-berry']), [data-id$='.tint-berry']) { --look: #d6409f; }
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-sand']), [data-id$='.tint-sand']) { --look: #d2a03c; }
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-night']), [data-id$='.tint-night']) { --look: #6550d8; }
+[data-surface^='plugin.mesh.'] .sf-button[data-id$='.tint-none'] { --look: transparent; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:last-child:has([data-id*='.bg-']) {
+	border-radius: 14px;
+	background: linear-gradient(to bottom, color-mix(in srgb, var(--look) 24%, transparent), color-mix(in srgb, var(--look) 7%, transparent)) !important;
+}
+[data-surface^='plugin.mesh.'] .sf-item:has([data-id*='.bg-']) {
+	background: linear-gradient(to right, color-mix(in srgb, var(--look) 26%, transparent), color-mix(in srgb, var(--look) 8%, transparent)) !important;
+}
+[data-surface^='plugin.mesh.'] .sf-button[data-id*='.tint-']::before {
+	content: '';
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+	background: var(--look, transparent);
+	box-shadow: inset 0 0 0 1px var(--l3);
+}
+
+[data-surface^='plugin.mesh.'] [data-id$='.chat']:has([data-id*='.scene-']):has([data-id$='.head.close']) > [data-id$='.log'] > .sf-scroll-view {
+	padding: 16px !important;
+}
+/* The landscape of that background, behind the chat. Its key says how it is shown. */
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-']) > .sf-split-body {
+	position: relative;
+	z-index: 1;
+}
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-']) > .sf-split-body > .sf-col {
+	--t2: color-mix(in srgb, var(--t1) 86%, transparent);
+	--t3: color-mix(in srgb, var(--t1) 80%, transparent);
+}
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-']) [data-id$='.head.left.title'] :is(.sf-text, .sf-text *) {
+	color: var(--t1) !important;
+}
+/* What stands on it, stands on a card. */
+[data-surface^='plugin.mesh.'] [data-id$='.chat']:has([data-id*='.scene-']):has([data-id$='.head.close']) > [data-id$='.log'] {
+	flex: 0 1 auto !important;
+	padding: 0 !important;
+	overflow: hidden;
+	border-radius: 18px;
+	background: color-mix(in srgb, var(--bg-3) 78%, transparent);
+	backdrop-filter: blur(14px);
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+[data-surface^='plugin.mesh.'] .sf-image[data-id*='.scene-'] {
+	position: absolute;
+	z-index: -1;
+	inset: 0;
+	width: 100% !important;
+	max-width: none !important;
+	height: 100% !important;
+	max-height: none !important;
+	margin: 0 !important;
+	border-radius: 14px;
+	overflow: hidden;
+	pointer-events: none;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-o10-'] { opacity: 0.1; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-o20-'] { opacity: 0.2; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-o30-'] { opacity: 0.3; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-o40-'] { opacity: 0.4; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-o50-'] { opacity: 0.5; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-o60-'] { opacity: 0.6; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-o70-'] { opacity: 0.7; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-o80-'] { opacity: 0.8; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-o90-'] { opacity: 0.9; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-o100-'] { opacity: 1; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-b2-'] > .sf-img-svg { filter: blur(2px); }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-b4-'] > .sf-img-svg { filter: blur(4px); }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-b6-'] > .sf-img-svg { filter: blur(6px); }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-b8-'] > .sf-img-svg { filter: blur(8px); }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-b10-'] > .sf-img-svg { filter: blur(10px); }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x10-']) { --box: 10%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x20-']) { --box: 20%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x30-']) { --box: 30%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x40-']) { --box: 40%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x50-']) { --box: 50%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x60-']) { --box: 60%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x70-']) { --box: 70%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x80-']) { --box: 80%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x90-']) { --box: 90%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x100-']) { --box: 100%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-']):not(:has([data-id*='-x0-'])) .sf-message[data-side='start'] > .sf-msg-body {
+	padding: 10px 14px;
+	border-radius: 4px 16px 16px 16px;
+	background: color-mix(in srgb, var(--bg-3) var(--box), transparent);
+}
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id$='-slow'] { --pace: 2; }
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id$='-fast'] { --pace: 0.45; }
+[data-surface^='plugin.mesh.'] .sf-image[data-id*='.scene-'] > .sf-img-svg {
+	width: 100% !important;
+	max-width: none !important;
+	height: 100% !important;
+	max-height: none !important;
+}
+[data-surface^='plugin.mesh.'] .mesh-clouds {
+	animation: mesh-drift calc(90s * var(--pace, 1)) linear infinite;
+}
+[data-surface^='plugin.mesh.'] .mesh-waves {
+	animation: mesh-drift calc(48s * var(--pace, 1)) linear infinite;
+}
+[data-surface^='plugin.mesh.'] .mesh-waves-back {
+	animation: mesh-drift calc(64s * var(--pace, 1)) linear infinite reverse;
+}
+[data-surface^='plugin.mesh.'] .mesh-bob {
+	animation: mesh-bob calc(5s * var(--pace, 1)) ease-in-out infinite alternate;
+}
+[data-surface^='plugin.mesh.'] .mesh-sway {
+	animation: mesh-sway calc(6s * var(--pace, 1)) ease-in-out infinite alternate;
+}
+[data-surface^='plugin.mesh.'] .mesh-fall {
+	animation: mesh-fall calc(26s * var(--pace, 1)) linear infinite;
+}
+[data-surface^='plugin.mesh.'] .mesh-birds {
+	animation: mesh-birds calc(40s * var(--pace, 1)) ease-in-out infinite alternate;
+}
+[data-surface^='plugin.mesh.'] .mesh-shimmer {
+	animation: mesh-shimmer calc(3.4s * var(--pace, 1)) ease-in-out infinite alternate;
+}
+[data-surface^='plugin.mesh.'] .mesh-shimmer-late {
+	animation: mesh-shimmer calc(4.6s * var(--pace, 1)) ease-in-out -2s infinite alternate;
+}
+[data-surface^='plugin.mesh.'] .mesh-comet {
+	animation: mesh-comet calc(14s * var(--pace, 1)) ease-in infinite;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-still'] g {
+	animation: none;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-still'] .mesh-comet {
+	opacity: 0;
+}
+.sf-still[data-surface^='plugin.mesh.'] [data-id*='.scene-'] g {
+	animation: none !important;
+}
+.sf-paused[data-surface^='plugin.mesh.'] [data-id*='.scene-'] g {
+	animation-play-state: paused !important;
+}
+@keyframes mesh-drift {
+	from { transform: translateX(0); }
+	to { transform: translateX(-160px); }
+}
+@keyframes mesh-fall {
+	from { transform: translateY(0); }
+	to { transform: translateY(100px); }
+}
+@keyframes mesh-bob {
+	from { transform: translate(-3px, 0); }
+	to { transform: translate(4px, 1.5px); }
+}
+@keyframes mesh-sway {
+	from { transform: translateX(-0.6px); }
+	to { transform: translateX(0.8px); }
+}
+@keyframes mesh-birds {
+	from { transform: translate(-14px, 3px); }
+	to { transform: translate(18px, -3px); }
+}
+@keyframes mesh-shimmer {
+	from { opacity: 0.25; }
+	to { opacity: 1; }
+}
+@keyframes mesh-comet {
+	0%, 88% { transform: translate(0, 0); opacity: 0; }
+	90% { opacity: 1; }
+	100% { transform: translate(110px, 44px); opacity: 0; }
+}
+
+/* The animals to pick from. */
+[data-surface^='plugin.mesh.'] .sf-avatar[data-id*='.animal-'] {
+	zoom: 1.2;
+	cursor: pointer;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.chosen'] > .sf-avatar {
+	border-radius: 12px;
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+[data-surface^='plugin.mesh.'] .sf-avatar[data-id*='.animal-']:hover {
+	transform: translateY(-3px) scale(1.06);
+}
+[data-surface^='plugin.mesh.'] .sf-avatar[data-id*='.animal-'] {
+	transition: transform 0.18s ease-out;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.chosen'] > .sf-avatar {
+	animation: mesh-pop 0.32s ease-out;
+}
+
+/* Animals blink, not all at once, hop while their agent works, and look up when
+   the pointer is on them. Nothing moves in a hidden pane or under Reduce Motion. */
+[data-surface^='plugin.mesh.'] .mesh-eyes {
+	animation: mesh-blink 4.8s step-end infinite;
+}
+[data-surface^='plugin.mesh.'] .sf-item:nth-child(even) .mesh-eyes,
+[data-surface^='plugin.mesh.'] .sf-row:nth-child(3n + 2) > .sf-avatar .mesh-eyes {
+	animation-duration: 6.1s;
+}
+[data-surface^='plugin.mesh.'] .sf-row:nth-child(3n) > .sf-avatar .mesh-eyes {
+	animation-duration: 5.3s;
+}
+[data-surface^='plugin.mesh.'] :is(.sf-avatar:has(.av-dot[data-tone='pending']), [data-id$='.busy.face']) .sf-img-svg {
+	animation: mesh-hop 0.9s ease-in-out infinite;
+}
+[data-surface^='plugin.mesh.'] .sf-item:hover .sf-avatar:not(:has(.av-dot[data-tone='pending'])) .sf-img-svg {
+	animation: mesh-hop 0.45s ease-in-out;
+}
+[data-surface^='plugin.mesh.'] .sf-item {
+	transition: box-shadow 0.15s ease-out;
+}
+[data-surface^='plugin.mesh.'] .sf-item:has([data-id$='.card']):hover {
+	box-shadow: inset 0 0 0 1px var(--l3);
+}
+.sf-still[data-surface^='plugin.mesh.'] :is(.mesh-eyes, .sf-img-svg) {
+	animation: none !important;
+}
+.sf-paused[data-surface^='plugin.mesh.'] :is(.mesh-eyes, .sf-img-svg) {
+	animation-play-state: paused !important;
+}
+@keyframes mesh-blink {
+	0% { opacity: 1; }
+	95% { opacity: 0; }
+	98% { opacity: 1; }
+	100% { opacity: 1; }
+}
+@keyframes mesh-hop {
+	0%, 100% { transform: translateY(0); }
+	45% { transform: translateY(-9%); }
+}
+@keyframes mesh-pop {
+	0% { transform: scale(0.86); }
+	60% { transform: scale(1.1); }
+	100% { transform: scale(1); }
+}
+
+/* The list folded to a strip. A narrow screen has the list to itself, so there it stays whole. */
+[data-surface^='plugin.mesh.'] .sf-split-pane > .sf-split-body:has(> [data-id$='.side.rail']) {
+	padding-inline: 0 !important;
+}
+[data-surface^='plugin.mesh.'] .sf-split-box:has([data-id$='.side.rail']) > .sf-split-pane:first-child {
+	flex: 0 0 64px !important;
+	min-width: 0 !important;
+}
+[data-surface^='plugin.mesh.'] .sf-split-box:has([data-id$='.side.rail']) > .sf-split-handle {
+	pointer-events: none;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.side']:has(> [data-id$='.rail']) > :not([data-id$='.rail']) {
+	display: none;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.rail.'] .sf-avatar {
+	cursor: pointer;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.side.rail'] {
+	width: 100%;
+	align-items: center !important;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.side.rail'] :is(.sf-scroll, .sf-scroll-view) {
+	width: 100%;
+	padding-inline: 0 !important;
+	align-items: center !important;
+}
+/* Buttons and faces are tiles of one size, one below the other. */
+[data-surface^='plugin.mesh.'] [data-id$='.side.rail'] > .sf-button,
+[data-surface^='plugin.mesh.'] [data-id*='.rail.faces.'].sf-row:is([data-id$='.current'], [data-id*='.other-']):not([data-id*='.of-']) {
+	box-sizing: border-box;
+	flex: none !important;
+	width: 42px !important;
+	height: 42px !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	align-items: center !important;
+	align-self: center !important;
+	justify-content: center !important;
+	border-radius: 13px;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.rail.faces.'].sf-row[data-id*='.other-']:not([data-id*='.of-']):hover {
+	background: var(--fill-2);
+}
+[data-surface^='plugin.mesh.'] [data-id$='.rail.faces.current'] {
+	background: color-mix(in srgb, var(--accent) 16%, transparent);
+	box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+@container mesh (width < 640px) {
+	[data-surface^='plugin.mesh.'] .sf-split-box:has([data-id$='.side.rail']) > .sf-split-pane:first-child {
+		flex: 1 1 100% !important;
+	}
+	[data-surface^='plugin.mesh.'] [data-id*='.side.'][data-id$='.fold'],
+	[data-surface^='plugin.mesh.'] [data-id$='.side.rail'] {
+		display: none !important;
+	}
+	[data-surface^='plugin.mesh.'] [data-id$='.side']:has(> [data-id$='.rail']) > :not([data-id$='.rail']) {
+		display: flex;
+	}
+}
+
+/* A page in place of a chat, which has a button to close it: one column in the middle. */
+[data-surface^='plugin.mesh.'] [data-id$='.chat']:has([data-id$='.head.close']) > :not([data-id*='.scene-']) {
+	width: 100%;
+	max-width: 640px !important;
+	margin-inline: auto;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.chat'] .sf-col > .sf-row[data-id*='.box-']:not([data-id*='.about']) {
+	padding: 8px 12px;
+	border-radius: var(--r-card);
+	box-shadow: inset 0 0 0 1px var(--l1);
+}
+[data-surface^='plugin.mesh.'] [data-id*='.box-'] > .sf-col {
 	min-width: 0;
 }
 

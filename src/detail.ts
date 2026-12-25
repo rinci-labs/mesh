@@ -25,6 +25,8 @@ export interface Change {
   model?: string;
   effort?: string;
   share?: boolean;
+  /** Its name, animal and color in panels. */
+  look?: Record<string, unknown>;
 }
 
 const MODELS_MAX = 80;
@@ -56,9 +58,10 @@ export function cleanDetail(value: unknown): Detail {
 
 /** Null when it asks for nothing this version knows. */
 export function readChange(value: unknown): Change | null {
-  const { session, model, effort, share } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const { session, model, effort, share, look } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   if (typeof session !== "string") return null;
   if (typeof model === "string") return { session, model };
   if (typeof effort === "string") return { session, effort };
-  return typeof share === "boolean" ? { session, share } : null;
+  if (typeof share === "boolean") return { session, share };
+  return typeof look === "object" && look !== null ? { session, look: look as Record<string, unknown> } : null;
 }
