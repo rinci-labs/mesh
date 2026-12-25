@@ -346,21 +346,32 @@
 	font-family: var(--mono, ui-monospace, monospace);
 }
 
-/* Repositories to pick from. */
-[data-surface^='plugin.mesh.'] .sf-row:is([data-id*='.log.choice-'], [data-id*='.log.chosen-']):not([data-id$='.about']) {
+/* Repositories to pick from, one line each, in groups that fold. */
+[data-surface^='plugin.mesh.'] [data-id*='.log.sg-'] .sf-section-body {
+	margin-left: 0;
+	padding-left: 0;
+	gap: 2px;
+	box-shadow: none;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.log.sg-'] .sf-section-head {
+	padding-block: 6px;
+	border-radius: 8px;
+}
+[data-surface^='plugin.mesh.'] .sf-row:is([data-id*='.choice-'], [data-id*='.chosen-']) {
 	flex: none;
-	padding: 8px 12px;
-	border-radius: 12px;
+	align-self: stretch;
+	width: 100%;
+	box-sizing: border-box;
+	padding: 7px 12px;
+	border-radius: 10px;
 	cursor: pointer;
-	box-shadow: inset 0 0 0 1px var(--l1);
 	transition: background 0.12s ease-out;
 }
-[data-surface^='plugin.mesh.'] .sf-row[data-id*='.log.choice-']:hover {
+[data-surface^='plugin.mesh.'] .sf-row[data-id*='.choice-']:hover {
 	background: var(--fill-1);
 }
-[data-surface^='plugin.mesh.'] .sf-row[data-id*='.log.chosen-'] {
+[data-surface^='plugin.mesh.'] .sf-row[data-id*='.chosen-'] {
 	background: color-mix(in srgb, var(--accent) 12%, transparent);
-	box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 /* The devices, with a light for each that is there. */

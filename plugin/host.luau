@@ -62,6 +62,8 @@ type Page = {
 	device: string?,
 	-- What is on that device, once it said so, and what of it the agent gets: folders, and repositories to clone.
 	places: Places?, picked: { { text: string, clone: boolean } }?, busy: boolean?,
+	-- Groups of repositories the user opened or folded, by key.
+	folds: { [string]: boolean }?,
 	-- It will ask that device again, until agents can start there.
 	checking: boolean?,
 	look: { to: string, animal: string, color: string, opacity: number, blur: number, speed: string, box: number }?,
@@ -1768,41 +1770,52 @@ local function picked(page: Page, text: string): number?
 	return nil
 end
 
--- What of the lists matches what is typed. Keys carry the place in the whole list.
-local function choices(page: Page): { { key: string, text: string, clone: boolean, title: string, about: string } }
-	local found: { { key: string, text: string, clone: boolean, title: string, about: string } } = {}
+type Choice = { key: string, text: string, clone: boolean, title: string, detail: string, about: string }
+type Shelf = { key: string, title: string, icon: string, open: boolean, items: { Choice } }
+
+local function short_name(text: string): string
+	return string.match(text, "([^/\\:]+)[/\\]*$") or text
+end
+
+-- What matches the search: the folders of the device, then what is on GitHub by owner, the last
+-- changed first. Keys carry the place in the whole list.
+local function shelves(page: Page): { Shelf }
+	local found: { Shelf }, by_key = {}, {} :: { [string]: Shelf }
 	local wanted = string.lower(string.match(page.path.text, "^%s*(.-)%s*$") or "")
-	local function add(key: string, text: string, clone: boolean, title: string, about: string)
-		if wanted == "" or picked(page, text) or string.find(string.lower(title .. " " .. text), wanted, 1, true) then
-			table.insert(found, { key = key, text = text, clone = clone, title = title, about = about })
+	local function add(title: string, icon: string, item: Choice)
+		if wanted ~= "" and not string.find(string.lower(item.title .. " " .. item.text), wanted, 1, true) then
+			return
 		end
+		local key = "s" .. group_key(title)
+		local shelf = by_key[key]
+		if not shelf then
+			shelf = { key = key, title = title, icon = icon, open = false, items = {} }
+			by_key[key] = shelf
+			table.insert(found, shelf)
+		end
+		table.insert(shelf.items, item)
 	end
-	for _, one in page.picked or {} do
-		-- Typed in, so in no list.
-		local listed = false
-		for _, place in if page.places then page.places.folders else {} do
-			listed = listed or place.folder == one.text
-		end
-		listed = listed or (page.places ~= nil and table.find(page.places.github, one.text) ~= nil)
-		if not listed then
-			add("own" .. #found, one.text, one.clone, one.text, if one.clone then "To clone" else "A folder")
-		end
-	end
+	local here = "On " .. (page.device or "")
+	local folders: { [string]: boolean } = {}
 	for i, place in if page.places then page.places.folders else {} do
-		add("repo" .. i, place.folder, false, place.repo .. (if place.branch ~= "" then "  " .. place.branch else ""), place.folder)
+		folders[place.folder] = true
+		add(here, "monitor", { key = "repo" .. i, text = place.folder, clone = false, title = place.repo, detail = place.branch, about = place.folder })
 	end
 	-- Folders open in Tern, which can be anywhere on this device.
 	for i, folder in if page.device == "this device" then page.folders else {} do
-		local listed = false
-		for _, one in found do
-			listed = listed or one.text == folder
-		end
-		if not listed then
-			add("pane" .. i, folder, false, string.match(folder, "([^/\\]+)[/\\]*$") or folder, folder)
+		if not folders[folder] then
+			add(here, "monitor", { key = "pane" .. i, text = folder, clone = false, title = short_name(folder), detail = "", about = folder })
 		end
 	end
 	for i, name in if page.places then page.places.github else {} do
-		add("hub" .. i, name, true, name, "")
+		add(string.match(name, "^[^/]+") or name, "git-branch", { key = "hub" .. i, text = name, clone = true, title = short_name(name), detail = "", about = "" })
+	end
+	-- Open are the folders and the owner worked on last; in a search, all.
+	local owners = 0
+	for _, shelf in found do
+		owners += if shelf.title == here then 0 else 1
+		local own = if page.folds then page.folds[shelf.key] else nil
+		shelf.open = wanted ~= "" or (if own ~= nil then own else owners <= 1)
 	end
 	return found
 end
@@ -1837,26 +1850,28 @@ local function start_page(page: Page, devices: { string }): any
 	if not places then
 		table.insert(children, ui.node("skeleton", { key = "wait", rows = 5 }))
 	elseif not todo then
-		local all = choices(page)
-		local section = ""
-		for i, one in all do
-			if i > 60 then
-				break
+		local all = shelves(page)
+		local cloned = false
+		for _, shelf in all do
+			local rows: { any } = {}
+			for _, one in shelf.items do
+				if one.clone and not cloned then
+					cloned = true
+					table.insert(children, ui.text({ span("On GitHub, cloned to ~/code when you start", "dim") }))
+				end
+				local at = picked(page, one.text)
+				local title = { span(one.title, "strong"), span(if one.detail ~= "" then "  " .. one.detail else "", "muted") }
+				table.insert(rows, ui.node("row", { key = (if at then "chosen-" else "choice-") .. one.key, align = "center", gap = "md", actions = { click = "toggle" } }, {
+					ui.node("icon", { name = if at then "check" elseif one.clone then "download" else "folder", tone = if at then "accent" else "muted" }),
+					ui.node("col", { key = "about", grow = 1, shrink = 1, gap = "none" }, if one.about ~= "" then { one_line(title, true), one_line({ span(one.about, "muted") }, true) } else { one_line(title, true) }),
+				}))
 			end
-			local title = if one.clone then "On GitHub, cloned to ~/code when you start" else "On " .. page.device
-			if title ~= section then
-				section = title
-				table.insert(children, ui.text({ span(string.upper(string.sub(title, 1, 1)) .. string.sub(title, 2), "muted") }))
-			end
-			local at = picked(page, one.text)
-			table.insert(children, ui.node("row", { key = (if at then "chosen-" else "choice-") .. one.key, align = "center", gap = "md", actions = { click = "toggle" } }, {
-				ui.node("icon", { name = if at then "check" elseif one.clone then "download" else "folder", tone = if at then "accent" else "muted" }),
-				ui.node("col", { key = "about", grow = 1, shrink = 1, gap = "none" }, if one.about ~= "" then { one_line({ span(one.title, "strong") }, true), one_line({ span(one.about, "muted") }, true) } else { one_line({ span(one.title, "strong") }, true) }),
-				if at == 1 and #(page.picked or {}) > 1 then ui.badge("Works here", "accent") else nil,
-			}))
+			table.insert(children, ui.node("section", {
+				key = shelf.key, collapsible = true, collapsed = not shelf.open, head = { span(shelf.title), span("  " .. #shelf.items, "dim") },
+			}, rows))
 		end
 		if #all == 0 then
-			table.insert(children, ui.text({ span("Nothing here by that name. Press Enter to use it as a folder or as a repository to clone.", "muted") }))
+			table.insert(children, ui.text({ span("Nothing here by that name. For another repository, type owner/name or its address and press Enter.", "muted") }))
 		end
 		if places.git == "" then
 			table.insert(children, ui.node("row", { key = "signin", gap = "sm", align = "center", wrap = true }, {
@@ -1872,6 +1887,14 @@ local function start_page(page: Page, devices: { string }): any
 			key = "program-" .. i, text = if program.detail ~= "" then program.label .. ", " .. program.detail else program.label, variant = if i == 1 then "primary" else "default",
 			busy = page.busy == true, disabled = if #(page.picked or {}) == 0 then "Pick a repository first" else nil, actions = { click = "begin" },
 		}))
+	end
+	-- Here too, since the list can be folded or searched.
+	local picks: { any } = {}
+	for i, one in if ready then page.picked or {} else {} do
+		if i <= 2 then
+			table.insert(picks, ui.text({ span(if i == 1 then "Works in" else "with", "muted") }))
+		end
+		table.insert(picks, ui.node("button", { key = "unpick-" .. i, text = short_name(one.text), icon = "x", size = "sm", title = "Leave out " .. one.text, actions = { click = "unpick" } }))
 	end
 	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, {
 		ui.node("row", { key = "head", justify = "between", align = "center" }, {
@@ -1890,6 +1913,7 @@ local function start_page(page: Page, devices: { string }): any
 			ui.node("button", { key = "command", icon = "copy", text = todo.command, title = "Copy the command", actions = { click = "command" } }),
 			ui.text({ span("This page goes on by itself once it is done.", "dim") }),
 		}) else ui.node("scroll", { key = "log", grow = 1, basis = 0, gap = "sm" }, children),
+		if #picks > 0 then ui.node("row", { key = "picks", gap = "sm", align = "center", wrap = true }, picks) else nil,
 		ui.node("row", { key = "acts", gap = "sm", wrap = true }, bar),
 	})
 end
@@ -2083,7 +2107,7 @@ end
 
 -- Asks a device what an agent can start in there.
 local function look_at(state: State, page: Page, device: string)
-	page.device, page.places, page.picked, page.busy = device, nil, {}, false
+	page.device, page.places, page.picked, page.busy, page.folds = device, nil, {}, false, nil
 	tell(state, { places = device })
 	tern.timer(12000, function()
 		if state.page == page and page.device == device and not page.places then
@@ -2094,9 +2118,30 @@ local function look_at(state: State, page: Page, device: string)
 	end)
 end
 
--- Picks what is typed: a folder on this device, or a repository to clone.
+-- Takes it, or leaves it out if it was taken.
+local function pick(page: Page, text: string, clone: boolean)
+	local at = picked(page, text)
+	if at and page.picked then
+		table.remove(page.picked, at)
+	elseif page.picked then
+		table.insert(page.picked, { text = text, clone = clone })
+	end
+end
+
+-- Enter in the search: takes the only match. An address, or a folder on this device, needs no match.
 local function pick_typed(page: Page)
 	local text = string.match(page.path.text, "^%s*(.-)%s*$") or ""
+	local found = shelves(page)
+	if text ~= "" and #found == 1 and #found[1].items == 1 then
+		local only = found[1].items[1]
+		if not picked(page, only.text) then
+			pick(page, only.text, only.clone)
+		end
+		page.path.text, page.path.cursor = "", 0
+		return
+	elseif not string.find(text, "[/\\~]") then
+		return
+	end
 	local rest = string.match(text, "^~(.*)$")
 	if page.device == "this device" and rest and (rest == "" or string.match(rest, "^[/\\]")) then
 		text = HOME .. rest
@@ -2301,6 +2346,15 @@ tern.block.define("panel", {
 			local key = string.match(ev.id, "%.list%.([^%.]+)$")
 			if key then
 				state.folded[key] = if state.folded[key] then nil else true
+			elseif state.page then
+				local page = state.page
+				local own = string.match(ev.id, "%.log%.([^%.]+)$")
+				for _, shelf in shelves(page) do
+					if shelf.key == own and page.path.text == "" then
+						page.folds = page.folds or {}
+						page.folds[own] = not shelf.open
+					end
+				end
 			end
 			return
 		elseif ev.act == "guide" then
@@ -2349,7 +2403,7 @@ tern.block.define("panel", {
 				(state.page.look :: any)[what] = ev.value
 			end
 			return
-		elseif state.page and state.page.act == "new" and (ev.act == "where" or ev.act == "toggle" or ev.act == "begin" or ev.act == "command") then
+		elseif state.page and state.page.act == "new" and (ev.act == "where" or ev.act == "toggle" or ev.act == "begin" or ev.act == "command" or ev.act == "unpick") then
 			local page = state.page
 			if ev.act == "command" then
 				if page.places then
@@ -2363,17 +2417,15 @@ tern.block.define("panel", {
 				look_at(state, page, if i == 1 then "this device" else state.mesh.devices[i - 1] or "this device")
 			elseif ev.act == "begin" then
 				begin(state, page, ev.id)
+			elseif ev.act == "unpick" and page.picked then
+				table.remove(page.picked, tonumber(string.match(ev.id, "unpick%-(%d+)$")) or 0)
 			else
 				local key = string.match(ev.id, "cho%l+%-(%w+)")
-				for _, one in choices(page) do
-					if one.key == key and page.picked then
-						local at = picked(page, one.text)
-						if at then
-							table.remove(page.picked, at)
-						else
-							table.insert(page.picked, { text = one.text, clone = one.clone })
+				for _, shelf in shelves(page) do
+					for _, one in shelf.items do
+						if one.key == key then
+							pick(page, one.text, one.clone)
 						end
-						break
 					end
 				end
 			end

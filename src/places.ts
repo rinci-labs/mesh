@@ -39,6 +39,8 @@ export interface Wish {
 const REPOS_MAX = 8;
 
 const FOLDERS_MAX = 40;
+/** One page of GitHub's list. */
+const GITHUB_MAX = 100;
 /** Folders to look into for repositories, so that a large home does not hold it up. */
 const LOOKS_MAX = 3_000;
 const DEPTH_MAX = 3;
@@ -136,7 +138,7 @@ async function clone(store: Store, text: string): Promise<string> {
 }
 
 async function githubRepos(gh: string): Promise<string[]> {
-  const { ok, output } = await run([gh, "api", "user/repos?sort=pushed&per_page=60", "--jq", ".[].full_name"], homedir(), 15_000);
+  const { ok, output } = await run([gh, "api", `user/repos?sort=pushed&per_page=${GITHUB_MAX}`, "--jq", ".[].full_name"], homedir(), 15_000);
   return ok ? output.split("\n").filter((name) => /^[\w.-]+\/[\w.-]+$/.test(name)) : [];
 }
 
@@ -240,6 +242,6 @@ export function cleanPlaces(value: unknown): Places {
     programs: list(programs, 20).map(({ id, label, detail }) => ({ id: text(id, 120), label: text(label, 40), detail: text(detail, 60) })),
     folders: list(folders, FOLDERS_MAX).map(({ folder, repo, branch }) => ({ folder: text(folder, 400), repo: text(repo, 80), branch: text(branch, 80) })),
     git: text(git, 60),
-    github: strings(github).slice(0, 60).map((name) => text(name, 120)),
+    github: strings(github).slice(0, GITHUB_MAX).map((name) => text(name, 120)),
   };
 }
