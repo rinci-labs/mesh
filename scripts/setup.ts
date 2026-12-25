@@ -5,6 +5,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { $ } from "bun";
+import { restartKeeper } from "../src/keeper";
 import { installPlugins } from "../src/setup";
 import { Store } from "../src/store";
 
@@ -25,6 +26,8 @@ if (build.exitCode !== 0) {
 }
 console.log(`mesh: ready, at ${command}`);
 if (!Bun.which("mesh")) console.log(`Add ${folder} to your PATH to run it by name.`);
+
+if (restartKeeper()) console.log("mesh keep: restarted");
 
 const ok = await installPlugins(root, console.log);
 if (!new Store().currentLabel()) {

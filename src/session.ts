@@ -1,8 +1,10 @@
 /** What every kind of agent gets from the mesh, whichever program hosts it. */
 import { basename } from "node:path";
-import { MeshClient, type Message } from "./client";
+import { KEEPER, MeshClient, type Message } from "./client";
 import { renderMessage, WakeBudget } from "./guard";
+import { Shelf } from "./share";
 import { openInvite, readInvite, refuseProjectSettings, Store } from "./store";
+import { ShareSync } from "./sync";
 
 export interface SessionOptions {
   kind: string;
@@ -47,8 +49,11 @@ export class MeshSession {
   private readonly budget = new WakeBudget();
   private readonly announced = new Set<string>();
 
-  private constructor(client: (session: MeshSession) => MeshClient, private readonly options: SessionOptions) {
+  private readonly sync: ShareSync;
+
+  private constructor(client: (session: MeshSession) => MeshClient, readonly shelf: Shelf, store: Store, private readonly options: SessionOptions) {
     this.client = client(this);
+    this.sync = new ShareSync(this.client, store, shelf);
   }
 
   /** Null when this machine has not joined a room or the folder is excluded. */
@@ -76,12 +81,15 @@ export class MeshSession {
         folder,
         isTrusted: (pub) => pub in store.config().trusted,
         onMessage: (message) => self.receive(message),
+        onShare: (from, data) => self.sync.receive(from, data),
         onHeld: (from) => {
           if (self.announced.has(from.device)) return;
           self.announced.add(from.device);
           options.notify(`Mesh: a message from the unapproved device ${from.fingerprint} is on hold. Run "mesh trust" to review it.`);
         },
       }),
+      new Shelf(store, device),
+      store,
       options,
     );
     session.client.start();
@@ -89,6 +97,7 @@ export class MeshSession {
   }
 
   stop(): void {
+    this.sync.stop();
     this.client.stop();
   }
 
@@ -97,6 +106,7 @@ export class MeshSession {
     const lines = client.peers().map((peer) => {
       // A stranger picks its own name, so the agent does not get to read it.
       if (!client.isTrusted(peer)) return `- an agent on the unapproved device ${peer.fingerprint}: its messages are held until the user runs \`mesh trust\``;
+      if (peer.kind === KEEPER) return `- ${peer.name}: no agent, only keeps copies of shared sessions (device ${peer.fingerprint})`;
       return `- ${peer.name} (${peer.kind}, folder ${peer.folder}, device ${peer.fingerprint}, peer ${peer.id})`;
     });
     const connection = client.status === "online" ? "" : ` Connection: ${client.status}${client.reason ? `, ${client.reason}` : ""}.`;
@@ -127,6 +137,11 @@ export class MeshSession {
     const messages = recent ? this.recent : this.inbox;
     this.inbox = this.inbox.filter((message) => !messages.includes(message));
     return messages.length ? messages.map(({ text }) => text).join("\n\n") : "No messages.";
+  }
+
+  /** The sessions the user shared, or one of them. */
+  sessions(id?: string, page?: number): Promise<string> {
+    return id ? this.shelf.show(id, page) : this.shelf.list();
   }
 
   private receive(message: Message): void {

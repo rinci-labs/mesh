@@ -18,7 +18,12 @@ export interface Peer {
   kind: string;
   /** Name of the folder it works in, never the full path. */
   folder: string;
+  /** It takes part in keeping copies of shared sessions. */
+  keeps?: boolean;
 }
+
+/** The kind of `mesh keep`: a program that keeps copies, with no agent behind it. */
+export const KEEPER = "keeper";
 
 export interface Message {
   id: string;
@@ -60,6 +65,8 @@ export interface ClientOptions {
   /** A device nobody here approved sent something. Its text is withheld. */
   onHeld?(from: Peer): void;
   onStatus?(status: Status, reason?: string): void;
+  /** Data about shared sessions from an approved device. With this set, others know they can send it. */
+  onShare?(from: Peer, data: unknown): void;
 }
 
 /**
@@ -204,7 +211,7 @@ export class MeshClient {
     return [...this.roster.values()];
   }
 
-  isTrusted(peer: Peer): boolean {
+  isTrusted(peer: Pick<Peer, "device">): boolean {
     return peer.device === this.options.device.pub || this.options.isTrusted(peer.device);
   }
 
@@ -245,15 +252,37 @@ export class MeshClient {
     if (device !== this.options.device.pub && !this.options.isTrusted(device)) {
       throw new Error(`Not sent: the device ${await fingerprint(device)} is not approved here. Ask the user to run \`mesh trust\`.`);
     }
-    const peerKey = this.peerKeys.get(to);
-    if (!peerKey) throw new Error("That agent is not in the room. Use mesh_peers to see who is.");
+    if (this.roster.get(to)?.kind === KEEPER) throw new Error("Not sent: no agent is there. It only keeps copies of shared sessions.");
     const id = crypto.getRandomValues(new Uint8Array(16)).toHex();
     const waitMs = options.waitMs ?? 0;
-    const body = JSON.stringify({
+    const content = {
       text,
       ...(options.replyTo ? { replyTo: options.replyTo } : {}),
       expectsReply: options.expectsReply ?? waitMs > 0,
-    });
+    };
+    // Registered before sending: a fast peer can answer before the ack is handled.
+    const reply = waitMs > 0 ? this.waitForReply(id, to, waitMs, options.signal) : undefined;
+    try {
+      return { id, state: await this.post(id, to, content, options.signal), reply: await reply };
+    } catch (error) {
+      this.waiters.get(id)?.resolve();
+      // An answer may be in already, and its sender told so: it must not get lost.
+      const answer = await reply;
+      if (answer) this.guarded(() => this.options.onMessage(answer));
+      throw error;
+    }
+  }
+
+  /** Sends data about shared sessions to a session of an approved device. */
+  async share(to: string, data: object): Promise<void> {
+    if (!this.isTrusted({ device: to.split(".")[0]! })) throw new Error("That device is not approved here");
+    await this.post(crypto.getRandomValues(new Uint8Array(16)).toHex(), to, { share: data });
+  }
+
+  private async post(id: string, to: string, content: object, signal?: AbortSignal): Promise<SendResult["state"]> {
+    const peerKey = this.peerKeys.get(to);
+    if (!peerKey) throw new Error("That agent is not in the room. Use mesh_peers to see who is.");
+    const body = JSON.stringify(content);
     const { promise, resolve, reject } = Promise.withResolvers<SendResult["state"]>();
     const transmit = async () => {
       const { pub } = await this.sessionKey;
@@ -265,19 +294,9 @@ export class MeshClient {
       this.pending.set(id, { to, stored: false, resolve, reject });
       this.push({ t: "send", env });
     };
-
-    // Registered before sending: a fast peer can answer before the ack is handled.
-    const reply = waitMs > 0 ? this.waitForReply(id, to, waitMs, options.signal) : undefined;
     try {
       this.outbox = this.outbox.then(transmit).catch(reject);
-      const state = await this.settled(promise, options.signal);
-      return { id, state, reply: await reply };
-    } catch (error) {
-      this.waiters.get(id)?.resolve();
-      // An answer may be in already, and its sender told so: it must not get lost.
-      const answer = await reply;
-      if (answer) this.guarded(() => this.options.onMessage(answer));
-      throw error;
+      return await this.settled(promise, signal);
     } finally {
       this.pending.delete(id);
     }
@@ -411,7 +430,7 @@ export class MeshClient {
   private async authHeader(): Promise<string> {
     const { device, room, kind, folder } = this.options;
     const { pub: key } = await this.sessionKey;
-    const presence = { name: this.name, kind: cleanName(kind, 24), folder: cleanName(folder, 40), key };
+    const presence = { name: this.name, kind: cleanName(kind, 24), folder: cleanName(folder, 40), key, keeps: this.options.onShare !== undefined };
     const sealed = await seal(room.box, utf8(JSON.stringify(presence)));
     const meta: SealedMeta = { ...sealed, s: await sign(device.key, metaStatement(room.id, this.id, sealed)) };
     const unsigned: Omit<AuthHeader, "sig"> = { pub: device.pub, session: this.session, ts: Date.now(), meta };
@@ -485,6 +504,15 @@ export class MeshClient {
     if (this.seen.has(key)) return this.acknowledge(env.id, env.from);
 
     const content = parseObject(body);
+    if (content?.share !== undefined) {
+      // Never held: an approved device offers it again.
+      if (!this.isTrusted({ device })) return this.push({ t: "ack", id: env.id });
+      this.remember(key);
+      void this.acknowledge(env.id, env.from);
+      const from = this.roster.get(env.from);
+      if (from) this.guarded(() => this.options.onShare?.(from, content.share));
+      return;
+    }
     if (typeof content?.text !== "string") return this.push({ t: "ack", id: env.id });
     const message: Message = {
       id: env.id,
@@ -508,13 +536,17 @@ export class MeshClient {
     this.push({ t: "ack", id, s: await sign(this.options.device.key, ackStatement(this.options.room.id, id, from, this.id)) });
   }
 
-  private accept(message: Message): void {
+  private remember(message: string): void {
     const now = Date.now();
     for (const [key, at] of this.seen) {
       if (now - at <= LIMITS.acceptMs + CLOCKS_APART_MS) break;
       this.seen.delete(key);
     }
-    this.seen.set(messageKey(message.from.id, message.id), now);
+    this.seen.set(message, now);
+  }
+
+  private accept(message: Message): void {
+    this.remember(messageKey(message.from.id, message.id));
     void this.acknowledge(message.id, message.from.id);
     // Models forget reply_to. With one open question to this agent, its next
     // message is handed over, without a claim that it is the answer: the relay
@@ -563,6 +595,7 @@ export class MeshClient {
       name: name(meta.name),
       kind: name(meta.kind, 24),
       folder: name(meta.folder, 40),
+      keeps: meta.keeps === true,
     };
   }
 

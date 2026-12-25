@@ -1,6 +1,7 @@
 /** omp extension: messages from other agents arrive in the running session. */
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { INSTRUCTIONS } from "./guard";
+import { INSTRUCTIONS, SESSIONS_TOOL } from "./guard";
+import { sharedText, shortId } from "./share";
 import { MAX_WAIT_SECONDS, MeshSession, type SendArguments } from "./session";
 
 export default function mesh(pi: ExtensionAPI) {
@@ -38,6 +39,36 @@ export default function mesh(pi: ExtensionAPI) {
       loadMode: "essential",
       execute: async (_id, params, signal) => text(await active.send(params as SendArguments, signal)),
     });
+    pi.registerTool({
+      name: "mesh_sessions",
+      label: "Mesh sessions",
+      description: SESSIONS_TOOL,
+      parameters: z.object({
+        session: z.string().optional().describe("Id from the list. Leave out to get the list"),
+        page: z.number().optional().describe("Page of a long session. The last one if left out"),
+      }),
+      approval: "read",
+      loadMode: "essential",
+      execute: async (_id, params) => {
+        const { session: id, page } = params as { session?: string; page?: number };
+        return text(await active.sessions(id, page));
+      },
+    });
+  }
+
+  async function run(active: MeshSession, command: string, ctx: ExtensionContext): Promise<string> {
+    if (command === "sessions") return active.sessions();
+    if (command !== "share" && command !== "unshare") return "Use /mesh, /mesh share, /mesh unshare or /mesh sessions.";
+    const file = ctx.sessionManager.getSessionFile();
+    if (!file) return "This session is not saved, so it cannot be shared.";
+    try {
+      if (command === "share") return sharedText(await active.shelf.share(file));
+      const key = await active.shelf.keyOf(file);
+      await active.shelf.unshare(key);
+      return `No longer shared: ${shortId(key)}. Your other devices drop it when they are online.`;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
   }
 
   async function start(ctx: ExtensionContext) {
@@ -76,8 +107,10 @@ export default function mesh(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("mesh", {
-    description: "Show who is online in the mesh",
-    handler: async (_args, ctx) => {
+    description: "Who is online in the mesh; `share` or `unshare` this session, `sessions` lists the shared ones",
+    handler: async (args, ctx) => {
+      const command = args.trim();
+      if (session && command) return ctx.ui.notify(await run(session, command, ctx), "info");
       ctx.ui.notify(
         session ? session.peers() : "Not in a mesh room: run `mesh join`, or `mesh include` if this folder is excluded, then restart omp.",
         "info",

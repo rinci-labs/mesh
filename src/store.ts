@@ -36,6 +36,8 @@ export interface Config {
   trusted: Record<string, string>;
   /** Folders whose agents never join, with everything below them. */
   excluded: string[];
+  /** Sessions the user shares: record key to session file. */
+  shared: Record<string, string>;
 }
 
 /** One spelling per folder: absolute, links resolved, case folded on Windows. */
@@ -168,7 +170,7 @@ export class Store {
   config(): Config {
     const file = join(this.dir, "config.json");
     const stored = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Partial<Config>) : {};
-    return { rooms: {}, trusted: {}, excluded: [], hosted: [], ...stored };
+    return { rooms: {}, trusted: {}, excluded: [], hosted: [], shared: {}, ...stored };
   }
 
   isExcluded(folder: string): boolean {
@@ -214,9 +216,9 @@ export class Store {
   }
 
   /** Owner-only on POSIX. On Windows the user profile's ACL applies. */
-  private write(name: string, value: unknown, keepExisting = false): void {
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+  write(name: string, value: unknown, keepExisting = false): void {
     const file = join(this.dir, name);
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     const temporary = `${file}.${process.pid}.tmp`;
     writeFileSync(temporary, JSON.stringify(value, null, 2), { mode: 0o600 });
     if (keepExisting) {

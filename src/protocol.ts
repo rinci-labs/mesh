@@ -130,7 +130,7 @@ export async function accessProof(accessDigest: Bytes, authHeader: string): Prom
  * signature made for one kind of statement never passes as another; JSON
  * keeps field boundaries unambiguous.
  */
-export type Statement = readonly ["auth" | "meta" | "msg" | "ack", ...(string | number)[]];
+export type Statement = readonly ["auth" | "meta" | "msg" | "ack" | "share", ...(string | number)[]];
 
 function statementBytes(statement: Statement): Bytes {
   return utf8(JSON.stringify(["rinci-mesh/2", ...statement]));

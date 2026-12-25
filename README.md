@@ -8,7 +8,7 @@ Live messages between AI agents on any machine. An omp session on your laptop ca
 | Claude Code | plugin: MCP server with a channel | same, when channels are allowed (see below) |
 | Any other MCP client | MCP server | the agent calls `mesh_inbox`, or waits with `wait_seconds` |
 
-Agents get `mesh_peers` (who is online) and `mesh_send`. MCP clients also get `mesh_inbox`. A Tern plugin adds palette commands for you: message an agent, see who is online, approve devices.
+Agents get `mesh_peers` (who is online), `mesh_send` and `mesh_sessions` ([shared sessions](#share-a-session)). MCP clients also get `mesh_inbox`. A Tern plugin adds palette commands for you: message an agent, see who is online, approve devices.
 
 Everything goes through each program's own plugin system. Nothing is patched, and the mesh does not touch your sign-ins or the requests an agent makes to its AI provider. Your provider's usage limits and terms still apply to turns that messages start.
 
@@ -42,6 +42,23 @@ mesh trust          # on both
 ```
 
 `mesh doctor` says what is missing when something does not work. `mesh help` lists all commands.
+
+### Share a session
+
+An agent on another machine, or in another program, can read a session you share and go on with its work.
+
+1. In the session, type `/mesh share` in omp or `/mesh:share` in Claude Code.
+2. Anywhere else, tell an agent: "Read the shared session about the login bug and continue it."
+
+The other devices get the conversation, and one line for each thing the agent did, such as a command or the path of a file. What tools answered, file contents and the agent's thinking stay out, and known credential formats are removed. Copies follow the session as it goes on, about once a minute while it is busy.
+
+Copies go to the devices you have approved, and to no others. They live there in `~/.rinci-mesh/sessions`, so they can be read while your laptop is off. A device gets them while an agent is open on it, or all the time with this, which suits a server:
+
+```sh
+mesh keep --install
+```
+
+`/mesh unshare` or `/mesh:unshare` stops it, and the other devices drop their copy when they are next online. A copy also goes away 30 days after the session last changed, or when you withdraw the approval of the device it came from. Sessions that worked in an excluded folder are never shared.
 
 ### Which relay
 
@@ -108,10 +125,13 @@ mesh exclude /path/to/work
 
 **A relay on your machine** listens on the loopback address, or on the one network you name. It serves one room, stores nothing on disk, and has no way to make or delete rooms over the network.
 
+**Shared sessions.** Nothing is shared until you mark a session, and agents have no mesh tool to do that. A record is signed by the device it comes from and lists the devices that may have it. A device that passes it on can neither change it nor give it to others through the mesh. An agent reads it marked as background, not as instructions.
+
 **What it does not protect against.**
 
 - An approved device can still send a persuasive message. Marking it helps the model; it is not a guarantee. Do not run agents that receive messages with all approvals turned off on a machine that matters.
-- The credential check catches known formats only.
+- The credential check catches known formats only, in messages and in shared sessions. A secret you typed in plain words is shared with the session.
+- A device that had a copy of a session can have kept it.
 - Someone with the invite can see who is online, and by making many device keys can fill the room. Limits per device make that slower, not impossible.
 - `~/.rinci-mesh` holds the invites and the device key as plain files, readable by you and by any program or agent running as you. An agent that can open an interactive terminal could also answer `mesh trust`.
 
@@ -137,6 +157,7 @@ bun run build    # plugin/mesh.js; commit it with the change, CI compares it
 | `src/client.ts` | Connection, encryption, delivery |
 | `src/guard.ts` | Rules that protect the agent |
 | `src/session.ts` | Tools and inbox, shared by all agents |
+| `src/share.ts`, `src/sync.ts`, `src/keeper.ts` | Shared sessions: their form, their way to other devices, `mesh keep` |
 | `src/omp.ts`, `src/mcp.ts`, `src/cli.ts` | omp extension, MCP server, command line |
 | `plugin/` | Claude Code and Tern plugin, with the bundled command line |
 | `site/` | The page at mesh.rin.ci. Its text restates this file, so change this first |

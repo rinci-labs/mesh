@@ -1,10 +1,13 @@
 #!/usr/bin/env bun
 import { hostname } from "node:os";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { MeshClient, type Peer } from "./client";
+import { KEEPER, MeshClient, type Peer } from "./client";
 import { cleanName, cleanText } from "./guard";
+import { installKeeper, keep } from "./keeper";
 import { serveMcp } from "./mcp";
 import { checkPrograms } from "./setup";
+import { claudeSessionFile, sharedText, Shelf, shortId } from "./share";
 import { findNetwork, openTunnel, reachable, serveRoom, type Tunnel } from "./serve";
 import { fingerprint, folderKey, newInvite, normalizeRelay, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
 
@@ -35,6 +38,13 @@ Agents
   mesh untrust FINGERPRINT        withdraw an approval
   mesh send NAME [TEXT] [--wait S]  message an agent yourself; text may come on stdin
   mesh mcp [--channel]            MCP server on stdio; --channel pushes into Claude Code
+
+Shared sessions (in an agent: /mesh share in omp, /mesh:share in Claude Code)
+  mesh share SESSION              share a session: a Claude Code session id, or a session file
+  mesh unshare SESSION            stop; also takes the id from the list
+  mesh sessions [ID] [--page N]   list them, or read one
+  mesh keep [--install]           keep copies on this machine, also with no agent open;
+                                  --install makes it a service (Linux)
 
 MESH_ROOM picks a room by label, MESH_NAME names this agent, MESH_HOME moves the config folder.`;
 
@@ -216,6 +226,9 @@ async function doctor(): Promise<boolean> {
 
 const describe = (peer: Peer) => `${peer.name}  ${peer.kind}  ${peer.folder}  ${peer.fingerprint}`;
 
+/** A Claude Code session id, or the path of a session file. */
+const sessionFile = (session: string) => (/\.jsonl$/.test(session) ? resolve(session) : claudeSessionFile(session));
+
 async function trust(): Promise<void> {
   // Approving a device lets its agents talk to yours. An agent must not be
   // able to do that by itself from its shell tool.
@@ -246,6 +259,8 @@ async function main(): Promise<void> {
       wait: { type: "string" },
       channel: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
+      install: { type: "boolean", default: false },
+      page: { type: "string" },
       /** Keeps a tab opened just for this command readable. */
       pause: { type: "boolean", default: false },
     },
@@ -313,7 +328,7 @@ async function main(): Promise<void> {
     }
     case "peers":
       return withClient(async (client) => {
-        const peers = client.peers();
+        const peers = client.peers().filter((peer) => !values.json || peer.kind !== KEEPER);
         if (values.json) {
           return console.log(JSON.stringify(peers.map((peer) => ({ ...peer, approved: client.isTrusted(peer) }))));
         }
@@ -362,6 +377,27 @@ async function main(): Promise<void> {
         else if (waitMs > 0) console.log("No reply in time.");
       });
     }
+    case "share": {
+      const shelf = new Shelf(store, await store.device());
+      return console.log(sharedText(await shelf.share(sessionFile(need(args[0], "a session")))));
+    }
+    case "unshare": {
+      const shelf = new Shelf(store, await store.device());
+      const session = need(args[0], "a session");
+      const key = /^[a-f0-9]{4,16}$/.test(session) ? shelf.find(session).key : await shelf.keyOf(sessionFile(session));
+      if (!(key in store.config().shared)) throw new Error("This device does not share that session");
+      await shelf.unshare(key);
+      return console.log(`No longer shared: ${shortId(key)}. Your other devices drop it when they are online.`);
+    }
+    case "sessions": {
+      const shelf = new Shelf(store, await store.device());
+      const page = values.page === undefined ? undefined : Number(values.page);
+      if (page !== undefined && !Number.isInteger(page)) throw new Error("--page takes a number");
+      return console.log(args[0] ? await shelf.show(args[0], page) : await shelf.list());
+    }
+    case "keep":
+      savedInvite();
+      return values.install ? console.log(installKeeper()) : keep();
     case "mcp":
       return serveMcp({ channel: values.channel });
     case undefined:

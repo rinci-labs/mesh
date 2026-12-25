@@ -24,6 +24,8 @@ bun run setup`,
   invite: "mesh invite home",
   join: `mesh join home
 mesh trust`,
+  share: "/mesh share",
+  keep: "mesh keep --install",
   doctor: "mesh doctor",
   worker: `bun run deploy:relay
 bunx wrangler secret put CREATE_KEY
@@ -231,6 +233,17 @@ mesh create main --relay https://rinci-mesh.<account>.workers.dev`,
 
         <dl class="mt-6 border-t border-line">
           <div class={row}>
+            <dt class="pixel-type text-[13px] text-dim">Share a session</dt>
+            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
+              Type this in an omp session, or <code class="font-mono text-[14px]">/mesh:share</code> in Claude Code. Agents
+              on the devices you approved can then read it and go on with the work. They get the conversation and what was
+              done, without tool output.
+              <Command code={commands.share} label="the command that shares a session" />
+              <p class="mt-5">On a server that is always on, this keeps copies while your laptop is off:</p>
+              <Command code={commands.keep} label="the command that keeps copies" />
+            </dd>
+          </div>
+          <div class:list={["border-t border-line", row]}>
             <dt class="pixel-type text-[13px] text-dim">Not working</dt>
             <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
               This checks the room, the connection and the plugins, and says what to fix.

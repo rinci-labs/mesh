@@ -8,7 +8,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { INSTRUCTIONS } from "./guard";
+import { INSTRUCTIONS, SESSIONS_TOOL } from "./guard";
 import { MAX_WAIT_SECONDS, MeshSession, NOT_JOINED, type SendArguments } from "./session";
 
 const TOOLS = [
@@ -34,6 +34,18 @@ const TOOLS = [
     },
   },
   {
+    name: "mesh_sessions",
+    description: SESSIONS_TOOL,
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        session: { type: "string", description: "Id from the list. Leave out to get the list" },
+        page: { type: "number", description: "Page of a long session. The last one if left out" },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "mesh_inbox",
     description: "Read messages from other agents that you have not answered or read here. Some may have reached you already.",
     inputSchema: {
@@ -57,7 +69,7 @@ function sendArguments(input: Record<string, unknown>): SendArguments {
 
 export async function serveMcp(options: { channel: boolean }): Promise<void> {
   const server = new Server(
-    { name: "mesh", version: "0.2.5" },
+    { name: "mesh", version: "0.3.0" },
     {
       capabilities: { tools: {}, ...(options.channel ? { experimental: { "claude/channel": {} } } : {}) },
       instructions: options.channel ? INSTRUCTIONS : `${INSTRUCTIONS} Messages are not pushed to you: check mesh_inbox.`,
@@ -94,6 +106,10 @@ export async function serveMcp(options: { channel: boolean }): Promise<void> {
       switch (request.params.name) {
         case "mesh_peers": text = session.peers(); break;
         case "mesh_send": text = await session.send(sendArguments(input), extra.signal); break;
+        case "mesh_sessions":
+          text = await session.sessions(
+            typeof input.session === "string" ? input.session : undefined, typeof input.page === "number" ? input.page : undefined);
+          break;
         case "mesh_inbox": text = session.read(input.recent === true); break;
         default: throw new Error(`Unknown tool ${request.params.name}`);
       }
