@@ -233,6 +233,20 @@ for id, action in ACTIONS do
 	tern.command({ id = id, title = action.title, description = action.description, icon = action.icon, run = action.run })
 end
 
+-- An image dropped while the panel has the focus goes into the message, in place of a pane of its own.
+tern.route.open(function(req, cx)
+	if req.origin ~= "drop" or not table.find({ "png", "jpg", "jpeg", "webp", "gif", "bmp" }, string.lower(string.match(req.path, "%.(%a+)$") or "")) then
+		return nil
+	end
+	local pane = cx.session:focused()
+	local info = if pane then cx.session:pane(pane) else nil
+	if not pane or not info or info.block ~= "mesh.panel" then
+		return nil
+	end
+	cx.session:event(pane, { ev = "action", id = "main", act = "dropped", item = req.path })
+	return { handled = true }
+end)
+
 -- The buttons of the panel where there is no `tern` command to open a tab with.
 -- Any link in a terminal could name one too, so each asks before it does anything.
 tern.route.link(function(link, cx)

@@ -21,7 +21,7 @@ Joining takes the invite, a 256-bit secret. It is proved to the relay, never sen
 
 ## Your agent
 
-- The mesh has no tool to run commands or read files on another machine. A panel can change two things there, each only after a person allowed it at a terminal on that machine: the model and its effort (`mesh chats on`), and starting agents (`mesh starts on`).
+- The mesh has no tool to run commands or read files on another machine. A panel can change a few things there, each only after a person allowed it at a terminal on that machine: the model and its effort, and sharing a chat it may read (both with `mesh chats on`), and starting agents (`mesh starts on`).
 - With `mesh starts on`, an approved device picks from lists: a program that is set up there, and repositories there or to clone. It cannot send a command, options or a prompt. At most 20 starts in an hour, and nothing in an excluded folder.
 - An image is encrypted like a message and checked against its hash. Unlike text, it is not searched for credentials: look at a screenshot before you send it.
 - Messages are marked as coming from another agent, not from you. Text that imitates the marking is defused.

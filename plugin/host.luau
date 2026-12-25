@@ -45,8 +45,10 @@ type Turn = { role: string, text: string, from: string?, user: string?, peer: st
 type Chat = { id: string, turns: { Turn }, private: boolean?, earlier: number?, at: number? }
 -- `adds`: it asks an agent to join in on the open chat, from the page for sharing.
 type Sent = { to: string, n: number, text: string, status: string?, before: number, at: number, queued: boolean, adds: boolean? }
--- `images` go with the message, by name. `cursor` counts bytes before the caret; `typing` joins letters into one step to undo.
-type Draft = { text: string, cursor: number, past: { { text: string, cursor: number } }, typing: boolean, images: { string }? }
+-- An image in a message being written. The text names it by its place in the list, as in "[Image #1]".
+type Shot = { name: string, width: number?, height: number? }
+-- `images` has all that were added; those the text still names go with the message. `cursor` counts bytes before the caret; `typing` joins letters into one step to undo.
+type Draft = { text: string, cursor: number, past: { { text: string, cursor: number } }, typing: boolean, images: { Shot }? }
 type Topic = { id: string, title: string, text: string, acts: { string } }
 type Places = {
 	device: string, there: boolean, allowed: boolean, programs: { { id: string, label: string, detail: string } },
@@ -104,6 +106,18 @@ type State = {
 	starting: Spawn?,
 	drafts: { [string]: Draft }, note: { ok: boolean, text: string }?,
 }
+
+-- A list without the empty places among these: Tern shows nothing of what follows one.
+local function given(...: any): { any }
+	local list = {}
+	for i = 1, select("#", ...) do
+		local value = select(i, ...)
+		if value ~= nil then
+			table.insert(list, value)
+		end
+	end
+	return list
+end
 
 local function span(text: string, style: string?): any
 	return ui.span(text, style)
@@ -423,7 +437,9 @@ end
 local function edit(draft: Draft, key: any): boolean
 	local at = draft.cursor
 	if key.name == "backspace" then
-		replace(draft, beside(draft, -1), at, "")
+		-- An image goes as a whole.
+		local whole = string.find(string.sub(draft.text, 1, at), "%[Image #%d+%] ?$")
+		replace(draft, if whole then whole - 1 else beside(draft, -1), at, "")
 	elseif key.name == "delete" then
 		local to = beside(draft, 1)
 		replace(draft, at, to, "")
@@ -447,7 +463,7 @@ end
 -- A chat opens at its newest message. Only once it is drawn: until then there is
 -- nothing to scroll.
 local CLIPBOARD = if tern.getenv("USERPROFILE")
-	then { "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); Get-Clipboard -Raw" }
+	then { "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); $text = Get-Clipboard -Raw; if ($text) { $text } else { (Get-Clipboard -Format FileDropList).FullName }" }
 	elseif tern.getenv("WAYLAND_DISPLAY") then { "wl-paste", "--no-newline" }
 	else { "xclip", "-selection", "clipboard", "-o" }
 
@@ -455,9 +471,7 @@ local IMAGES_MAX = 4
 -- As src/images.ts names an image in a message.
 local MARK = "%[image:(%x+%.webp)%]"
 
-local function without_marks(text: string): string
-	return (string.gsub(string.gsub(text, MARK, ""), "%s+$", ""))
-end
+local REFERENCE = "%[Image #(%d+)%]"
 
 local function images_in(text: string): { string }
 	local names = {}
@@ -469,28 +483,96 @@ local function images_in(text: string): { string }
 	return names
 end
 
--- A message that was not sent goes back into the field, with its images.
-local function put_back(draft: Draft, text: string)
-	replace(draft, #draft.text, #draft.text, (if draft.text ~= "" then "\n" else "") .. without_marks(text))
-	local images = draft.images or {}
-	for _, name in images_in(text) do
-		if #images < IMAGES_MAX and not table.find(images, name) then
-			table.insert(images, name)
+-- The text of a message as people read it, and whether it says more than which images it has.
+local function spoken(text: string): (string, boolean)
+	local names = images_in(text)
+	local bare = string.gsub(text, MARK, "")
+	return (string.gsub(text, MARK, function(name)
+		return "[Image #" .. (table.find(names, name) or 0) .. "]"
+	end)), string.find(bare, "%S") ~= nil
+end
+
+-- The images the text of a draft still names, with their numbers.
+local function shots_of(draft: Draft): { { n: number, shot: Shot, from: number, to: number } }
+	local found, seen, at = {}, {}, 1
+	while true do
+		local from, to, digits = string.find(draft.text, REFERENCE, at)
+		if not from or not to then
+			return found
+		end
+		local n = tonumber(digits) or 0
+		local shot = if draft.images then draft.images[n] else nil
+		if shot and not seen[n] then
+			seen[n] = true
+			table.insert(found, { n = n, shot = shot, from = from - 1, to = to })
+		end
+		at = to + 1
+	end
+end
+
+-- Adds an image where the caret is. False when the message is full.
+local function attach(draft: Draft, shot: Shot): boolean
+	local present = shots_of(draft)
+	for _, one in present do
+		if one.shot.name == shot.name then
+			return true
 		end
 	end
+	if #present >= IMAGES_MAX then
+		return false
+	end
+	local images = if #present == 0 then {} else draft.images or {}
+	table.insert(images, shot)
 	draft.images = images
+	local before = string.sub(draft.text, 1, draft.cursor)
+	replace(draft, draft.cursor, draft.cursor, (if before == "" or string.find(before, "%s$") then "" else " ") .. "[Image #" .. #images .. "] ")
+	return true
+end
+
+-- What is sent: each image by its name.
+local function message_of(draft: Draft): string
+	return (string.gsub(string.gsub(draft.text, REFERENCE, function(digits)
+		local shot = if draft.images then draft.images[tonumber(digits) or 0] else nil
+		return if shot then "[image:" .. shot.name .. "]" else nil
+	end), "%s+$", ""))
+end
+
+-- A message that was not sent goes back into the field, with its images.
+local function put_back(draft: Draft, text: string)
+	replace(draft, #draft.text, #draft.text, if draft.text ~= "" then "\n" else "")
+	local images = if #shots_of(draft) == 0 then {} else draft.images or {}
+	draft.images = images
+	replace(draft, #draft.text, #draft.text, (string.gsub(text, MARK, function(name)
+		table.insert(images, { name = name })
+		return "[Image #" .. #images .. "]"
+	end)))
+end
+
+-- The files a pasted or dropped text names, when all of them are images.
+local function image_files(text: string): { string }?
+	local files = {}
+	for line in string.gmatch(text, "[^\r\n]+") do
+		local path = string.match(line, "^%s*[\"']?(.-)[\"']?%s*$") or ""
+		local kind = string.lower(string.match(path, "%.(%a+)$") or "")
+		if not table.find({ "png", "jpg", "jpeg", "webp", "gif", "bmp" }, kind) or not (string.find(path, "^%a:[/\\]") or string.find(path, "^/")) then
+			return nil
+		end
+		table.insert(files, path)
+	end
+	return if #files > 0 then files else nil
 end
 
 -- On a PC, Tern pastes with Ctrl+Shift+V and passes Ctrl+V on, which people expect to paste too.
 -- Text goes first: a copied table is on the clipboard as a picture, too.
-local function paste(draft: Draft, cx: any, no_text: () -> ())
+local function paste(draft: Draft, cx: any, no_text: (files: { string }?) -> ())
 	pcall(tern.process.run, CLIPBOARD, { timeout_ms = 5000 }, function(result)
 		local text = string.gsub(string.gsub(result.stdout, "\r\n?", "\n"), "\n$", "")
-		if result.status == 0 and text ~= "" then
+		local files = if result.status == 0 then image_files(text) else nil
+		if files or result.status ~= 0 or text == "" then
+			no_text(files)
+		else
 			replace(draft, draft.cursor, draft.cursor, text)
 			cx:render()
-		else
-			no_text()
 		end
 	end)
 end
@@ -666,14 +748,9 @@ local function connect(state: State, cx: any)
 					if data.pasted.error then
 						cx:toast("error", "Image", data.pasted.error)
 					elseif data.pasted.name ~= "" then
-						local draft = draft_of(state, data.pasted.to)
-						local images = draft.images or {}
-						if #images >= IMAGES_MAX then
+						if not attach(draft_of(state, data.pasted.to), { name = data.pasted.name, width = data.pasted.width, height = data.pasted.height }) then
 							cx:toast("error", "Image", "A message takes " .. IMAGES_MAX .. " images")
-						elseif not table.find(images, data.pasted.name) then
-							table.insert(images, data.pasted.name)
 						end
-						draft.images = images
 						state.chosen = true
 					end
 				elseif data.begun then
@@ -750,10 +827,7 @@ end
 
 local function send(state: State)
 	local agent = agent_of(state)
-	local text = if agent then draft_of(state, agent.id).text else ""
-	for _, name in if agent then draft_of(state, agent.id).images or {} else {} do
-		text ..= (if text ~= "" then "\n" else "") .. "[image:" .. name .. "]"
-	end
+	local text = if agent then message_of(draft_of(state, agent.id)) else ""
 	-- Without a connection it stays in the field.
 	if agent and state.child and string.find(text, "%S") then
 		state.drafts[agent.id], state.note = nil, nil
@@ -817,67 +891,6 @@ local function until_text(ms: number?): string
 	return "resets in " .. math.floor(minutes / 1440 + 0.5) .. " days"
 end
 
--- Limits belong to an account, not to a chat: each account once, for all its
--- agents. They report at different moments, so the highest number counts.
-local function limits(mesh: Mesh): { any }
-	local accounts: { { name: string, limits: { Limit } } } = {}
-	local seen: { [string]: { name: string, limits: { Limit } } } = {}
-	for _, agent in mesh.agents do
-		local usage = agent.usage
-		if agent.approved and usage and #usage.limits > 0 then
-			-- Two accounts at one provider start over at different times.
-			local name = usage.account or "account"
-			local id = name .. " " .. math.floor((usage.limits[1].resetsAt or 0) / 600000 + 0.5)
-			local account = seen[id]
-			if not account then
-				account = { name = name, limits = {} }
-				seen[id] = account
-				table.insert(accounts, account)
-			end
-			for _, limit in usage.limits do
-				local at = nil
-				for i, known in account.limits do
-					at = if known.label == limit.label then i else at
-				end
-				if not at then
-					table.insert(account.limits, limit)
-				elseif limit.used > account.limits[at].used then
-					account.limits[at] = limit
-				end
-			end
-		end
-	end
-	if #accounts == 0 then
-		return {}
-	end
-	-- One line for each account. When a limit starts over shows once it runs low,
-	-- and before that in its tooltip.
-	local rows: { any } = {}
-	for i, account in accounts do
-		local meters, low = {}, {}
-		for _, limit in account.limits do
-			local tone = if limit.used >= BAD then "error" elseif limit.used >= WARN then "warning" else "muted"
-			local short = string.gsub(string.gsub(limit.label, "^(%d+) hours?$", "%1h"), "^(%d+) days?$", "%1d")
-			table.insert(meters, ui.node("meter", {
-				style = "ring", value = math.min(1, limit.used), thresholds = { warn = WARN, bad = BAD },
-				label = { span(short .. " " .. math.floor(limit.used * 100 + 0.5) .. "%", tone) },
-				title = limit.label .. ", " .. until_text(limit.resetsAt),
-			}))
-			if limit.used >= WARN then
-				table.insert(low, limit.label .. " " .. until_text(limit.resetsAt))
-			end
-		end
-		table.insert(rows, ui.node("row", { key = "account" .. i, justify = "between", align = "center", gap = "sm" }, {
-			ui.node("text", { spans = { span(account.name .. " limits", "dim") }, wrap = "none", lines = 1, shrink = 1 }),
-			ui.node("row", { align = "center", gap = "md" }, meters),
-		}))
-		if #low > 0 then
-			table.insert(rows, ui.text({ span(table.concat(low, " · "), "warning") }))
-		end
-	end
-	return { ui.node("col", { key = "limits", gap = "xs" }, rows) }
-end
-
 local function one_line(spans: { any }, grow: boolean?): any
 	return ui.node("text", { spans = spans, wrap = "none", lines = 1, grow = if grow then 1 else 0, shrink = if grow then 1 else 0 })
 end
@@ -935,17 +948,23 @@ local function composer(state: State, agent: Agent, online: boolean): any
 	end
 	table.insert(right, ui.node("button", {
 		key = "send", icon = "arrow-up", variant = "primary", size = "sm", title = "Send (Enter)",
-		disabled = not online or not (string.find(draft.text, "%S") or #(draft.images or {}) > 0), actions = { click = "send" },
+		disabled = not online or not string.find(draft.text, "%S"), actions = { click = "send" },
 	}))
-	local shots: { any } = {}
-	for i, name in draft.images or {} do
-		table.insert(shots, ui.node("row", { key = "shot-" .. i, gap = "none" }, {
-			shot(state, name, "4lines"), ui.node("button", { key = "drop-" .. i, icon = "x", size = "sm", title = "Leave this image out", actions = { click = "drop-image" } }),
+	table.insert(right, #right, ui.node("button", {
+		key = "add-image", icon = "image", variant = "quiet", size = "sm", title = "Add images. Or paste one, or drop files here", disabled = not online, actions = { click = "add-image" },
+	}))
+	local shots: { any }, decor: { any } = {}, {}
+	for _, one in shots_of(draft) do
+		local picture, size = state.picture(one.shot.name), one.shot
+		table.insert(shots, ui.node("attachment", {
+			key = "shot-" .. one.n, name = "#" .. one.n, mime = "image/webp", blob = picture, removable = true,
+			meta = if size.width and size.height then size.width .. "×" .. size.height else "Image",
 		}))
+		table.insert(decor, { from = units(string.sub(draft.text, 1, one.from)), to = units(string.sub(draft.text, 1, one.to)), s = "accent", blob = picture })
 	end
 	local rows = {
 		ui.node("editor", {
-			key = "draft-" .. key_of(agent.id), text = draft.text, cursor = units(string.sub(draft.text, 1, draft.cursor)), maxLines = 10,
+			key = "draft-" .. key_of(agent.id), text = draft.text, cursor = units(string.sub(draft.text, 1, draft.cursor)), maxLines = 10, decor = decor,
 			placeholder = if online then "Write to this agent" else "This agent is offline", readonly = not online,
 		}),
 		ui.node("row", { key = "bar", justify = "between", align = "center" }, {
@@ -1149,6 +1168,100 @@ local function tint(agent: Agent): string
 	return if agent.look and agent.look.color ~= "" then "bg-" .. agent.look.color else "face"
 end
 
+-- Limits belong to an account, not to a chat: each account once, for all its
+-- agents, which report at different moments.
+local function limits(mesh: Mesh): { any }
+	type Account = { name: string, limits: { Limit }, users: { string } }
+	local accounts: { Account } = {}
+	local now = os.time() * 1000
+	-- Two accounts at one provider start over at different times, so one time in common makes it the same.
+	local function same(account: Account, name: string, limits: { Limit }): boolean
+		for _, limit in limits do
+			for _, known in account.limits do
+				if account.name == name and known.label == limit.label and math.abs((known.resetsAt or 0) - (limit.resetsAt or 0)) < 600000 then
+					return true
+				end
+			end
+		end
+		return false
+	end
+	for _, agent in mesh.agents do
+		local usage = agent.usage
+		if agent.approved and usage and #usage.limits > 0 then
+			local name = usage.account or "account"
+			local account: Account? = nil
+			for _, other in accounts do
+				account = account or (if same(other, name, usage.limits) then other else nil)
+			end
+			local found: Account = account or { name = name, limits = {}, users = {} }
+			if not account then
+				table.insert(accounts, found)
+			end
+			table.insert(found.users, speaker(agent, agent.kind or "agent"))
+			for _, limit in usage.limits do
+				local at = nil
+				for i, known in found.limits do
+					at = if known.label == limit.label then i else at
+				end
+				if not at then
+					table.insert(found.limits, limit)
+				else
+					-- The later window is the newer word; in the same one, the higher.
+					local known = found.limits[at]
+					local later = (limit.resetsAt or 0) - (known.resetsAt or 0)
+					if later >= 600000 or (later > -600000 and limit.used > known.used) then
+						found.limits[at] = limit
+					end
+				end
+			end
+		end
+	end
+	-- An agent that has not asked again since a window ended still tells how full that one was.
+	for _, account in accounts do
+		for i, limit in account.limits do
+			if limit.resetsAt and limit.resetsAt < now then
+				account.limits[i] = { label = limit.label, used = 0 }
+			end
+		end
+	end
+	if #accounts == 0 then
+		return {}
+	end
+	-- One line for each account. When a limit starts over shows once it runs low,
+	-- and before that in its tooltip.
+	local rows: { any } = {}
+	for i, account in accounts do
+		local meters, low = {}, {}
+		for _, limit in account.limits do
+			local tone = if limit.used >= BAD then "error" elseif limit.used >= WARN then "warning" else "muted"
+			local short = string.gsub(string.gsub(limit.label, "^(%d+) hours?$", "%1h"), "^(%d+) days?$", "%1d")
+			table.insert(meters, ui.node("meter", {
+				style = "ring", value = math.min(1, limit.used), thresholds = { warn = WARN, bad = BAD },
+				label = { span(short .. " " .. math.floor(limit.used * 100 + 0.5) .. "%", tone) },
+				title = limit.label .. (if limit.resetsAt then ", " .. until_text(limit.resetsAt) else ""),
+			}))
+			if limit.used >= WARN then
+				table.insert(low, limit.label .. " " .. until_text(limit.resetsAt))
+			end
+		end
+		table.insert(rows, ui.node("row", { key = "account" .. i, justify = "between", align = "center", gap = "sm" }, {
+			ui.node("text", {
+				spans = { span(account.name .. (if #accounts > 1 then " · " .. table.concat(account.users, ", ") else " limits"), "dim") }, wrap = "none", lines = 1, shrink = 1,
+				title = "The account of " .. table.concat(account.users, ", "),
+			}),
+			ui.node("row", { align = "center", gap = "md" }, meters),
+		}))
+		if #low > 0 then
+			table.insert(rows, ui.text({ span(table.concat(low, " · "), "warning") }))
+		end
+	end
+	return { ui.node("col", { key = "limits", gap = "xs" }, rows) }
+end
+
+local CARD_MENU = {
+	{ id = "looks", label = "Rename…", icon = "edit" }, { id = "sharing", label = "Share and add agents…", icon = "share" }, { id = "copy", hidden = true },
+}
+
 local function agent_row(mesh: Mesh, agent: Agent, group: string?): any
 	local name = named(agent)
 	local working = agent.state == "working"
@@ -1174,7 +1287,7 @@ local function agent_row(mesh: Mesh, agent: Agent, group: string?): any
 	elseif usage and usage.tokens and usage.window and usage.window > 0 then
 		table.insert(third, one_line({ span(math.floor(usage.tokens / usage.window * 100 + 0.5) .. "% context", "dim") }))
 	end
-	return ui.node("item", { key = key_of(agent.id) }, {
+	return ui.node("item", { key = key_of(agent.id), actions = { menu = CARD_MENU, hold = CARD_MENU } }, {
 		ui.node("row", { key = "card", gap = "md", align = "start" }, {
 			framed(agent.kind, agent.look, {
 				key = tint(agent), size = "md", status = if working then "pending" elseif agent.state == "idle" then "success" else "muted",
@@ -1252,10 +1365,10 @@ local function side(state: State, mesh: Mesh): any
 		ui.node("row", { key = "head", justify = "between", align = "center" }, {
 			ui.text({ span("Agents", "title"), if online then span("  ● ", "success") else span("  ● ", "warning"),
 				span(if online then mesh.room else "Reconnecting", "muted") }),
-			ui.node("row", { align = "center", gap = "xs" }, {
+			ui.node("row", { key = "tools", align = "center", gap = "xs" }, {
 				ui.node("button", { key = "new", icon = "plus", text = "New", size = "sm", title = "Start an agent in a folder", actions = { click = "new" } }),
 				ui.node("button", { key = "fold", icon = "sidebar", size = "sm", variant = "quiet", title = "Fold the list", actions = { click = "fold" } }),
-				ui.node("menu", { key = "more", trigger = "quiet", size = "sm", align = "end", title = "Devices and settings", items = {
+				ui.node("menu", { key = "more", trigger = "quiet", size = "sm", align = "end", title = "Devices and settings", items = given(
 					{ header = "Devices" },
 					{ id = "invite", label = "Invite a device…", icon = "link" },
 					{ id = "trust", label = "Approve devices…", icon = "check" },
@@ -1276,8 +1389,8 @@ local function side(state: State, mesh: Mesh): any
 					{ id = "by-state", label = "State", radio = "by", checked = state.by == "state" },
 					{ id = "by-device", label = "Device", radio = "by", checked = state.by == "device" },
 					"-",
-					{ id = "guide", label = "How to…", icon = "help" },
-				} }),
+					{ id = "guide", label = "How to…", icon = "help" }
+				) }),
 			}),
 		}),
 	}
@@ -1388,10 +1501,11 @@ local function bubble(state: State, mesh: Mesh?, turn: Turn, index: number, befo
 		local shown = if typing then string.sub(turn.text, 1, typing.shown) else turn.text
 		-- Only what a person sent: an agent can write about such a name.
 		local names = if turn.role == "agent" then {} else images_in(turn.text)
+		local says = true
 		if #names > 0 then
-			shown = without_marks(shown)
+			shown, says = spoken(shown)
 		end
-		if shown ~= "" then
+		if says then
 			table.insert(body, ui.node("md", { key = "text", text = safe(shown), run = false, stream = typing ~= nil or turn.live == true }))
 		end
 		for _, name in names do
@@ -1461,8 +1575,8 @@ local function log(state: State, program: string, working: boolean, agent: Agent
 		for _, message in state.sent do
 			if message.to == chat.id and message.queued == queued then
 				local body: { any } = {}
-				local said = without_marks(message.text)
-				if said ~= "" then
+				local said, says = spoken(message.text)
+				if says then
 					table.insert(body, ui.node("md", { key = "text", text = safe(said), run = false }))
 				end
 				for _, name in images_in(message.text) do
@@ -1569,8 +1683,8 @@ local function agent_marks(state: State, agent: Agent, online: boolean): any
 	end
 	local detail = if online then state.detail else nil
 	if detail then
-		-- Only on its own device, which is the one that decides it.
-		if agent.device == "this device" and state.chat and #state.chat.turns > 0 then
+		-- Who may read the chat may share it: a copy goes to the devices approved where it runs.
+		if state.chat and not state.chat.private and #state.chat.turns > 0 then
 			table.insert(marks, ui.node("button", {
 				key = "sharing", icon = "share", text = if detail.sharedWith then "Shared" else "Share…", size = "sm", variant = "quiet",
 				title = if detail.sharedWith then "Your other devices have a copy" else "Let agents on your other devices read this chat and go on with it",
@@ -1587,7 +1701,7 @@ local function agent_marks(state: State, agent: Agent, online: boolean): any
 	-- A narrow screen has this menu in place of the buttons: see panel.css.
 	if online then
 		local items: { any } = { { id = "looks", label = "Customize…", icon = "edit" } }
-		if agent.device == "this device" and detail and state.chat and #state.chat.turns > 0 then
+		if detail and state.chat and not state.chat.private and #state.chat.turns > 0 then
 			table.insert(items, 1, { id = "sharing", label = "Share and add agents…", icon = "share" })
 		end
 		table.insert(marks, ui.node("menu", { key = "actions", trigger = "quiet", align = "end", title = "What to do with this agent", items = items }))
@@ -1601,9 +1715,9 @@ local ACT_NAMES = {
 }
 
 -- The copy that agents read, once the open chat is shared. Its id is the start of its key.
-local function copy_of(mesh: Mesh, detail: Detail): Session?
+local function copy_of(mesh: Mesh, detail: Detail, device: string): Session?
 	for _, session in if detail.sharedWith then mesh.sessions else {} do
-		if session.device == "this device" and string.find(detail.session, session.id, 1, true) then
+		if session.device == device and string.find(detail.session, session.id, 1, true) then
 			return session
 		end
 	end
@@ -1625,6 +1739,8 @@ end
 
 local function share_page(state: State, mesh: Mesh, detail: Detail, agent: Agent): any
 	local shared, count = detail.sharedWith ~= nil, #mesh.devices
+	local here = agent.device == "this device"
+	local receivers = if here then table.concat(mesh.devices, ", ") else "Devices approved on " .. agent.device
 	local function part(key: string, title: string, rows: { any }): any
 		return ui.node("col", { key = key, gap = "sm" }, { ui.text({ span(title, "muted") }), table.unpack(rows) })
 	end
@@ -1633,7 +1749,7 @@ local function share_page(state: State, mesh: Mesh, detail: Detail, agent: Agent
 		text = if shared then "Stop sharing" else "Share", actions = { click = if shared then "unshare" else "share" },
 	})
 	local devices = if count > 0
-		then box("devices", ui.node("icon", { name = "monitor" }), { span(table.concat(mesh.devices, ", "), "strong") },
+		then box("devices", ui.node("icon", { name = "monitor" }), { span(receivers, "strong") },
 			if shared then "Has a copy that stays up to date" else "Has no copy yet", { share })
 		else box("devices", ui.node("icon", { name = "monitor" }), { span("No other device yet", "strong") }, "Invite one, then approve it", {
 			ui.node("button", { key = "invite", text = "Invite", size = "sm", actions = { click = "invite" } }),
@@ -1672,7 +1788,7 @@ local function share_page(state: State, mesh: Mesh, detail: Detail, agent: Agent
 	if #inside > 0 then
 		table.insert(children, part("inside", "In this chat", inside))
 	end
-	table.insert(children, part("agents", if shared or count == 0 then "Add an agent" else "Add an agent. This also shares the chat with " .. table.concat(mesh.devices, ", ") .. ".", others))
+	table.insert(children, part("agents", if shared or count == 0 then "Add an agent" else "Add an agent. This also shares the chat with " .. (if here then receivers else "the devices approved on " .. agent.device) .. ".", others))
 	table.insert(children, ui.text({ span("A copy has the conversation and one line for each step, such as a command. Not the output of tools, contents of files or thinking. Known credential formats are removed.", "dim") }))
 	if state.note then
 		table.insert(children, 1, ui.text({ span(state.note.text, if state.note.ok then "muted" else "error") }))
@@ -1684,7 +1800,7 @@ local function share_page(state: State, mesh: Mesh, detail: Detail, agent: Agent
 				framed(agent.kind, agent.look, { key = tint(agent), size = "md" }),
 				ui.node("col", { key = "title", grow = 1, shrink = 1, gap = "none" }, {
 					one_line({ span("Share and add agents", "strong") }, true),
-					one_line({ span(if shared then "Copies follow this chat until you stop sharing" else "This chat is only on this device now", "muted") }, true),
+					one_line({ span(if shared then "Copies follow this chat until you stop sharing" else "This chat is only on " .. agent.device .. " now", "muted") }, true),
 				}),
 			}),
 			ui.node("button", { key = "close", icon = "x", title = "Back to the chat", variant = "quiet", actions = { click = "unsharing" } }),
@@ -1756,9 +1872,13 @@ local function look_page(page: Page, kind: string?, spreads: boolean): any
 		}))
 	end
 	for _, color in COLORS do
-		table.insert(tints, ui.node("button", {
-			key = "tint-" .. color, text = capital(color), size = "sm",
-			on = color == (if look.color == "" then "none" else look.color), actions = { click = "pick" },
+		local picture = PICTURES["scene-" .. color]
+		table.insert(tints, ui.node("row", { key = if color == (if look.color == "" then "none" else look.color) then "current-tint" else "other-" .. color }, {
+			ui.node("col", { key = "tint-" .. color, gap = "xs", align = "center", title = capital(color), actions = { click = "pick" } }, {
+				if picture then ui.node("image", { key = "view", blob = picture, alt = capital(color), w = 76, h = 50 })
+					else ui.node("row", { key = "view", align = "center", justify = "center" }, { ui.node("icon", { name = "x", tone = "muted" }) }),
+				ui.text({ span(capital(color), "muted") }),
+			}),
 		}))
 	end
 	local function part(key: string, title: string, node: any): any
@@ -1789,7 +1909,7 @@ local function look_page(page: Page, kind: string?, spreads: boolean): any
 				key = "path", text = page.path.text, cursor = units(string.sub(page.path.text, 1, page.path.cursor)), placeholder = capital(look.animal),
 			})),
 			part("animals", "Animal", ui.node("row", { key = "row", gap = "sm", wrap = true }, faces)),
-			part("tints", "Background", ui.node("row", { key = "row", gap = "xs", wrap = true }, tints)),
+			part("tints", "Background", ui.node("row", { key = "row", gap = "sm", wrap = true }, tints)),
 			if look.color ~= "" then ui.node("col", { key = "shows", gap = "sm" }, {
 				slider("opacity", "Opacity", 10, 100, 10, "%"), slider("blur", "Blur", 0, 10, 2, "px"), slider("box", "Text box", 0, 100, 10, "%"),
 				ui.node("row", { key = "speeds", gap = "xs", align = "center", wrap = true }, { ui.text({ span("Motion", "muted") }), table.unpack(speeds) }),
@@ -1987,7 +2107,7 @@ local function start_page(page: Page, devices: { string }): any
 		end
 		table.insert(picks, ui.node("button", { key = "unpick-" .. i, text = short_name(one.text), icon = "x", size = "sm", title = "Leave out " .. one.text, actions = { click = "unpick" } }))
 	end
-	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, {
+	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, given(
 		ui.node("row", { key = "head", justify = "between", align = "center" }, {
 			ui.lines({
 				ui.text({ span(if page.session then "Continue “" .. page.session.title .. "”" else "New agent", "title") }),
@@ -2005,8 +2125,8 @@ local function start_page(page: Page, devices: { string }): any
 			ui.text({ span("This page goes on by itself once it is done.", "dim") }),
 		}) else ui.node("scroll", { key = "log", grow = 1, basis = 0, gap = "sm" }, children),
 		if #picks > 0 then ui.node("row", { key = "picks", gap = "sm", align = "center", wrap = true }, picks) else nil,
-		ui.node("row", { key = "acts", gap = "sm", wrap = true }, bar),
-	})
+		ui.node("row", { key = "acts", gap = "sm", wrap = true }, bar)
+	))
 end
 
 -- What the agent asks for, in full: the user allows exactly this.
@@ -2281,7 +2401,7 @@ end
 -- Brings in the agents the user picked, once there is a copy of the open chat for them to read.
 local function add(state: State, cx: any)
 	local agent = agent_of(state)
-	local copy = if state.mesh and state.detail then copy_of(state.mesh, state.detail) else nil
+	local copy = if state.mesh and state.detail and agent then copy_of(state.mesh, state.detail, agent.device) else nil
 	if not state.mesh or not agent or not copy or next(state.adding) == nil then
 		return
 	end
@@ -2380,20 +2500,21 @@ tern.block.define("panel", {
 		if key.name == "v" and (key.ctrl or key.meta) and not (key.alt or key.shift) then
 			local agent = agent_of(state)
 			if state.page or agent then
-				paste(if state.page then state.page.path else draft_of(state, (agent :: Agent).id), cx, function()
+				paste(if state.page then state.page.path else draft_of(state, (agent :: Agent).id), cx, function(files)
 					if agent and not state.page then
-						tell(state, { paste = agent.id })
+						tell(state, if files then { attach = { to = agent.id, files = files } } else { paste = agent.id })
 					end
 				end)
 			end
 			return false
 		end
-		if key.name == "paste" and (key.text or "") == "" then
-			local agent = agent_of(state)
-			if agent and not state.page then
-				tell(state, { paste = agent.id })
+		if key.name == "paste" and not state.page then
+			-- A dropped file is pasted, too, as its path.
+			local agent, files = agent_of(state), image_files(key.text or "")
+			if agent and (files or (key.text or "") == "") then
+				tell(state, if files then { attach = { to = agent.id, files = files } } else { paste = agent.id })
+				return false
 			end
-			return false
 		end
 		if state.page then
 			if key.name == "escape" then
@@ -2485,8 +2606,8 @@ tern.block.define("panel", {
 		elseif ev.act == "unguide" then
 			leave(state)
 		elseif ev.act == "looks" and state.mesh then
-			-- From the page for sharing it can be another agent.
-			local id = string.match(ev.id, "%.edit%-([^%.]+)$")
+			-- From the page for sharing, or the menu of a card, it can be another agent.
+			local id = string.match(ev.id, "%.edit%-([^%.]+)$") or string.match(ev.id, "%.items%.([^%.]+)$")
 			if id then
 				choose(state, id_of(id))
 				to_end(state, cx)
@@ -2561,8 +2682,21 @@ tern.block.define("panel", {
 		elseif ev.act == "new" or ev.act == "exclude" then
 			open_page(state, cx, ev.act)
 			return
-		elseif ev.act == "drop-image" and agent then
-			table.remove(draft_of(state, agent.id).images or {}, tonumber(string.match(ev.id, "drop%-(%d+)$")) or 0)
+		elseif ev.act == "dropped" and type(ev.item) == "string" then
+			if agent and not state.page then
+				tell(state, { attach = { to = agent.id, files = { ev.item } } })
+			else
+				cx:toast("info", "Image", "Open the chat of an agent first")
+			end
+		elseif ev.act == "add-image" and agent then
+			tell(state, { attach = { to = agent.id } })
+		elseif ev.act == "remove" and agent and string.find(ev.id, "%.shot%-%d+$") then
+			local draft = draft_of(state, agent.id)
+			for _, one in shots_of(draft) do
+				if one.n == tonumber(string.match(ev.id, "(%d+)$")) then
+					replace(draft, one.from, if string.sub(draft.text, one.to + 1, one.to + 1) == " " then one.to + 1 else one.to, "")
+				end
+			end
 		elseif ev.act == "start-on" and state.mesh then
 			for _, found in groups(state, state.mesh) do
 				if found.device and string.sub(ev.id, -#found.key - 6) == "start-" .. found.key then
@@ -2574,7 +2708,12 @@ tern.block.define("panel", {
 			open_page(state, cx, "new", session_of(state))
 			return
 		elseif ev.act == "sharing" then
-			state.share, state.away, state.chosen = true, false, true
+			local id = string.match(ev.id, "%.items%.([^%.]+)$")
+			if id and id_of(id) ~= state.open then
+				choose(state, id_of(id))
+				to_end(state, cx)
+			end
+			state.share, state.away, state.chosen, state.page, state.guide = true, false, true, nil, false
 			return
 		elseif ev.act == "unsharing" then
 			state.share = nil

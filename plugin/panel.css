@@ -86,6 +86,17 @@
 	}
 }
 
+/* Three corner sizes in all: controls, cards, and what floats or fills the pane. */
+[data-surface^='plugin.mesh.'] .sf-split :is(.sf-button, .sf-select, .sf-input, .sf-menu, .sf-menu > button) {
+	border-radius: var(--r-ctl);
+}
+[data-surface^='plugin.mesh.'] .sf-split .sf-attachment {
+	border-radius: var(--r-card);
+}
+[data-surface^='plugin.mesh.'] .sf-split .sf-message[data-side='end'] > .sf-msg-body {
+	border-radius: var(--r-panel) !important;
+}
+
 /* A phone: larger text, and buttons a finger can hit. */
 @media (max-width: 720px) {
 	[data-surface^='plugin.mesh.'] .sf-split {
@@ -99,6 +110,28 @@
 	}
 	[data-surface^='plugin.mesh.'] .sf-button.only-ic {
 		min-width: 34px;
+	}
+	[data-surface^='plugin.mesh.'] [data-id$='.side.head.tools'] {
+		gap: 10px;
+	}
+	[data-surface^='plugin.mesh.'] [data-id$='.side.head.tools.new'] {
+		padding-inline: 14px;
+		border-radius: var(--r-ctl) !important;
+		background: var(--fill-2) !important;
+	}
+	[data-surface^='plugin.mesh.'] [data-id$='.side.head.tools.more'],
+	[data-surface^='plugin.mesh.'] [data-id$='.side.head.tools.more'] > :is(button, .sf-button) {
+		min-width: 38px;
+		min-height: 34px;
+		justify-content: center;
+		border-radius: var(--r-ctl) !important;
+		background: transparent;
+	}
+	[data-surface^='plugin.mesh.'] [data-id$='.side.head.tools.more'] {
+		background: var(--fill-2);
+	}
+	[data-surface^='plugin.mesh.'] [data-id$='.composer'] [data-id$='.bar.right'] {
+		gap: 10px;
 	}
 }
 
@@ -130,28 +163,47 @@
 }
 
 /* The background the user gave an agent. The key of its face names it, and colors
-   its card, its chat, and the button that picks it. */
-[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-ocean']), [data-id$='.tint-ocean']) { --look: #2b8fe0; }
-[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-forest']), [data-id$='.tint-forest']) { --look: #35a35a; }
-[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-sunset']), [data-id$='.tint-sunset']) { --look: #f0703a; }
-[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-berry']), [data-id$='.tint-berry']) { --look: #d6409f; }
-[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-sand']), [data-id$='.tint-sand']) { --look: #d2a03c; }
-[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child, .sf-button):is(:has([data-id$='.bg-night']), [data-id$='.tint-night']) { --look: #6550d8; }
-[data-surface^='plugin.mesh.'] .sf-button[data-id$='.tint-none'] { --look: transparent; }
+   its card and its chat. */
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child):has([data-id$='.bg-ocean']) { --look: #2b8fe0; }
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child):has([data-id$='.bg-forest']) { --look: #35a35a; }
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child):has([data-id$='.bg-sunset']) { --look: #f0703a; }
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child):has([data-id$='.bg-berry']) { --look: #d6409f; }
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child):has([data-id$='.bg-sand']) { --look: #d2a03c; }
+[data-surface^='plugin.mesh.'] :is(.sf-item, .sf-split-pane:last-child):has([data-id$='.bg-night']) { --look: #6550d8; }
 [data-surface^='plugin.mesh.'] .sf-split-pane:last-child:has([data-id*='.bg-']) {
-	border-radius: 14px;
+	border-radius: var(--r-panel);
 	background: linear-gradient(to bottom, color-mix(in srgb, var(--look) 24%, transparent), color-mix(in srgb, var(--look) 7%, transparent)) !important;
 }
 [data-surface^='plugin.mesh.'] .sf-item:has([data-id*='.bg-']) {
 	background: linear-gradient(to right, color-mix(in srgb, var(--look) 26%, transparent), color-mix(in srgb, var(--look) 8%, transparent)) !important;
 }
-[data-surface^='plugin.mesh.'] .sf-button[data-id*='.tint-']::before {
-	content: '';
-	width: 14px;
-	height: 14px;
-	border-radius: 50%;
-	background: var(--look, transparent);
-	box-shadow: inset 0 0 0 1px var(--l3);
+/* The landscapes to pick from. */
+[data-surface^='plugin.mesh.'] [data-id*='.tint-'] {
+	cursor: pointer;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.tint-'][data-id$='.view'] {
+	flex: none;
+	width: 76px !important;
+	height: 50px !important;
+	border-radius: var(--r-ctl);
+	overflow: hidden;
+	object-fit: cover;
+	pointer-events: none;
+	background: var(--fill-1);
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+[data-surface^='plugin.mesh.'] [data-id$='.current-tint'] [data-id$='.view'] {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+/* One column of names for the settings below them. */
+[data-surface^='plugin.mesh.'] [data-id$='.shows'] .sf-slider-label,
+[data-surface^='plugin.mesh.'] [data-id$='.shows.speeds'] > .sf-text:first-child {
+	flex: none;
+	width: 76px;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.chat.log.name.path'] {
+	font-family: var(--font-ui);
 }
 
 [data-surface^='plugin.mesh.'] [data-id$='.chat']:has([data-id*='.scene-']):has([data-id$='.head.close']) > [data-id$='.log'] > .sf-scroll-view {
@@ -178,14 +230,14 @@
 	max-width: 860px;
 	margin-inline: auto;
 	padding: 14px 16px;
-	border-radius: 18px;
+	border-radius: var(--r-panel);
 	background: color-mix(in srgb, var(--bg-5) 90%, transparent);
 	backdrop-filter: blur(18px);
 	box-shadow: inset 0 0 0 1px var(--l2), 0 4px 12px rgb(0 0 0 / 0.14);
 	animation: mesh-ask 0.24s ease-out;
 }
 [data-surface^='plugin.mesh.'] [data-id$='.chat.spawn.task'] {
-	border-radius: 10px;
+	border-radius: var(--r-ctl);
 	background: var(--fill-2);
 }
 [data-surface^='plugin.mesh.'] [data-id$='.chat.spawn.task'] > .sf-scroll-view {
@@ -213,7 +265,7 @@
 	flex: 0 1 auto !important;
 	padding: 0 !important;
 	overflow: hidden;
-	border-radius: 18px;
+	border-radius: var(--r-panel);
 	background: color-mix(in srgb, var(--bg-3) 78%, transparent);
 	backdrop-filter: blur(14px);
 	box-shadow: inset 0 0 0 1px var(--l2);
@@ -227,7 +279,7 @@
 	height: 100% !important;
 	max-height: none !important;
 	margin: 0 !important;
-	border-radius: 14px;
+	border-radius: var(--r-panel);
 	overflow: hidden;
 	pointer-events: none;
 }
@@ -258,7 +310,7 @@
 [data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x100-']) { --box: 100%; }
 [data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-']):not(:has([data-id*='-x0-'])) .sf-message[data-side='start'] > .sf-msg-body {
 	padding: 10px 14px;
-	border-radius: 4px 16px 16px 16px;
+	border-radius: var(--r-panel);
 	background: color-mix(in srgb, var(--bg-3) var(--box), transparent);
 }
 [data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id$='-slow'] { --pace: 2; }
@@ -353,17 +405,13 @@
 	gap: 2px;
 	box-shadow: none;
 }
-[data-surface^='plugin.mesh.'] [data-id*='.log.sg-'] .sf-section-head {
-	padding-block: 6px;
-	border-radius: 8px;
-}
 [data-surface^='plugin.mesh.'] .sf-row:is([data-id*='.choice-'], [data-id*='.chosen-']) {
 	flex: none;
 	align-self: stretch;
 	width: 100%;
 	box-sizing: border-box;
 	padding: 7px 12px;
-	border-radius: 10px;
+	border-radius: var(--r-ctl);
 	cursor: pointer;
 	transition: background 0.12s ease-out;
 }
@@ -535,7 +583,7 @@
 	z-index: 1;
 	margin-bottom: 6px;
 	padding: 12px 10px 8px 16px;
-	border-radius: 18px;
+	border-radius: var(--r-panel);
 	background: color-mix(in srgb, var(--bg-5) 82%, transparent);
 	backdrop-filter: blur(18px);
 	box-shadow: inset 0 0 0 1px var(--l2), 0 1px 3px rgb(0 0 0 / 0.1), 0 4px 12px rgb(0 0 0 / 0.14);
@@ -554,7 +602,7 @@
 	transform: translateY(-96px);
 }
 [data-surface^='plugin.mesh.'] [data-id$='.composer'] [data-id$='.send'] {
-	border-radius: 999px;
+	border-radius: 999px !important;
 }
 [data-surface^='plugin.mesh.'] [data-id$='.composer'] :is([data-id$='.bar.left'], [data-id$='.bar.left'] > *) {
 	min-width: 0;
@@ -572,10 +620,6 @@
 [data-surface^='plugin.mesh.'] [data-id$='.composer.shots'] {
 	margin-bottom: 10px;
 }
-[data-surface^='plugin.mesh.'] [data-id*='.composer.shots.'][data-id*='.drop-'] {
-	align-self: flex-start;
-	margin-left: 2px;
-}
 
 /* The menu of the model lines up with the text above it. */
 [data-surface^='plugin.mesh.'] [data-id$='.composer'] [data-id$='.bar'] {
@@ -592,13 +636,26 @@
 	margin-inline: auto;
 }
 
-/* The button of a device sits at the end of its heading. */
+/* The heading of a group. The button of a device sits at its end, inside the shade it gets under the pointer. */
+[data-surface^='plugin.mesh.'] .sf-split .sf-section-head {
+	box-sizing: border-box;
+	width: auto !important;
+	min-height: 32px;
+	/* Tern lets it stick out, where the list cuts it off. */
+	margin: 0 0 4px !important;
+	padding: 3px 4px 3px 6px;
+	border-radius: var(--r-ctl);
+}
 [data-surface^='plugin.mesh.'] [data-id$='.side.list'] .sf-section-head > .sf-head {
 	flex: 1;
 	min-width: 0;
 }
 [data-surface^='plugin.mesh.'] [data-id*='.side.list.'][data-id*='.start-'] {
 	margin-left: auto;
+	background: transparent;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.side.list.'][data-id*='.start-']:hover {
+	background: var(--fill-3);
 }
 
 /* A group of agents: its cards take the whole width, without the rule beside them. */
@@ -609,4 +666,12 @@
 }
 [data-surface^='plugin.mesh.'] [data-id$='.composer'] .sf-ed-scroll {
 	scrollbar-width: none;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.composer.shots'] > .sf-attachment {
+	flex: none;
+	width: auto;
+}
+[data-surface^='plugin.mesh.'] .sf-row[data-id*='.tint-'][data-id$='.view'] {
+	justify-content: center;
+	box-sizing: border-box;
 }

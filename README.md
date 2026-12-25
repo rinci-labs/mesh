@@ -62,7 +62,7 @@ mesh keep --install
 
 ### Watch your agents
 
-In Tern, open the command palette and choose **Agents panel**. On the left each agent on all your devices has a card, grouped by repository, folder, state or device, those at work first: what it is on, what it does right now, how many of its tasks are done, its repository, branch, folder, device and model, and how full its context is. Below them are the sessions you shared. On the right is the chat of the one you picked, as it goes on, also while an answer is being written. Type to write to it: Enter sends, Shift+Enter makes a new line, Ctrl+V adds an image from the clipboard, and the arrow keys in an empty field go to the next agent.
+In Tern, open the command palette and choose **Agents panel**. On the left each agent on all your devices has a card, grouped by repository, folder, state or device, those at work first: what it is on, what it does right now, how many of its tasks are done, its repository, branch, folder, device and model, and how full its context is. Below them are the sessions you shared. On the right is the chat of the one you picked, as it goes on, also while an answer is being written. Type to write to it: Enter sends, Shift+Enter makes a new line, Ctrl+V, a dropped file or the picture button adds an image, and the arrow keys in an empty field go to the next agent.
 
 **New** starts omp or Claude Code with one or more repositories, here or [on another device](https://mesh.rin.ci/docs/devices/#start-agents-there) after `mesh starts on` there. It clones what is missing, and offers the omp profiles that have the mesh. The **…** menu has the rest: devices, rooms, folders to keep out, *Connect programs* and *How to…*. What shows a secret or needs your approval opens in a tab of its own, so that an agent cannot do it by itself.
 
@@ -82,7 +82,7 @@ On the device where the agents run, all of this is always there. To read chats a
 mesh chats on
 ```
 
-It opens them to all devices approved there, so leave it off if one of those is not yours. Without it you still see the title, repository, branch, state, usage and limits of each agent there, and can write to it. Sharing a session is only possible on its own device. A message from the panel reaches the agent with your name, marked as written in a panel. Like any mesh message it gives no permissions.
+It opens them to all devices approved there, so leave it off if one of those is not yours. Without it you still see the title, repository, branch, state, usage and limits of each agent there, and can write to it. It also allows sharing a session from your other devices, with the devices approved there. A message from the panel reaches the agent with your name, marked as written in a panel. Like any mesh message it gives no permissions.
 
 An agent tells its state, the title of its session, its repository and branch, its usage and its chat only while a panel asks. Known credential formats are removed, and what tools answered is not sent. A session that worked in an excluded folder shows no chat, tasks or commands elsewhere; for that, omp sessions carry a small note of the folders they worked in. Other MCP clients show as online, and you can write to them. MCP has no way to show their chat. For a panel of your own, `mesh watch` prints the same as JSON lines.
 

@@ -4,7 +4,7 @@
  * message. The name is the hash of the file, so a damaged one does not get in.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Peer } from "./client";
 import { LIMITS } from "./protocol";
 
@@ -13,6 +13,8 @@ const MARK = /\[image:([a-f0-9]{32}\.webp)\]/g;
 /** What models read at full detail. More pixels only cost more. */
 const SIDE_MAX = 1568;
 const BYTES_MAX = 600 * 1024;
+/** Of a file before it is made smaller. */
+const SOURCE_MAX = 60 * 1024 * 1024;
 export const IMAGES_MAX = 4;
 /** Base64, so that a sealed part fits a frame of the relay. */
 const PART = 42_000;
@@ -26,8 +28,11 @@ const BURST = LIMITS.sendBurst - 12;
 
 /** The images a message names, each once. */
 export const imagesIn = (text: string): string[] => [...new Set(Array.from(text.matchAll(MARK), ([, name]) => name!))].slice(0, IMAGES_MAX);
-/** The text for a person, without names of files. */
-export const withoutNames = (text: string): string => text.replace(MARK, "[image]");
+/** The text for a person: "#1" in place of the name of a file. */
+export function withoutNames(text: string): string {
+  const names = imagesIn(text);
+  return text.replace(MARK, (_, name: string) => `[Image #${names.indexOf(name) + 1}]`);
+}
 
 const nameOf = (bytes: Uint8Array) => `${new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 32)}.webp`;
 const isWebp = (bytes: Buffer) => bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP";
@@ -48,6 +53,39 @@ export async function clipboardImage(): Promise<Uint8Array | null> {
   if (!Bun.which(command[0]!)) return null;
   const { exitCode, stdout } = Bun.spawnSync(command, { stdout: "pipe", stderr: "ignore", timeout: 5_000 });
   return exitCode === 0 && stdout.length > 0 ? shrink(() => new Bun.Image(stdout)) : null;
+}
+
+/** Images in files the user picked, dropped or pasted the path of. */
+export async function fileImage(file: string): Promise<Uint8Array> {
+  const stat = statSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile()) throw new Error(`There is no such file on the device this panel runs on: ${file}`);
+  if (stat.size > SOURCE_MAX) throw new Error("That file is too large");
+  const bytes = readFileSync(file);
+  return shrink(() => new Bun.Image(bytes)).catch(() => {
+    throw new Error(`Not an image that can be sent: ${basename(file)}`);
+  });
+}
+
+const WINDOWS_PICKER = `
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+$pick = New-Object System.Windows.Forms.OpenFileDialog
+$pick.Title = 'Images for the agent'
+$pick.Filter = 'Images|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp|All files|*.*'
+$pick.Multiselect = $true
+$top = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
+if ($pick.ShowDialog($top) -eq 'OK') { $pick.FileNames }`;
+
+/** Opens the system's window for files. Empty when the user closed it. */
+export async function pickFiles(): Promise<string[]> {
+  const command = process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-STA", "-Command", WINDOWS_PICKER]
+    : process.platform === "darwin" ? ["osascript", "-e", 'set picked to choose file of type {"public.image"} with multiple selections allowed',
+      "-e", 'set out to ""', "-e", "repeat with one in picked", "-e", "set out to out & POSIX path of one & linefeed", "-e", "end repeat", "-e", "return out"]
+      : (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) && Bun.which("zenity") ? ["zenity", "--file-selection", "--multiple", "--separator=\n"]
+        : null;
+  if (!command) throw new Error("This panel runs on a device without a window to pick files in. Paste the path of an image there, or send it from a panel on your computer.");
+  const child = Bun.spawn(command, { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  return (await child.stdout.text()).split(/\r?\n/).filter((line) => line.trim());
 }
 
 export class Images {

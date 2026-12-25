@@ -345,14 +345,15 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   read(theirs);
   await until(() => chats(mine).length === 1, 10_000);
   expect(chats(mine)[0]).toEqual({ id: agent.client.id, private: true, turns: [] });
-  // Nor can anyone switch its model before that.
+  // Nor can anyone share it or switch its model before that.
   const key = await agent.shelf.keyOf(file);
   const set = (panel: typeof mine, change: object) => panel.child.stdin.write(JSON.stringify({ set: { to: agent.client.id, session: key, ...change } }) + "\n");
   const answers = (panel: typeof mine) => panel.seen.filter((line) => line.changed).map((line) => line.changed);
-  set(mine, { model: "p/m" });
+  set(mine, { share: true });
   set(theirs, { model: "p/m" });
   await until(() => answers(mine).length === 1);
   expect(answers(mine)[0].text).toContain("mesh chats on");
+  expect(laptop.store.config().shared).toEqual({});
   expect(mine.seen.some((line) => line.detail)).toBe(false);
 
   laptop.store.update((config) => void (config.chats = true));
@@ -364,16 +365,16 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   set(mine, { model: "p/m" });
   await until(() => answers(mine).length === 2);
   expect(answers(mine)[1]).toMatchObject({ ok: true, text: "Now on M" });
-  // Sharing it further is for its own device to decide.
+  // Who may read it may share it, with the devices approved where it runs.
   set(mine, { share: true });
   await until(() => answers(mine).length === 3);
-  expect(answers(mine)[2].ok).toBe(false);
+  expect(answers(mine)[2].ok).toBe(true);
+  expect(Object.keys(laptop.store.config().shared)).toEqual([key]);
   // A change meant for the session before is not for this one.
   set(mine, { model: "p/m", session: "another" });
   await until(() => answers(mine).length === 4);
   expect(answers(mine)[3]).toMatchObject({ ok: false, text: expect.stringContaining("another session") });
   expect(changes).toEqual([{ session: key, model: "p/m" }]);
-  expect(laptop.store.config().shared).toEqual({});
   const { turns } = chats(mine)[1];
   expect(turns.at(-1).text).toContain("Fixed.");
   expect(JSON.stringify(turns)).toContain("[a secret from an env file, removed]");
@@ -508,7 +509,7 @@ test("a change that the relay held back or mixed up is not done, and answers hav
   expect(sent.map(({ ok }) => ok)).toEqual([false, true, false]);
   for (let i = 0; i < 30; i++) await feed.change(panel("other"), { session: "s", share: true }, Date.now());
   expect(sent.length).toBeLessThan(20);
-  expect(changes).toHaveLength(1);
+  expect(changes.length).toBeLessThan(20);
   sent.length = 0;
   feed.watchedBy(panel("own"), true);
   await until(() => sent.some(({ t }) => t === "detail"));

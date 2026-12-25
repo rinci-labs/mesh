@@ -889,7 +889,7 @@ describe("agent safety", () => {
     expect(good.b.path("../device.json")).toBeNull();
     const text = `look [image:${name}] and [image:../../x.webp]`;
     expect(imagesIn(text)).toEqual([name]);
-    expect(withoutNames(text)).toBe("look [image] and [image:../../x.webp]");
+    expect(withoutNames(text)).toBe("look [Image #1] and [image:../../x.webp]");
   }, 20_000);
 
   test("a download is only taken with the hash listed for that very file", () => {

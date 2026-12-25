@@ -6,6 +6,7 @@
  *   {"read": ID}                          a shared session
  *   {"paste": ID}                          keeps the image on the clipboard, for a message to that agent that
  *                                          names it, as in [image:NAME];
+ *   {"attach": {"to": ID, "files": [PATH]}}  the same for files; without "files" the user picks them;
  *   {"places": DEVICE}                     where agents can start on another device;
  *   {"begin": {"device": DEVICE, "program": ID, "repos": [{"folder": FOLDER}, {"clone": REPOSITORY}]}};
  *   {"rename": {"from": NAME, "to": NAME}} what this device calls another one;
@@ -18,7 +19,7 @@ import { hasAgent, KEEPER, MeshClient, MONITOR, type Peer } from "./client";
 import { cleanDetail, type Change } from "./detail";
 import { cleanName, cleanText, cleanUser } from "./guard";
 import { fingerprint, openInvite, type Store } from "./store";
-import { clipboardImage, Images, imagesIn } from "./images";
+import { clipboardImage, fileImage, Images, imagesIn, IMAGES_MAX, pickFiles } from "./images";
 import { cleanPlaces, StartHost, type Wish } from "./places";
 import { cleanLook, lookOf, type Look } from "./look";
 import { cleanTurns, Shelf, type Turn } from "./share";
@@ -164,10 +165,21 @@ export async function watch(store: Store, invite: string): Promise<never> {
     last = text;
   };
 
+  /** Keeps an image for a message to that agent, and tells the panel its name. */
+  const take = async (to: string, from: () => Promise<Uint8Array | null>) => {
+    try {
+      const bytes = await from();
+      const { width, height } = bytes ? await new Bun.Image(bytes).metadata() : { width: 0, height: 0 };
+      print({ pasted: { to, name: bytes ? images.save(bytes) : "", width, height } });
+    } catch (error) {
+      print({ pasted: { to, error: error instanceof Error ? error.message : String(error) } });
+    }
+  };
+
   const run = async (input: string) => {
-    const { send, chat, read, set, user, rename, places, begin, paste } = JSON.parse(input) as {
+    const { send, chat, read, set, user, rename, places, begin, paste, attach } = JSON.parse(input) as {
       send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string }; user?: string; rename?: { from: string; to: string };
-      places?: string; begin?: Wish & { device: string }; paste?: string;
+      places?: string; begin?: Wish & { device: string }; paste?: string; attach?: { to: string; files?: string[] };
     };
     if (chat !== undefined && chat !== open) {
       const before = open;
@@ -205,8 +217,12 @@ export async function watch(store: Store, invite: string): Promise<never> {
       client.setUser(cleanUser(user));
     }
     if (paste !== undefined) {
-      const image = await clipboardImage().catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
-      print({ pasted: { to: paste, ...(image instanceof Error ? { error: image.message } : { name: image ? images.save(image) : "" }) } });
+      await take(paste, clipboardImage);
+    }
+    if (attach) {
+      // Without files, the user picks them.
+      const files = attach.files ?? await pickFiles().catch((error: Error) => (print({ pasted: { to: attach.to, error: error.message } }), []));
+      for (const file of files.slice(0, IMAGES_MAX)) await take(attach.to, () => fileImage(file));
     }
     if (send) {
       try {

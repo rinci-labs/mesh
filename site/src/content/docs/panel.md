@@ -35,10 +35,11 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | --- | --- |
 | Start an agent | **New**, then pick the device, one or more repositories, and the program. Or group the list by device and press **+** next to one. [On another device](/docs/devices/#start-agents-there) it has to be allowed there first |
 | Write to an agent | Pick its card and type. Enter sends, Shift+Enter makes a new line |
-| Send an image | Copy it, such as a screenshot, and press Ctrl+V in the field. Up to four in a message |
+| Send images | Paste one with Ctrl+V, drop files on the panel, or use the picture button in the field. Up to four in a message; the text names each as `[Image #1]`, so you can say which one you mean |
+| Rename an agent | Right-click its card, or hold it on a phone, then **Rename…** |
 | Go to the next agent | Up and Down in an empty field, or Alt+Up and Alt+Down |
 | Switch model or effort | The menus under the field (omp only) |
-| Share the session | **Share…** at the top, on the agent's own device. It says who gets it and what |
+| Share the session | **Share…** at the top. It says who gets it and what. For an agent on another device, that device has to [open its chats](#chats-on-other-devices) first |
 | Bring another agent into a chat | **Share…**, then **Add** next to the agent. This shares the chat, and the agent reads it and says hello there. Its face then shows at the top |
 | Go on with a shared session | Pick it under **Shared sessions**, then **Continue here** starts a new agent that reads it |
 | Group the list by repository, folder, state or device | The **…** menu |
@@ -72,4 +73,4 @@ Title, repository, branch, state, usage and limits show on every approved device
 mesh chats on
 ```
 
-This opens them to all devices approved there. `mesh chats off` closes them again.
+This opens them to all devices approved there. They can then also share a session, which gives a copy to the devices approved there and no others. `mesh chats off` closes them again.

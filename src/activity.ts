@@ -201,9 +201,8 @@ export class ActivityFeed {
 
   private async apply(device: string, change: Change, sentAt: number): Promise<string> {
     const own = this.watched.isOwn(device);
-    // Sharing sends the session on to more devices: only the one it runs on decides that.
-    if (!own && change.share !== undefined) throw new Error("A session is shared from its own device only");
     if (!own && change.spawn) throw new Error("An agent is started from its own device only");
+    // Sharing too: a copy goes to the devices approved there, and those may read the chat already.
     if (!own && !this.mayRead(device, await this.learn())) {
       throw new Error("That agent's device does not let this one change it: run `mesh chats on` there");
     }
