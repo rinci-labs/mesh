@@ -1,7 +1,7 @@
 schema = 1
 id = "mesh"
 name = "Mesh"
-version = "0.13.0"
+version = "0.13.1"
 description = "See and message the AI agents in your mesh from the command palette."
 icon = "sparkle"
 service = "host.luau"

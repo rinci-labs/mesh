@@ -123,12 +123,21 @@
 	[data-surface^='plugin.mesh.'] [data-id$='.side.head.tools.more'] > :is(button, .sf-button) {
 		min-width: 38px;
 		min-height: 34px;
-		justify-content: center;
 		border-radius: var(--r-ctl) !important;
 		background: transparent;
 	}
+	/* Older apps draw the button smaller than its place. */
 	[data-surface^='plugin.mesh.'] [data-id$='.side.head.tools.more'] {
+		display: flex;
+		align-items: center;
+		justify-content: center;
 		background: var(--fill-2);
+	}
+	[data-surface^='plugin.mesh.'] [data-id$='.side.head.tools.more'] > :first-child {
+		flex: 1 1 auto;
+		display: flex;
+		align-items: center;
+		justify-content: center;
 	}
 	[data-surface^='plugin.mesh.'] [data-id$='.composer'] [data-id$='.bar.right'] {
 		gap: 10px;
