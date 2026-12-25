@@ -254,10 +254,12 @@ local has_chat: (string?) -> boolean
 local function settle(state: State)
 	local agent = agent_of(state)
 	local kind = if agent then agent.kind else nil
+	-- Only a chat that is there can show a message in its place.
+	local seen = state.chat ~= nil and not state.chat.private and has_chat(kind)
 	local left = {}
 	for _, message in state.sent do
 		local shown = message.to == state.open and times_said(state.chat, message.text) > message.before
-		if not shown and not (message.status and os.time() - message.at > (if has_chat(kind) then STALE_S else 3600)) then
+		if not shown and not (message.status and os.time() - message.at > (if seen then STALE_S else 3600)) then
 			table.insert(left, message)
 		end
 	end
@@ -894,23 +896,36 @@ end
 
 local function log(state: State, program: string, working: boolean, account: string?, prefix: string): any
 	local chat = state.chat
+	local why: { string }? = nil
 	if not chat and not session_of(state) and not agent_of(state) then
-		return nothing("sparkle", "This agent went offline", "Its chat shows again when it is back.")
+		why = { "sparkle", "This agent went offline", "Its chat shows again when it is back." }
 	elseif not chat and os.time() - state.asked >= CHAT_S then
-		return nothing("refresh", "This chat did not load",
-			"The session was probably opened before the mesh was updated. Close it and open it again to see its chat. You can write to it either way.")
+		why = { "refresh", "This chat did not load",
+			"The session was probably opened before the mesh was updated. Close it and open it again to see its chat here. Until then your messages reach it, and its answers are in its own tab." }
 	elseif not chat then
 		return ui.node("col", { key = "log", grow = 1 }, { ui.node("skeleton", { rows = 5 }) })
 	elseif chat.private then
-		return nothing("lock", "This chat stays on its device",
-			"To read chats from there here, run “mesh chats on” in a terminal on that device. You can write to the agent either way.")
+		why = { "lock", "This chat stays on its device",
+			"To read chats from there here, run “mesh chats on” in a terminal on that device. You can write to the agent either way." }
+	end
+	local children: { any } = {}
+	if why then
+		local wrote = false
+		for _, message in state.sent do
+			wrote = wrote or message.to == state.open
+		end
+		if not wrote then
+			return nothing(why[1], why[2], why[3])
+		end
+		-- What the user wrote stays in view, also where the chat does not.
+		children = { ui.lines({ ui.text({ span(why[2], "strong") }), ui.text({ span(why[3], "muted") }) }) }
+		chat = { id = state.open or "", turns = {} }
 	elseif #chat.turns == 0 and #state.sent == 0 and not has_chat(program) then
 		return nothing("sparkle", "This program does not show its chat",
 			"You can write to it. It reads its messages when it checks its mesh inbox: ask it to there.")
 	elseif #chat.turns == 0 and #state.sent == 0 then
 		return nothing("sparkle", "Nothing said yet", "Write the first message below.")
 	end
-	local children: { any } = {}
 	if (chat.earlier or 0) > 0 then
 		table.insert(children, ui.text({ span(chat.earlier .. " earlier turns are not shown", "dim") }))
 	end
