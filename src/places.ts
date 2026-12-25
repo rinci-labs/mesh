@@ -129,7 +129,7 @@ async function clone(store: Store, text: string): Promise<string> {
   if (!ok) {
     const private_ = /could not read Username|Permission denied|Authentication failed|not found/i.test(output);
     throw new Error(private_
-      ? `That device cannot reach ${name}. If it is private, sign in to git there first: gh auth login`
+      ? `That device cannot reach ${name}. If it is private, sign in there first with the GitHub CLI: gh auth login`
       : `git could not clone ${name}: ${redact(cleanText(output)).split("\n").findLast((line) => line.trim()) ?? ""}`);
   }
   return folder;

@@ -45,6 +45,7 @@ The question arrives in the other session, and the answer comes back into yours.
 ## Next
 
 - [Add a device](/docs/devices/), so agents on your other machines can join.
+- [Set up a server](/docs/server/) with one command.
 - [See all your agents in one panel](/docs/panel/).
 - [Connect Codex, Cursor or VS Code](/docs/mcp/).
 - Something does not work? Run `mesh doctor`, or read [Troubleshooting](/docs/troubleshooting/).

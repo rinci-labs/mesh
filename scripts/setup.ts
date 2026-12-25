@@ -31,7 +31,9 @@ if (!Bun.which("mesh")) console.log(`Add ${folder} to your PATH to run it by nam
 if (restartKeeper()) console.log("mesh keep: restarted");
 
 const ok = await connectPrograms(console.log);
-if (!new Store().currentLabel()) await firstRoom();
+const store = new Store();
+if (!store.currentLabel()) await firstRoom();
+else if (!store.config().starts && Object.keys(store.config().trusted).length > 0) console.log("\nTo start agents here from your other devices: mesh starts on");
 process.exit(ok ? 0 : 1);
 
 /** Agents need a room to meet in. At a terminal it asks for one thing and does the rest. */
@@ -50,10 +52,10 @@ Last step: a room, where your agents meet.
   const run = (...args: string[]) => Bun.spawn([command, ...args], { stdio: ["inherit", "inherit", "inherit"] }).exited;
   if (answer === "3") {
     if ((await run("join", "home")) !== 0) return console.log("To try again: mesh join home");
+    if (process.platform === "linux" && Bun.which("systemctl") && confirm("\nIs this a server, to keep reachable and to start agents on?")) return void (await run("server"));
     return console.log(`
 Now approve each other. Open an agent on both machines, then run on both: mesh trust
-To see and start agents here from your other machines: mesh chats on, and mesh starts on
-On a server, to keep it reachable with no agent open: mesh keep --install`);
+To see and start agents here from your other machines: mesh chats on, and mesh starts on`);
   }
   if (answer !== "1" && answer !== "2") return console.log("Later: mesh relay home --tunnel, or mesh join home");
   if (answer === "1" && !Bun.which("cloudflared")) {

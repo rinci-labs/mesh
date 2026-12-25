@@ -62,6 +62,8 @@ type Page = {
 	device: string?,
 	-- What is on that device, once it said so, and what of it the agent gets: folders, and repositories to clone.
 	places: Places?, picked: { { text: string, clone: boolean } }?, busy: boolean?,
+	-- It will ask that device again, until agents can start there.
+	checking: boolean?,
 	look: { to: string, animal: string, color: string, opacity: number, blur: number, speed: string, box: number }?,
 }
 type Typing = { turn: number, shown: number, rate: number, ticking: boolean }
@@ -515,6 +517,25 @@ local function flow(state: State, chat: Chat)
 	type_on(state, typing)
 end
 
+local function can_start(places: Places?): boolean
+	return places ~= nil and places.there and places.allowed and #places.programs > 0
+end
+
+-- The user has to do something on that device first. The page goes on by itself once it is done.
+local function check_again(state: State, page: Page)
+	if page.checking or can_start(page.places) then
+		return
+	end
+	page.checking = true
+	tern.timer(4000, function()
+		page.checking = false
+		if state.page == page and page.device and not can_start(page.places) then
+			tell(state, { places = page.device })
+			check_again(state, page)
+		end
+	end)
+end
+
 local function connect(state: State, cx: any)
 	if not running(cx.pane) then
 		return
@@ -584,6 +605,7 @@ local function connect(state: State, cx: any)
 					state.add()
 				elseif data.places and state.page and state.page.device == data.places.device then
 					state.page.places = data.places
+					check_again(state, state.page)
 				elseif data.begun then
 					local page = state.page
 					if not data.begun.ok then
@@ -1761,6 +1783,20 @@ local function choices(page: Page): { { key: string, text: string, clone: boolea
 	return found
 end
 
+local SIGN_IN = "gh auth login"
+
+-- What the user has to run on the picked device before agents can start there.
+local function first_do(page: Page, places: Places): { icon: string, title: string, text: string, command: string }
+	local here = page.device == "this device"
+	local name = if here then "This device" else page.device or ""
+	if not places.there then
+		return { icon = "monitor", title = name .. " does not answer", text = "Open the Agents panel there, or run this on it. It needs mesh 0.10 or later.", command = "mesh keep" }
+	elseif not places.allowed then
+		return { icon = "lock", title = "Allow " .. name .. " to start agents", text = "Run this once in a terminal on " .. name .. ". Your approved devices can then start agents there.", command = "mesh starts on" }
+	end
+	return { icon = "plug", title = "Connect a program first", text = "Run this " .. (if here then "in a terminal" else "on " .. name) .. ". It adds the mesh to omp and Claude Code.", command = "rinci-mesh" }
+end
+
 -- Where a new agent runs, and with which repositories.
 local function start_page(page: Page, devices: { string }): any
 	local places = page.places
@@ -1773,15 +1809,10 @@ local function start_page(page: Page, devices: { string }): any
 			}))
 		end
 	end
+	local todo = if places and not can_start(places) then first_do(page, places) else nil
 	if not places then
 		table.insert(children, ui.node("skeleton", { key = "wait", rows = 5 }))
-	elseif not places.there then
-		table.insert(children, nothing("monitor", page.device .. " does not answer", "Something of the mesh has to run there: “mesh keep”, or an open Agents panel. It needs version 0.10 or later."))
-	elseif not places.allowed then
-		table.insert(children, nothing("lock", page.device .. " does not let others start agents", "Allow it once, in a terminal on that device: mesh starts on"))
-	elseif #places.programs == 0 then
-		table.insert(children, nothing("plug", "No agent program is connected there", "Add the mesh to omp or Claude Code on that device first: rinci-mesh"))
-	else
+	elseif not todo then
 		local all = choices(page)
 		local section = ""
 		for i, one in all do
@@ -1804,10 +1835,13 @@ local function start_page(page: Page, devices: { string }): any
 			table.insert(children, ui.text({ span("Nothing here by that name. Press Enter to use it as a folder or as a repository to clone.", "muted") }))
 		end
 		if places.git == "" then
-			table.insert(children, ui.text({ span("git is not signed in there, so only public repositories can be cloned. To sign in, run there: gh auth login", "dim") }))
+			table.insert(children, ui.node("row", { key = "signin", gap = "sm", align = "center", wrap = true }, {
+				ui.text({ span("For your private repositories, sign in to GitHub " .. (if page.device == "this device" then "here" else "on " .. page.device) .. ". It needs the GitHub CLI.", "muted") }),
+				ui.node("button", { key = "command", icon = "copy", text = SIGN_IN, size = "sm", title = "Copy the command", actions = { click = "command" } }),
+			}))
 		end
 	end
-	local ready = places ~= nil and places.there and places.allowed and #places.programs > 0
+	local ready = can_start(places)
 	local bar: { any } = {}
 	for i, program in if places and ready then places.programs else {} do
 		table.insert(bar, ui.node("button", {
@@ -1819,7 +1853,7 @@ local function start_page(page: Page, devices: { string }): any
 		ui.node("row", { key = "head", justify = "between", align = "center" }, {
 			ui.lines({
 				ui.text({ span(if page.session then "Continue “" .. page.session.title .. "”" else "New agent", "title") }),
-				ui.text({ span("Pick one or more repositories, then the program", "muted") }),
+				ui.text({ span(if todo then "Pick where it runs" else "Pick one or more repositories, then the program", "muted") }),
 			}),
 			ui.node("button", { key = "close", icon = "x", title = "Close", variant = "quiet", actions = { click = "unguide" } }),
 		}),
@@ -1828,7 +1862,10 @@ local function start_page(page: Page, devices: { string }): any
 			key = "path", icon = "search", text = page.path.text, cursor = units(string.sub(page.path.text, 1, page.path.cursor)),
 			placeholder = "Search, or owner/name, an address" .. (if page.device == "this device" then ", a folder" else ""),
 		}) else ui.node("row", { key = "none" }, {}),
-		ui.node("scroll", { key = "log", grow = 1, basis = 0, gap = "sm" }, children),
+		if todo then nothing(todo.icon, todo.title, todo.text, {
+			ui.node("button", { key = "command", icon = "copy", text = todo.command, title = "Copy the command", actions = { click = "command" } }),
+			ui.text({ span("This page goes on by itself once it is done.", "dim") }),
+		}) else ui.node("scroll", { key = "log", grow = 1, basis = 0, gap = "sm" }, children),
 		ui.node("row", { key = "acts", gap = "sm", wrap = true }, bar),
 	})
 end
@@ -2027,6 +2064,7 @@ local function look_at(state: State, page: Page, device: string)
 	tern.timer(12000, function()
 		if state.page == page and page.device == device and not page.places then
 			page.places = { device = device, there = false, allowed = false, programs = {}, folders = {}, git = "", github = {} }
+			check_again(state, page)
 			state.redraw()
 		end
 	end)
@@ -2287,8 +2325,15 @@ tern.block.define("panel", {
 				(state.page.look :: any)[what] = ev.value
 			end
 			return
-		elseif state.page and state.page.act == "new" and (ev.act == "where" or ev.act == "toggle" or ev.act == "begin") then
+		elseif state.page and state.page.act == "new" and (ev.act == "where" or ev.act == "toggle" or ev.act == "begin" or ev.act == "command") then
 			local page = state.page
+			if ev.act == "command" then
+				if page.places then
+					cx:copy(if can_start(page.places) then SIGN_IN else first_do(page, page.places).command)
+					cx:toast("success", "Copied", if page.device == "this device" then "Paste it in a terminal" else "Paste it in a terminal on " .. page.device)
+				end
+				return
+			end
 			if ev.act == "where" and state.mesh then
 				local i = tonumber(string.match(ev.id, "where%-(%d+)$")) or 1
 				look_at(state, page, if i == 1 then "this device" else state.mesh.devices[i - 1] or "this device")

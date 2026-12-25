@@ -40,6 +40,10 @@ await Bun.write("dist/_headers", `/*
 /*.md
   Content-Type: text/markdown; charset=utf-8
 
+/install.sh
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: no-cache
+
 /llms*.txt
   Content-Type: text/plain; charset=utf-8
 

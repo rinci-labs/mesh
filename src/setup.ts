@@ -142,8 +142,7 @@ export async function connectPrograms(log: (line: string) => void): Promise<bool
     log("\nomp profiles without the mesh. Add it to the ones you want:");
     for (const { name } of missing) log(`  omp ${name ? `--profile ${name} ` : ""}plugin link "${root}"`);
   }
-  log(`\nOther programs that speak MCP: add a stdio server with this command.\n  "${findProgram("mesh") ?? "mesh"}" mcp`);
-  log("Examples for Codex, Cursor and VS Code: https://mesh.rin.ci/docs/mcp/");
+  log(`\nCodex, Cursor, VS Code and other MCP programs: https://mesh.rin.ci/docs/mcp/\n  Their command: "${findProgram("mesh") ?? "mesh"}" mcp`);
   log("\nSessions that are open now join after a restart.");
   return ok;
 }

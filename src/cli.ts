@@ -7,6 +7,7 @@ import { cleanName, cleanText } from "./guard";
 import { GUIDE, guideText } from "./guide";
 import { installKeeper, keep } from "./keeper";
 import { signedIn } from "./places";
+import { setUpServer } from "./server";
 import { serveMcp } from "./mcp";
 import { checkPrograms, connectPrograms, startable, startScript } from "./setup";
 import { claudeSessionFile, sharedText, Shelf, shortId } from "./share";
@@ -54,6 +55,7 @@ Shared sessions (in an agent: /mesh share in omp, /mesh:share in Claude Code)
   mesh share SESSION              share a session: a Claude Code session id, or a session file
   mesh unshare SESSION            stop; also takes the id from the list
   mesh sessions [ID] [--page N]   list them, or read one
+  mesh server                     set up this Linux machine for agents from your other devices
   mesh keep [--install]           keep copies on this machine, also with no agent open;
                                   --install makes it a service (Linux)
 
@@ -434,6 +436,10 @@ async function main(): Promise<void> {
       if (page !== undefined && !Number.isInteger(page)) throw new Error("--page takes a number");
       return console.log(args[0] ? await shelf.show(args[0], page) : await shelf.list());
     }
+    case "server":
+      requirePerson("Setting up a server");
+      if (!store.currentLabel()) throw new Error("Join a room first. On a device that is in one: mesh invite. Then here: mesh join home");
+      return setUpServer(store);
     case "keep":
       savedInvite();
       return values.install ? console.log(installKeeper()) : keep();

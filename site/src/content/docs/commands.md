@@ -48,6 +48,7 @@ order: 10
 | `mesh sessions [ID]` | List them, or read one |
 | `mesh share SESSION` | Share a session from the command line |
 | `mesh unshare SESSION` | Stop |
+| `mesh server` | [Set up this Linux machine](/docs/server/) for agents from your other devices |
 | `mesh keep [--install]` | Keep copies here, also with no agent open |
 
 ## Setup

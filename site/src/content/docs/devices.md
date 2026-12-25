@@ -58,7 +58,7 @@ mesh starts on
 
 Then choose **New** in the panel here, and the device. Pick one repository or more: those in its home folder, or any on GitHub. What is not there yet is cloned to `~/code`. The agent works in the first one you pick and can reach the others.
 
-For this the device needs:
+On a Linux server, [`mesh server`](/docs/server/) sets all of this up. Otherwise the device needs:
 
 - **Tern, running.** The agent opens in a tab of it.
 - **Something of the mesh, running:** the Agents panel, or on a Linux server `mesh keep --install`.

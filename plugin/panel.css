@@ -341,6 +341,11 @@
 	100% { transform: translate(110px, 44px); opacity: 0; }
 }
 
+/* A command to copy, as it is typed. */
+[data-surface^='plugin.mesh.'] [data-id$='.command'] {
+	font-family: var(--mono, ui-monospace, monospace);
+}
+
 /* Repositories to pick from. */
 [data-surface^='plugin.mesh.'] .sf-row:is([data-id*='.log.choice-'], [data-id*='.log.chosen-']):not([data-id$='.about']) {
 	flex: none;

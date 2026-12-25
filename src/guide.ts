@@ -59,15 +59,17 @@ It gets the conversation and what was done, without what tools answered. *Stop s
   },
   {
     id: "starts", title: "Start an agent on another device", acts: ["new"],
-    text: `1. **There,** run \`mesh starts on\` once. All devices approved there can then start omp and Claude Code in its repositories, with the accounts it is signed in to.
+    text: `1. **There,** run \`mesh starts on\` once, or \`mesh server\` on a Linux server, which does step 2 too. All devices approved there can then start omp and Claude Code in its repositories, with the accounts it is signed in to.
 2. **There,** keep the Agents panel open, or run \`mesh keep --install\` on a Linux server. Tern has to run too: the agent opens in a tab of it.
 3. Here, choose *New agent* and the device, pick one or more repositories, then the program. What is not there yet is cloned to \`~/code\`.
 
 For private repositories, sign in there first: \`gh auth login\`. Sign-ins are never sent between devices.`,
   },
   {
-    id: "server", title: "Keep copies on a server", acts: [],
-    text: `A Linux server can keep your shared sessions while your laptop is off. Install the mesh there, join the room, and run \`mesh keep --install\`.`,
+    id: "server", title: "Set up a server", acts: [],
+    text: `On a new Linux server, run \`curl -fsSL https://mesh.rin.ci/install.sh | sh\` and answer its questions. If the mesh is there already, run \`mesh server\`.
+
+It keeps the server reachable from boot on, lets your devices start agents there, signs in to GitHub, and says what is still missing. The server also keeps your shared sessions while your laptop is off.`,
   },
   {
     id: "private", title: "Keep work out", acts: ["exclude"],

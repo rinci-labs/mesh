@@ -33,7 +33,7 @@ For agents on this machine only, leave out `--tunnel`. Then nothing else has to 
 
 **3. Talk.** Open two new agent sessions and tell one: "Ask the other agent on the mesh what it is working on."
 
-**4. Add a machine.** Do step 1 there. In Tern, the **…** menu of the panel has *Invite a device*, *Join another room* and *Approve devices*. In a terminal: show the invite here and paste it there. With an agent open on both machines, run `mesh trust` on each and compare the fingerprints.
+**4. Add a machine.** Do step 1 there. For a Linux server there is [one command](https://mesh.rin.ci/docs/server/) for all of it: `curl -fsSL https://mesh.rin.ci/install.sh | sh`. In Tern, the **…** menu of the panel has *Invite a device*, *Join another room* and *Approve devices*. In a terminal: show the invite here and paste it there. With an agent open on both machines, run `mesh trust` on each and compare the fingerprints.
 
 ```sh
 mesh invite home    # here
@@ -185,6 +185,7 @@ bun run build    # plugin/mesh.js; commit it with the change, CI compares it
 | `src/client.ts` | Connection, encryption, delivery |
 | `src/guard.ts` | Rules that protect the agent |
 | `src/session.ts` | Tools and inbox, shared by all agents |
+| `src/places.ts`, `src/server.ts` | Starting agents for other devices, `mesh server` |
 | `src/share.ts`, `src/sync.ts`, `src/keeper.ts` | Shared sessions: their form, their way to other devices, `mesh keep` |
 | `src/activity.ts`, `src/detail.ts`, `src/usage.ts`, `src/watch.ts` | What agents tell panels, and `mesh watch` |
 | `src/omp.ts`, `src/mcp.ts`, `src/cli.ts` | omp extension, MCP server, command line |

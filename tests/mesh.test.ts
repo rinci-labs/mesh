@@ -8,6 +8,7 @@ import { MeshClient, type ClientOptions, type Message } from "../src/client";
 import { assertSendable, cleanName, cleanText, cleanUser, renderMessage, WakeBudget } from "../src/guard";
 import { cleanLook, lookOf } from "../src/look";
 import { cloneAddress, StartHost } from "../src/places";
+import { listedHash } from "../src/server";
 import { RoomCore } from "../relay/room";
 import { accessProof, AUTH_HEADER, fromBase64Url, LIMITS, messageStatement, sha256, sign, toBase64Url, utf8 } from "../src/protocol";
 import { findNetwork, privateNetworks, serveRoom, type LocalRelay } from "../src/serve";
@@ -849,6 +850,14 @@ describe("agent safety", () => {
     expect(await ask({ t: "begin", program: "rm -rf /", repos: [] })).toMatchObject({ ok: false });
     expect(host.receive(from, { t: "chat" }, Date.now())).toBe(false);
   }, 20_000);
+
+  test("a download is only taken with the hash listed for that very file", () => {
+    const [good, other] = ["a".repeat(64), "b".repeat(64)];
+    const list = `${other}  gh_1_linux_amd64.tar.gz.sig\n${good}  gh_1_linux_amd64.tar.gz\n`;
+    expect(listedHash(list, "gh_1_linux_amd64.tar.gz")).toBe(good);
+    expect(listedHash(list, "gh_1_linux_arm64.tar.gz")).toBeNull();
+    expect(listedHash("<html>not found</html>", "gh_1_linux_amd64.tar.gz")).toBeNull();
+  });
 
   test("what is cloned is an address, never an option or a command", () => {
     expect(cloneAddress("rinci-labs/mesh")).toBe("https://github.com/rinci-labs/mesh.git");
