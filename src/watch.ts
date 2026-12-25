@@ -116,7 +116,9 @@ export async function watch(store: Store, invite: string): Promise<never> {
       if (!hasAgent(peer) || !client.isTrusted(peer) || Date.now() - (asked.get(peer.id) ?? 0) < WATCH_MS / 2) continue;
       ask(peer.id);
     }
+    const devices = await Promise.all(Object.keys(store.config().trusted).map(noteOf));
     const state = {
+      devices,
       chats: store.config().chats === true, room: label, status: client.status, reason: client.reason ?? "", fingerprint: await fingerprint(device.pub),
       agents: peers.filter(hasAgent).map(describe),
       keepers: peers.filter((peer) => peer.kind === KEEPER && client.isTrusted(peer)).map(describe),

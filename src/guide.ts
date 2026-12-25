@@ -36,8 +36,8 @@ You can also write to an agent yourself: pick its card in the Agents panel, or r
   },
   {
     id: "share", title: "Share a session", acts: [],
-    text: `1. Open the chat of an agent on this device and choose *Share* at the top. Or type \`/mesh share\` in omp, or \`/mesh:share\` in Claude Code.
-2. On any approved device, tell an agent: "Read the shared session about the login bug and continue it."
+    text: `1. Open the chat of an agent on this device and choose *Share…* at the top. It says who gets it and what. Or type \`/mesh share\` in omp, or \`/mesh:share\` in Claude Code.
+2. On another approved device, open the panel, pick it under *Shared sessions* and choose *Continue here*. Or tell any agent there: "Read the shared session about the login bug and continue it."
 
 It gets the conversation and what was done, without what tools answered. *Stop sharing* takes it back.`,
   },

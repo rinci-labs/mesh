@@ -31,6 +31,16 @@
 	border-top: 1px solid var(--l1);
 }
 
+/* Room for numbers of two digits, which the edge of the chat would cut. */
+[data-surface^='plugin.mesh.'] [data-id*='.chat.log-'] ol {
+	margin-left: 8px !important;
+}
+
+/* Scrolling works without a bar, which only takes the eye. */
+[data-surface^='plugin.mesh.'] .sf-scroll-bar {
+	display: none;
+}
+
 /* The pane is the frame already: the list and the chat need no box of their own. */
 [data-surface^='plugin.mesh.'] .sf-split[data-variant='hairline'] > .sf-split-box {
 	background: transparent;
@@ -55,10 +65,13 @@
 	[data-surface^='plugin.mesh.'] .sf-split [data-id$='.back'] {
 		display: flex;
 	}
-	[data-surface^='plugin.mesh.'] :is([data-id$='.head.continue'], [data-id*='.marks.share-']) .sf-btn-label,
+	[data-surface^='plugin.mesh.'] [data-id$='.marks.sharing'] .sf-btn-label,
 	[data-surface^='plugin.mesh.'] [data-id$='.composer'] .sf-select-label,
 	[data-surface^='plugin.mesh.'] :is([data-id$='.bar.right.used'], [data-id$='.bar.right.cost']) {
 		display: none;
+	}
+	[data-surface^='plugin.mesh.'] [data-id$='.composer.acts.resume'] {
+		flex: 1 1 100%;
 	}
 	[data-surface^='plugin.mesh.'] .sf-split-box > .sf-split-handle {
 		display: none;
@@ -133,12 +146,13 @@
 }
 [data-surface^='plugin.mesh.'] [data-id$='.chat'] > [data-id*='.chat.log-']:not(:last-child) {
 	margin-bottom: -46px;
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 108px), transparent calc(100% - 20px));
 }
 [data-surface^='plugin.mesh.'] [data-id$='.chat'] > [data-id*='.chat.log-']:not(:last-child) > .sf-scroll-view {
-	padding-bottom: 58px;
+	padding-bottom: 100px;
 }
 [data-surface^='plugin.mesh.'] [data-id$='.chat'] > [data-id*='.chat.log-']:not(:last-child) > .sf-scroll-dock {
-	transform: translateY(-46px);
+	transform: translateY(-96px);
 }
 [data-surface^='plugin.mesh.'] [data-id$='.composer'] [data-id$='.send'] {
 	border-radius: 999px;

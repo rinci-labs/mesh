@@ -20,6 +20,8 @@ type Agent = {
 }
 type Session = { id: string, at: number, title: string, program: string, folder: string, turns: number, device: string }
 type Mesh = {
+	-- The approved ones, by the user's name for them.
+	devices: { string },
 	chats: boolean,
 	room: string, status: string, reason: string, fingerprint: string,
 	agents: { Agent }, keepers: { Agent }, sessions: { Session },
@@ -38,13 +40,16 @@ type Draft = { text: string, cursor: number, past: { { text: string, cursor: num
 type Topic = { id: string, title: string, text: string, acts: { string } }
 type Program = { label: string, detail: string, command: { string } }
 -- Asks for a folder, in place of a chat: to start an agent in it, or to keep it out.
-type Page = { act: string, folders: { string }, path: Draft, programs: { Program }? }
+-- `session`: the new agent goes on with this shared one.
+type Page = { act: string, folders: { string }, path: Draft, programs: { Program }?, session: Session? }
 type State = {
 	-- No room on this machine yet.
 	setup: boolean,
 	-- The guide shows in place of a chat, once it is read.
 	guide: boolean, topics: { Topic }?,
 	page: Page?,
+	-- Says what sharing the open chat means, in its place.
+	share: boolean?,
 	-- How the list is grouped, and the groups that are folded. Kept with the pane.
 	by: string, folded: { [string]: boolean },
 	mesh: Mesh?, problem: string?, child: Child?,
@@ -189,7 +194,7 @@ local function choose(state: State, id: string?)
 	if id == state.open and state.chat then
 		return
 	end
-	state.open, state.chat, state.detail, state.note, state.last = id, nil, nil, nil, nil
+	state.open, state.chat, state.detail, state.note, state.last, state.share = id, nil, nil, nil, nil, nil
 	state.asked = os.time()
 	tern.timer((CHAT_S + 1) * 1000, state.redraw)
 	state.last = agent_of(state)
@@ -888,12 +893,6 @@ local function side(state: State, mesh: Mesh): any
 			ui.node("row", { align = "center", gap = "xs" }, {
 				ui.node("button", { key = "new", icon = "plus", text = "New", size = "sm", title = "Start an agent in a folder", actions = { click = "new" } }),
 				ui.node("menu", { key = "more", trigger = "quiet", size = "sm", align = "end", title = "Devices and settings", items = {
-					{ header = "Group agents by" },
-					{ id = "by-repo", label = "Repository", radio = "by", checked = state.by == "repo" },
-					{ id = "by-folder", label = "Folder", radio = "by", checked = state.by == "folder" },
-					{ id = "by-state", label = "State", radio = "by", checked = state.by == "state" },
-					{ id = "by-device", label = "Device", radio = "by", checked = state.by == "device" },
-					"-",
 					{ header = "Devices" },
 					{ id = "invite", label = "Invite a device…", icon = "link" },
 					{ id = "trust", label = "Approve devices…", icon = "check" },
@@ -905,6 +904,12 @@ local function side(state: State, mesh: Mesh): any
 					{ id = "exclude", label = "Keep a folder out…", icon = "folder" },
 					{ id = "setup", label = "Connect programs…", icon = "plug" },
 					{ id = "doctor", label = "Check the mesh", icon = "list-checks" },
+					"-",
+					{ header = "Group agents by" },
+					{ id = "by-repo", label = "Repository", radio = "by", checked = state.by == "repo" },
+					{ id = "by-folder", label = "Folder", radio = "by", checked = state.by == "folder" },
+					{ id = "by-state", label = "State", radio = "by", checked = state.by == "state" },
+					{ id = "by-device", label = "Device", radio = "by", checked = state.by == "device" },
 					"-",
 					{ id = "guide", label = "How to…", icon = "help" },
 				} }),
@@ -1120,15 +1125,6 @@ local function head(state: State, title: string, about: string, mark: any): any
 	})
 end
 
-local function shared_with(detail: Detail?, own: boolean): string
-	local devices = if detail then detail.sharedWith else nil
-	if not devices then
-		return ""
-	end
-	-- Which devices, only the agent's own one says.
-	return " · shared" .. (if not own then "" elseif #devices > 0 then " with " .. table.concat(devices, ", ") else ", no device approved yet")
-end
-
 -- Its own list of tasks. It opens upwards, so it sits right above the field.
 local function tasks(detail: Detail?): any?
 	if not detail or #detail.tasks == 0 then
@@ -1152,10 +1148,10 @@ local function agent_marks(state: State, agent: Agent, online: boolean, badge: a
 	if detail then
 		-- Only on its own device, which is the one that decides it.
 		if agent.device == "this device" and state.chat and #state.chat.turns > 0 then
-			local shared = detail.sharedWith ~= nil
 			table.insert(marks, ui.node("button", {
-				key = "share-" .. control(detail), icon = "share", text = if shared then "Stop sharing" else "Share", size = "sm", variant = "quiet",
-				actions = { click = if shared then "unshare" else "share" },
+				key = "sharing", icon = "share", text = if detail.sharedWith then "Shared" else "Share…", size = "sm", variant = "quiet",
+				title = if detail.sharedWith then "Your other devices have a copy" else "Let agents on your other devices read this chat and go on with it",
+				actions = { click = "sharing" },
 			}))
 		end
 	end
@@ -1167,6 +1163,65 @@ local ACT_NAMES = {
 	new = "New agent", setup = "Connect programs", invite = "Invite a device", trust = "Approve devices",
 	chatson = "Open chats to my devices", exclude = "Keep a folder out", doctor = "Check the mesh",
 }
+
+local function share_page(state: State, mesh: Mesh, detail: Detail): any
+	local shared, count = detail.sharedWith ~= nil, #mesh.devices
+	local names = table.concat(mesh.devices, ", ")
+	local children: { any } = {}
+	if state.note then
+		table.insert(children, ui.text({ span(state.note.text, if state.note.ok then "muted" else "error") }))
+	end
+	local text = "**Who gets it.** " .. (if count == 0 then "Nobody yet: you have not approved another device." else "Your approved devices: " .. names .. ".")
+		.. "\n\n**What they get.** The conversation, and one line for each step, such as a command or the path of a file. "
+		.. "Not what tools answered, file contents or the agent's thinking. Known credential formats are removed."
+		.. "\n\n**How to go on there.** Open the Agents panel, pick this chat under *Shared sessions* and choose *Continue here*. "
+		.. "Without the panel, tell any agent: “Read the shared session about … and continue it.”"
+		.. (if shared then "\n\nThe copies follow this chat as it goes on, until you stop sharing." else "")
+	table.insert(children, ui.node("md", { key = "text", text = text, run = false }))
+	local buttons: { any } = {
+		ui.node("button", {
+			key = "share-" .. control(detail), variant = if shared then "default" else "primary",
+			text = if shared then "Stop sharing" elseif count == 1 then "Share with " .. names elseif count > 1 then "Share with " .. count .. " devices" else "Share once a device is approved",
+			actions = { click = if shared then "unshare" else "share" },
+		}),
+	}
+	if count == 0 then
+		table.insert(buttons, ui.node("button", { key = "invite", text = "Invite a device", actions = { click = "invite" } }))
+		table.insert(buttons, ui.node("button", { key = "trust", text = "Approve devices", actions = { click = "trust" } }))
+	end
+	table.insert(children, ui.node("row", { key = "acts", gap = "sm", wrap = true }, buttons))
+	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, {
+		ui.node("row", { key = "head", justify = "between", align = "center" }, {
+			ui.lines({
+				ui.text({ span(if shared then "This chat is shared" else "Share this chat", "title") }),
+				ui.text({ span(if not shared then "It is only on this device now" elseif count > 0 then "With " .. names else "With no device yet", "muted") }),
+			}),
+			ui.node("button", { key = "close", icon = "x", title = "Back to the chat", variant = "quiet", actions = { click = "unsharing" } }),
+		}),
+		ui.node("scroll", { key = "log", grow = 1, basis = 0, gap = "md" }, children),
+	})
+end
+
+-- Under a shared session, where a chat has its field: where it is from, and what to do with it.
+local function copy_bar(session: Session): any
+	local own = session.device == "this device"
+	local buttons: { any } = {}
+	if own then
+		table.insert(buttons, ui.node("button", { key = "drop", text = "Stop sharing", size = "sm", variant = "quiet", actions = { click = "drop" } }))
+	end
+	table.insert(buttons, ui.node("button", {
+		key = "copy", icon = "copy", text = "Copy prompt", size = "sm", variant = "quiet", title = "For an agent that is already open, on any of your devices",
+		actions = { click = "continue" },
+	}))
+	table.insert(buttons, ui.node("button", {
+		key = "resume", text = "Continue here", size = "sm", variant = "primary", title = "Start a new agent on this computer that reads it and goes on",
+		actions = { click = "resume" },
+	}))
+	return ui.node("row", { key = "composer", justify = "between", align = "center", gap = "sm", wrap = true }, {
+		ui.text({ span((if own then "Shared from this device" else "A copy from " .. string.sub(place("", session.device), 5)) .. ", updated " .. ago(session.at), "muted") }),
+		ui.node("row", { key = "acts", align = "center", gap = "xs", wrap = true }, buttons),
+	})
+end
 
 local function guide(state: State): any
 	local children: { any } = {}
@@ -1237,8 +1292,9 @@ local function folder_page(page: Page): any
 	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, {
 		ui.node("row", { key = "head", justify = "between", align = "center" }, {
 			ui.lines({
-				ui.text({ span(if starts then "New agent" else "Keep a folder out", "title") }),
-				ui.text({ span(if starts then "It opens in a new tab of this computer" else "Agents started in it do not join the mesh", "muted") }),
+				ui.text({ span(if page.session then "Continue “" .. page.session.title .. "”" elseif starts then "New agent" else "Keep a folder out", "title") }),
+				ui.text({ span(if page.session then "Pick the folder to work in. A new agent there reads it and goes on."
+					elseif starts then "It opens in a new tab of this computer" else "Agents started in it do not join the mesh", "muted") }),
 			}),
 			ui.node("button", { key = "close", icon = "x", title = "Close", variant = "quiet", actions = { click = "unguide" } }),
 		}),
@@ -1254,6 +1310,9 @@ local function pane(state: State, mesh: Mesh): any
 	end
 	local session = session_of(state)
 	local agent = agent_of(state)
+	if state.share and agent and state.detail then
+		return share_page(state, mesh, state.detail)
+	end
 	local online = agent ~= nil
 	if not agent and not session and state.last and state.last.id == state.open then
 		agent = state.last
@@ -1265,7 +1324,7 @@ local function pane(state: State, mesh: Mesh): any
 		local task = agent.task or ""
 		children = {
 			head(state, if task ~= "" then task else agent.folder or "",
-				about(agent) .. shared_with(state.detail, agent.device == "this device"),
+				about(agent) .. (if state.detail and state.detail.sharedWith then " · shared" else ""),
 				agent_marks(state, agent, online, if not online then ui.badge("Offline", "muted") elseif working then ui.badge("Working", "accent") elseif agent.state == "idle" then ui.badge("Ready", "success") else ui.badge("Online", "muted"))),
 			log(state, agent.kind or "Agent", working, if agent.usage then agent.usage.account else nil, prefix),
 		}
@@ -1276,9 +1335,9 @@ local function pane(state: State, mesh: Mesh): any
 		table.insert(children, composer(state, agent, online))
 	elseif session then
 		children = {
-			head(state, session.title, program_name(session.program) .. " in " .. place(session.folder, session.device) .. " · updated " .. ago(session.at),
-				ui.node("button", { key = "continue", title = "Copies a prompt that lets another agent continue this", text = "Continue elsewhere", icon = "copy", actions = { click = "continue" } })),
+			head(state, session.title, program_name(session.program) .. " in " .. place(session.folder, session.device), ui.badge("Shared", "muted")),
 			log(state, session.program, false, nil, prefix),
+			copy_bar(session),
 		}
 	else
 		children = { nothing("sparkle", "No agent is online", "Start one here, or open omp or Claude Code on any of your devices.", {
@@ -1292,7 +1351,7 @@ end
 
 local function focus(state: State, cx: any)
 	local agent = agent_of(state)
-	if agent and not state.guide and not state.page then
+	if agent and not state.guide and not state.page and not state.share then
 		cx:frame({ { "focus", "main.split.chat.composer.draft-" .. key_of(agent.id) } })
 	end
 end
@@ -1331,7 +1390,11 @@ end
 
 local HOME = tern.getenv("HOME") or tern.getenv("USERPROFILE") or tern.plugin.dir
 
-local function open_page(state: State, cx: any, act: string)
+local function prompt_of(session: Session): string
+	return "Read the shared session " .. session.id .. " with mesh_sessions and continue its work."
+end
+
+local function open_page(state: State, cx: any, act: string, session: Session?)
 	local folders, seen = {}, {}
 	for _, info in tern.pane.list() do
 		local folder = info.cwd
@@ -1341,7 +1404,7 @@ local function open_page(state: State, cx: any, act: string)
 		end
 	end
 	table.sort(folders)
-	local page: Page = { act = act, folders = folders, path = { text = "", cursor = 0, past = {}, typing = false } }
+	local page: Page = { act = act, session = session, folders = folders, path = { text = "", cursor = 0, past = {}, typing = false } }
 	state.page, state.guide, state.away = page, false, false
 	if act == "new" then
 		local argv = table.clone(BUN)
@@ -1375,7 +1438,12 @@ local function use_folder(state: State, page: Page, cx: any, id: string)
 		if not program then
 			return
 		end
-		new_tab(cx, "new", program.command, folder)
+		-- Not table.clone: what comes from JSON does not allow it.
+		local command = table.move(program.command, 1, #program.command, 1, {})
+		if page.session then
+			table.insert(command, prompt_of(page.session))
+		end
+		new_tab(cx, "new", command, folder)
 	else
 		local argv = table.clone(BUN)
 		table.move({ "exclude", "--", folder }, 1, 3, #argv + 1, argv)
@@ -1434,16 +1502,18 @@ tern.block.define("panel", {
 				return false
 			end
 			step(state, if key.name == "up" then -1 else 1)
+		elseif key.name == "escape" and state.share then
+			state.share = nil
 		elseif key.name == "escape" then
 			state.away, state.guide = true, false
 			return true
-		elseif not draft or (state.guide and key.name == "enter") then
+		elseif not draft or ((state.guide or state.share) and key.name == "enter") then
 			return false
 		elseif key.name == "enter" and not (key.shift or key.alt or key.ctrl) then
 			send(state)
 		elseif edit(draft, key) then
 			-- Typing goes to the open chat, wherever the focus is.
-			state.note, state.away, state.chosen, state.guide = nil, false, true, false
+			state.note, state.away, state.chosen, state.guide, state.share = nil, false, true, false, nil
 		else
 			return false
 		end
@@ -1499,6 +1569,25 @@ tern.block.define("panel", {
 		elseif ev.act == "new" or ev.act == "exclude" then
 			open_page(state, cx, ev.act)
 			return
+		elseif ev.act == "resume" then
+			open_page(state, cx, "new", session_of(state))
+			return
+		elseif ev.act == "sharing" then
+			state.share, state.away, state.chosen = true, false, true
+			return
+		elseif ev.act == "unsharing" then
+			state.share = nil
+		elseif ev.act == "drop" and state.open then
+			local argv = table.clone(BUN)
+			table.insert(argv, "unshare")
+			table.insert(argv, state.open)
+			tern.process.run(argv, { timeout_ms = 10000 }, function(result)
+				local ok = result.status == 0
+				cx:toast(if ok then "success" else "error", if ok then "No longer shared" else "Mesh",
+					if ok then "Your other devices drop their copy when they are online" else (string.gsub(result.stderr, "%s+$", "")))
+			end)
+			state.away = true
+			return
 		elseif ev.act == "start" or ev.act == "out" then
 			if state.page then
 				use_folder(state, state.page, cx, ev.id)
@@ -1537,8 +1626,11 @@ tern.block.define("panel", {
 		elseif ev.act == "back" then
 			state.away = true
 		elseif ev.act == "continue" and state.open then
-			cx:copy("Read the shared session " .. state.open .. " with mesh_sessions and continue its work.")
-			cx:toast("success", "Prompt copied", "Paste it to any agent, on any of your devices")
+			local session = session_of(state)
+			if session then
+				cx:copy(prompt_of(session))
+				cx:toast("success", "Prompt copied", "Paste it to an open agent, on any of your devices")
+			end
 		end
 		focus(state, cx)
 	end,

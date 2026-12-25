@@ -48,8 +48,8 @@ mesh trust          # on both
 
 An agent on another machine, or in another program, can read a session you share and go on with its work.
 
-1. In the session, type `/mesh share` in omp or `/mesh:share` in Claude Code.
-2. Anywhere else, tell an agent: "Read the shared session about the login bug and continue it."
+1. In the session, type `/mesh share` in omp or `/mesh:share` in Claude Code, or choose **Share…** in the panel.
+2. Anywhere else, pick it under **Shared sessions** in the panel and choose **Continue here**, which starts a new agent that reads it. Or tell an agent: "Read the shared session about the login bug and continue it."
 
 The other devices get the conversation, and one line for each thing the agent did, such as a command or the path of a file. What tools answered, file contents and the agent's thinking stay out, and known credential formats are removed. Copies follow the session as it goes on, about once a minute while it is busy.
 
@@ -75,7 +75,7 @@ Under the field are the model, how full the context is, and what the session cos
 | Claude Code | tokens, without the maximum | after the first turns | no: it does not give them to plugins, use `/usage` there | tasks; no model switching |
 | Other MCP clients | no | no | no | no |
 
-For omp and Claude Code you also get the list of tasks, above the field. For omp you can switch the model and the effort below it. **Share** at the top [shares the session](#share-a-session); next to the folder it says which devices get it.
+For omp and Claude Code you also get the list of tasks, above the field. For omp you can switch the model and the effort below it. **Share…** at the top [shares the session](#share-a-session), after it says which devices get it and what.
 
 On the device where the agents run, all of this is always there. To read chats and tasks, see what an agent is doing, and switch models from your other devices too, run this once on that device:
 

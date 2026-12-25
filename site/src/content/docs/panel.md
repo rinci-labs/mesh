@@ -23,7 +23,8 @@ The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the comman
 | Write to an agent | Pick its card and type. Enter sends, Shift+Enter makes a new line |
 | Go to the next agent | Up and Down in an empty field, or Alt+Up and Alt+Down |
 | Switch model or effort | The menus under the field (omp only) |
-| Share the session | **Share** at the top, on the agent's own device |
+| Share the session | **Share…** at the top, on the agent's own device. It says who gets it and what |
+| Go on with a shared session | Pick it under **Shared sessions**, then **Continue here** starts a new agent that reads it |
 | Group the list by repository, folder, state or device | The **…** menu |
 | Fold a group | Click its name |
 | Add or approve a device | The **…** menu |

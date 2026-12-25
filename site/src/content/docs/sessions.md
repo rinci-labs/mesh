@@ -11,11 +11,15 @@ An agent on another machine, or in another program, can read a session you share
 
 | In | Do this |
 | --- | --- |
-| The Agents panel | **Share** at the top of the chat |
+| The Agents panel | **Share…** at the top of the chat. It says who gets it and what, before you confirm |
 | omp | `/mesh share` |
 | Claude Code | `/mesh:share` |
 
-Then tell any agent, on any approved device:
+## Go on with it
+
+**In the panel,** on any approved device: pick it under **Shared sessions** and choose **Continue here**. Pick a folder, and a new agent there reads the session and goes on. **Copy prompt** does the same for an agent that is already open.
+
+**Without the panel,** tell any agent:
 
 > Read the shared session about the login bug and continue it.
 
@@ -35,6 +39,6 @@ mesh keep --install
 
 ## Stop sharing
 
-**Stop sharing** in the panel, `/mesh unshare` in omp, or `/mesh:unshare` in Claude Code. Other devices drop their copy when they are next online. A copy also goes away 30 days after the session last changed.
+**Stop sharing** in the panel, in the chat or under the shared session, `/mesh unshare` in omp, or `/mesh:unshare` in Claude Code. Other devices drop their copy when they are next online. A copy also goes away 30 days after the session last changed.
 
 A device that had a copy can have kept it, so share only what may leave this machine.
