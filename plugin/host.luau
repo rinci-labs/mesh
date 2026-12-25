@@ -2214,8 +2214,11 @@ local function pane(state: State, mesh: Mesh): any
 			table.insert(children, spawn_box(agent, agent.spawn, state.starting ~= nil))
 		end
 		if online and state.detail and state.detail.outdated then
-			table.insert(children, ui.text({ span("This agent still runs an older version of the mesh, so its chat can show less. Close it, then open it again with "),
-				span(if string.find(string.lower(agent.kind), "claude") then "claude -c" else "omp -c", "code"), span(".") }, { key = "outdated", tone = "warning", size = "sm" }))
+			table.insert(children, ui.node("row", { key = "outdated", align = "center", gap = "sm" }, {
+				ui.node("icon", { name = "refresh", tone = "muted" }),
+				ui.text({ span("Opened before an update. To see all of its chat, close it and run ", "muted"),
+					span(if string.find(string.lower(agent.kind), "claude") then "claude -c" else "omp -c", "code") }, { key = "text" }),
+			}))
 		end
 		table.insert(children, composer(state, agent, online))
 		table.insert(children, scene(agent.look))

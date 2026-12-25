@@ -243,6 +243,14 @@
 [data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-']) [data-id$='.head.left.title'] :is(.sf-text, .sf-text *) {
 	color: var(--t1) !important;
 }
+/* That an agent was opened before an update: a quiet line right above the field. */
+[data-surface^='plugin.mesh.'] [data-id$='.chat.outdated'] {
+	box-sizing: border-box;
+	padding: 7px 14px;
+	border-radius: var(--r-card);
+	background: var(--bg-3);
+	box-shadow: inset 0 0 0 1px var(--l1);
+}
 /* A request for another agent, right above the field and made like it. */
 [data-surface^='plugin.mesh.'] [data-id$='.chat.spawn'] {
 	box-sizing: border-box;
@@ -681,7 +689,7 @@
 }
 
 /* Lines stay short enough to read in a wide window. */
-[data-surface^='plugin.mesh.'] [data-id$='.chat'] > :is([data-id$='.log'], [data-id*='.chat.log-'], [data-id$='.composer'], [data-id$='.tasks']) {
+[data-surface^='plugin.mesh.'] [data-id$='.chat'] > :is([data-id$='.log'], [data-id*='.chat.log-'], [data-id$='.composer'], [data-id$='.tasks'], [data-id$='.outdated']) {
 	width: 100%;
 	max-width: 860px;
 	margin-inline: auto;
@@ -717,6 +725,10 @@
 }
 [data-surface^='plugin.mesh.'] [data-id$='.composer'] .sf-ed-scroll {
 	scrollbar-width: none;
+}
+/* Tern's own mark that there is more text. At some screen scales it shows in an empty field, too. */
+[data-surface^='plugin.mesh.'] [data-id$='.composer'] .sf-ed-thumb {
+	display: none;
 }
 [data-surface^='plugin.mesh.'] [data-id$='.composer.shots'] > .sf-attachment {
 	flex: none;
