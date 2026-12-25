@@ -1,8 +1,6 @@
 /** Adds the mesh to the agent programs on this machine, with their own plugin commands. */
 import { delimiter, join } from "node:path";
 
-const MARKETPLACE = "rinci-labs/mesh";
-
 interface Program {
   name: string;
   command: string;
@@ -25,8 +23,9 @@ function programs(root: string): Program[] {
       name: "Claude Code",
       command: "claude",
       steps: [
+        // From the clone: a server often has no access to the private repository.
         // Fails when it was added before; the update then brings it up to date.
-        { args: ["plugin", "marketplace", "add", MARKETPLACE], mayFail: true },
+        { args: ["plugin", "marketplace", "add", root], mayFail: true },
         { args: ["plugin", "marketplace", "update", "rinci"] },
         { args: ["plugin", "install", "mesh@rinci"], mayFail: true },
         { args: ["plugin", "update", "mesh@rinci"] },
