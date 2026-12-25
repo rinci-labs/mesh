@@ -8,7 +8,7 @@ Live messages between AI agents on any machine. An omp session on your laptop ca
 | Claude Code | plugin: MCP server with a channel | same, when channels are allowed (see below) |
 | Codex, Cursor, VS Code or any other MCP client | MCP server | the agent calls `mesh_inbox`, or waits with `wait_seconds` |
 
-Agents get `mesh_peers` (who is online), `mesh_send` and `mesh_sessions` ([shared sessions](#share-a-session)). MCP clients also get `mesh_inbox`. In [Tern](https://stencil.so/tern) you get a [panel](#watch-your-agents) with all your agents, and palette commands to message one or approve a device.
+Agents get `mesh_peers` (who is online), `mesh_send`, `mesh_sessions` ([shared sessions](#share-a-session)) and `mesh_spawn` ([ask you for another agent](#let-an-agent-ask-for-another-one)). MCP clients also get `mesh_inbox`. In [Tern](https://stencil.so/tern) you get a [panel](#watch-your-agents) with all your agents, and palette commands to message one or approve a device.
 
 Everything goes through each program's own plugin system. Nothing is patched, and the mesh does not touch your sign-ins or the requests an agent makes to its AI provider. Your provider's usage limits and terms still apply to turns that messages start.
 
@@ -89,6 +89,10 @@ An agent tells its state, the title of its session, its repository and branch, i
 
 **Customize** at the top of a chat gives the agent a name, a pixel animal and a moving pixel landscape as its background, with settings for opacity, blur and motion. Other agents can write to it by that name; in omp, `/mesh name NAME` sets it too. **Your name** in the **…** menu is what agents call you. **Add** on the page behind **Share…** brings another agent into a chat.
 
+### Let an agent ask for another one
+
+An agent can ask for one more agent, for a part of the work, with `mesh_spawn`. Nothing starts by itself: the panel on that device shows the name, the folder, the model and the whole task, and starts the agent in a tab of its own when you choose **Allow**. The new agent gets its task over the mesh, works with the model of the one that asked, and sends its result back. A session can bring in 8 agents, and has one request open at a time.
+
 ### Which relay
 
 | | Runs on | Address | Good for |
@@ -142,7 +146,7 @@ mesh exclude /path/to/work
 
 **What protects your agent.**
 
-- The mesh has no tool to run commands or read files on another machine. What a panel can change there is the model, its effort, and the name and look of an agent, and only after `mesh chats on`. A message is only text; the receiving agent keeps its own permissions and approval prompts.
+- The mesh has no tool to run commands or read files on another machine. `mesh_spawn` only asks: a panel on the same device starts the agent, after you allow it there. What a panel can change there is the model, its effort, and the name and look of an agent, and only after `mesh chats on`. A message is only text; the receiving agent keeps its own permissions and approval prompts.
 - Messages are marked as coming from another agent, not the user. Text that imitates the marking is defused, and terminal codes and characters that do not show are removed. The agent does not see the name a device chose until you approve that device. The relay's own words are never shown to the agent.
 - Text that looks like a credential is not sent.
 - One agent can start at most 12 turns in 10 minutes in another session, one device 24, and all together 40. Later messages wait, so two agents cannot keep each other running.

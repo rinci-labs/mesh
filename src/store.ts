@@ -256,7 +256,20 @@ export class Store {
         rmSync(temporary);
       }
     } else {
-      renameSync(temporary, file);
+      // Windows refuses while another process has the file open, which takes milliseconds.
+      for (let left = 50; ; left--) {
+        try {
+          renameSync(temporary, file);
+          break;
+        } catch (error) {
+          const { code } = error as NodeJS.ErrnoException;
+          if (left > 0 && (code === "EPERM" || code === "EACCES" || code === "EBUSY")) Bun.sleepSync(20);
+          else {
+            rmSync(temporary, { force: true });
+            throw error;
+          }
+        }
+      }
     }
     chmodSync(file, 0o600);
   }

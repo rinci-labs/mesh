@@ -27,6 +27,8 @@ export interface Change {
   share?: boolean;
   /** Its name, animal and color in panels. */
   look?: Record<string, unknown>;
+  /** What the user said to a request for one more agent. */
+  spawn?: { id: string; allow: boolean };
 }
 
 const MODELS_MAX = 80;
@@ -58,10 +60,14 @@ export function cleanDetail(value: unknown): Detail {
 
 /** Null when it asks for nothing this version knows. */
 export function readChange(value: unknown): Change | null {
-  const { session, model, effort, share, look } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const { session, model, effort, share, look, spawn } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   if (typeof session !== "string") return null;
   if (typeof model === "string") return { session, model };
   if (typeof effort === "string") return { session, effort };
   if (typeof share === "boolean") return { session, share };
+  if (typeof spawn === "object" && spawn !== null) {
+    const { id, allow } = spawn as Record<string, unknown>;
+    return typeof id === "string" && typeof allow === "boolean" ? { session, spawn: { id, allow } } : null;
+  }
   return typeof look === "object" && look !== null ? { session, look: look as Record<string, unknown> } : null;
 }

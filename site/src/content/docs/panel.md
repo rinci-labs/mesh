@@ -41,6 +41,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | Bring another agent into a chat | **Share…**, then **Add** next to the agent. This shares the chat, and the agent reads it and says hello there. Its face then shows at the top |
 | Go on with a shared session | Pick it under **Shared sessions**, then **Continue here** starts a new agent that reads it |
 | Group the list by repository, folder, state or device | The **…** menu |
+| Let an agent bring in another one | Tell it to, such as “ask for a reviewer”. **Allow** or **Deny** shows above the field, with the whole task |
 | Fold a group | Click its name |
 | Fold the list to a strip of faces | The button next to **…** |
 | Add or approve a device | The **…** menu |

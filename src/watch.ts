@@ -8,10 +8,10 @@
  *   {"set": {"to": ID, "model": MODEL}}   or "effort", or "share": true or false;
  *                                         with the "session" that the detail named
  */
-import { WATCH_MS } from "./activity";
+import { WATCH_MS, type SpawnRequest } from "./activity";
 import { hasAgent, KEEPER, MeshClient, MONITOR, type Peer } from "./client";
 import { cleanDetail, type Change } from "./detail";
-import { cleanText, cleanUser } from "./guard";
+import { cleanName, cleanText, cleanUser } from "./guard";
 import { fingerprint, openInvite, type Store } from "./store";
 import { cleanLook, lookOf, type Look } from "./look";
 import { cleanTurns, Shelf, type Turn } from "./share";
@@ -35,7 +35,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
   const [room, device] = await Promise.all([openInvite(invite), store.device()]);
   const label = store.currentLabel() ?? "";
   const shelf = new Shelf(store, device);
-  const doing = new Map<string, { state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null; repo: string; branch: string; look: Look }>();
+  const doing = new Map<string, { state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null; repo: string; branch: string; look: Look; spawn: SpawnRequest | null }>();
   /** When an agent left. One that is soon back, as after a new name, tells only what changed since. */
   const gone = new Map<string, number>();
   /** Those that sent a look. Others run a version that cannot change it. */
@@ -63,17 +63,17 @@ export async function watch(store: Store, invite: string): Promise<never> {
     isTrusted: (pub) => pub in store.config().trusted,
     onMessage: () => {},
     onShare(from, data) {
-      const { t, state, task, usage, doing: now, progress, repo, look, ok, text, turns, private: hidden } = (data ?? {}) as Record<string, unknown>;
+      const { t, state, task, usage, doing: now, progress, repo, look, spawn, ok, text, turns, private: hidden } = (data ?? {}) as Record<string, unknown>;
       if (t === "chat" && from.id === open) return printChat("chat", { id: from.id, private: hidden === true, turns: cleanTurns(turns) }, from.device === device.pub);
       if (t === "detail" && from.id === open) return print({ detail: { id: from.id, ...cleanDetail(data) } });
-      if (t === "changed") return print({ changed: { id: from.id, ok: ok === true, text: line(text, 200) } });
+      if (t === "changed") return print({ changed: { id: from.id, ok: ok === true, text: line(text, 200), ...(typeof spawn === "string" ? { spawn } : {}) } });
       if (t !== "activity" || (state !== "working" && state !== "idle" && state !== "online")) return;
       const known = doing.get(from.id);
       // How long it was so before this panel asked, nobody said.
       const since = !known ? 0 : known.state === state ? known.since : Date.now();
       const shown = cleanLook(look ?? {}, lookOf(from.id))!;
       if (look) dressable.add(from.id);
-      doing.set(from.id, { state, task: line(task, 120), since, usage: cleanUsage(usage), doing: line(now, 200), progress: cleanProgress(progress), ...cleanRepo(repo), look: shown });
+      doing.set(from.id, { state, task: line(task, 120), since, usage: cleanUsage(usage), doing: line(now, 200), progress: cleanProgress(progress), ...cleanRepo(repo), look: shown, spawn: from.device === device.pub ? cleanSpawn(spawn) : null });
       void show();
     },
   });
@@ -84,7 +84,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
     const note = peer.device === device.pub ? "this device" : store.config().trusted[peer.device] || peer.fingerprint;
     // A stranger chose its own name, so it is not shown.
     if (!approved) return { id: peer.id, approved, device: peer.fingerprint, fingerprint: peer.fingerprint };
-    const now = doing.get(peer.id) ?? { state: "unknown", task: "", since: 0, usage: null, doing: "", progress: null, repo: "", branch: "", look: lookOf(peer.id) };
+    const now = doing.get(peer.id) ?? { state: "unknown", task: "", since: 0, usage: null, doing: "", progress: null, repo: "", branch: "", look: lookOf(peer.id), spawn: null };
     return { id: peer.id, approved, name: peer.name, kind: peer.kind, folder: peer.folder, device: note, fingerprint: peer.fingerprint, dressable: dressable.has(peer.id), ...now, ...(dressable.has(peer.id) ? {} : { look: cleanLook(given[peer.id] ?? {}, now.look)! }) };
   };
 
@@ -196,4 +196,17 @@ export async function watch(store: Store, invite: string): Promise<never> {
     process.exit(0);
   })();
   for (;; await Bun.sleep(EVERY_MS)) await show();
+}
+
+/** Shown to the user, and started if they allow it: exactly this. */
+function cleanSpawn(value: unknown): SpawnRequest | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { id, name, task, folder, program, profile, model } = value as Record<string, unknown>;
+  if (![id, name, task, folder, program, profile, model].every((part) => typeof part === "string")) return null;
+  return {
+    id: id as string, name: cleanName(name as string, 24), task: cleanText(task as string).slice(0, 4_000), folder: cleanText(folder as string),
+    program: program as string, profile: profile as string,
+    // It goes on a command line.
+    model: /^\w[\w.:/@-]*$/.test(model as string) ? (model as string) : "",
+  };
 }

@@ -8,6 +8,18 @@ import type { Repo } from "./repo";
 import type { Usage } from "./usage";
 import { action, claudeSessionFile, fitChat, foldersIn, liveChat, type Program, type Turn } from "./share";
 
+export interface SpawnRequest {
+  id: string;
+  /** As in the name of an agent on the mesh. */
+  name: string;
+  task: string;
+  folder: string;
+  program: string;
+  /** Of omp. The new one gets the same model, and not a dearer default. */
+  profile: string;
+  model: string;
+}
+
 export interface Activity {
   /** "online" when the program does not say what it does. */
   state: "working" | "idle" | "online";
@@ -22,6 +34,8 @@ export interface Activity {
   repo?: Repo;
   /** How panels show it. */
   look?: Look;
+  /** One more agent it asks the user for. Only panels on its device hear of it. */
+  spawn?: SpawnRequest;
 }
 
 export interface Source {
@@ -171,7 +185,7 @@ export class ActivityFeed {
         (text) => ({ ok: true, text }),
         (error: unknown) => ({ ok: false, text: error instanceof Error ? error.message : String(error) }),
       );
-      await this.client.share(from.id, { t: "changed", ...answer });
+      await this.client.share(from.id, { t: "changed", ...answer, ...(change.spawn ? { spawn: change.spawn.id } : {}) });
       void this.tell();
     }).catch(() => {}); // The panel left.
     return this.changing;
@@ -181,6 +195,7 @@ export class ActivityFeed {
     const own = this.watched.isOwn(device);
     // Sharing sends the session on to more devices: only the one it runs on decides that.
     if (!own && change.share !== undefined) throw new Error("A session is shared from its own device only");
+    if (!own && change.spawn) throw new Error("An agent is started from its own device only");
     if (!own && !this.mayRead(device, await this.learn())) {
       throw new Error("That agent's device does not let this one change it: run `mesh chats on` there");
     }
@@ -233,14 +248,14 @@ export class ActivityFeed {
     const activity = await this.watched.activity();
     if (!activity) return;
     const task = redact(activity.task).replace(/\p{Co}/gu, "").trim().slice(0, 120);
-    const { usage, doing, progress, repo, look } = activity;
+    const { usage, doing, progress, repo, look, spawn } = activity;
     // A new state or look is worth a message of its own.
-    const state = `${activity.state} ${JSON.stringify(look)}`;
+    const state = `${activity.state} ${JSON.stringify([look, spawn?.id])}`;
     // After the activity, so that its folder is among them.
     const source = this.forOthers(this.watchers.values()) ? await this.learn() : this.watched.chat();
     for (const [id, watcher] of this.watchers) {
       // A command says as much as the chat it is in.
-      const frame = { t: "activity", state: activity.state, task, usage, repo, look, ...(this.mayRead(watcher.device, source) ? { doing, progress } : {}) };
+      const frame = { t: "activity", state: activity.state, task, usage, repo, look, ...(this.mayRead(watcher.device, source) ? { doing, progress } : {}), ...(spawn && this.watched.isOwn(watcher.device) ? { spawn } : {}) };
       const text = JSON.stringify(frame);
       if (watcher.told === text || (watcher.state === state && Date.now() - watcher.toldAt < (watcher.chat ? SPACE_MS : CLOSED_SPACE_MS))) continue;
       Object.assign(watcher, { told: text, toldAt: Date.now(), state });

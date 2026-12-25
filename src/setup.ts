@@ -90,6 +90,9 @@ interface Startable {
   typed: string;
   /** To run without one. */
   command: string[];
+  /** For `mesh start --as=NAME`, which gives it a name. */
+  program: string;
+  args: string[];
 }
 
 /**
@@ -108,17 +111,17 @@ export function startable(home = homedir()): Startable[] {
       ? [process.execPath, "--no-env-file", `--config=${join(import.meta.dir, "bunfig.toml")}`, Bun.main] : [process.execPath];
     const launcher = /\.(?:cmd|bat)$/i.test(path) || existsSync(path.replace(/\.exe$/i, ".bunx"));
     const command = process.platform === "win32" && launcher ? [...self, "start", "--", program, ...args] : [path, ...args];
-    return [{ label, detail, typed: [program, ...args].join(" "), command }];
+    return [{ label, detail, typed: [program, ...args].join(" "), command, program, args }];
   });
 }
 
 /** Runs a script or launcher on Windows, which then looks for other programs on the PATH only. */
-export async function startScript(program: string, args: string[]): Promise<number> {
+export async function startScript(program: string, args: string[], name?: string): Promise<number> {
   const path = program === "omp" || program === "claude" ? findProgram(program) : null;
   if (!path) throw new Error(`Cannot start "${program}" here`);
   // Keys go to the program; Ctrl+C there must not end this one first.
   process.on("SIGINT", () => {});
-  const env = { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" };
+  const env = { ...process.env, NoDefaultCurrentDirectoryInExePath: "1", ...(name ? { MESH_NAME: name } : {}) };
   return Bun.spawn([path, ...args], { env, stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited;
 }
 

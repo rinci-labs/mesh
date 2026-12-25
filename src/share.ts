@@ -122,7 +122,10 @@ function readOmp(entries: Json[]): Read {
     if (entry.type === "reset_boundary") turns = [];
     if (entry.type === "compaction") turns.push({ role: "summary", text: String(entry.summary ?? "") });
     if (entry.type === "custom_message" && entry.customType === "mesh") {
-      turns.push({ role: "other", ...meshMessage(textOf(entry.content)) });
+      const peer = (entry.details as { peer?: unknown } | undefined)?.peer;
+      const message = meshMessage(textOf(entry.content));
+      if (message.from === undefined) continue; // A note of the mesh itself.
+      turns.push({ role: "other", ...message, ...(typeof peer === "string" && PEER_PATTERN.test(peer) ? { peer } : {}) });
     }
     const message = entry.type === "message" && isObject(entry.message) ? entry.message : {};
     if (message.role === "user") turns.push({ role: "user", text: textOf(message.content) });

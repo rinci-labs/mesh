@@ -17,9 +17,12 @@ type Limit = { label: string, used: number, resetsAt: number? }
 type Usage = { model: string, tokens: number?, window: number?, cost: number?, account: string?, limits: { Limit } }
 -- `name` is "" until the user gives one. Animals and colors: src/look.ts.
 type Look = { name: string, animal: string, color: string, opacity: number?, blur: number?, speed: string?, box: number? }
+type Spawn = { id: string, name: string, task: string, folder: string, program: string, profile: string, model: string }
 type Agent = {
 	-- Not `dressable`: it runs a version of the mesh that cannot change its look.
 	look: Look?, dressable: boolean?,
+	-- One more agent it asks for.
+	spawn: Spawn?,
 	id: string, approved: boolean, name: string?, kind: string?, folder: string?,
 	device: string, fingerprint: string, state: string?, task: string?, since: number?, usage: Usage?, doing: string?,
 	progress: { done: number, total: number }?, repo: string?, branch: string?,
@@ -45,7 +48,7 @@ type Sent = { to: string, n: number, text: string, status: string?, before: numb
 -- `cursor` counts bytes before the caret; `typing` joins letters into one step to undo.
 type Draft = { text: string, cursor: number, past: { { text: string, cursor: number } }, typing: boolean }
 type Topic = { id: string, title: string, text: string, acts: { string } }
-type Program = { label: string, detail: string, command: { string } }
+type Program = { label: string, detail: string, command: { string }, program: string, args: { string } }
 -- Asks for a folder, in place of a chat: to start an agent in it, or to keep it out.
 -- `session`: the new agent goes on with this shared one.
 -- With `look` it asks for the look of an agent, and `path` is its name.
@@ -69,7 +72,7 @@ type State = {
 	-- The chosen row: an agent or a shared session.
 	open: string?, chat: Chat?, detail: Detail?, away: boolean,
 	-- When it was opened, and how to draw again once its chat should be there.
-	asked: number, redraw: () -> (), add: () -> (),
+	asked: number, redraw: () -> (), add: () -> (), start: (id: string) -> (),
 	-- The user chose it, not the panel.
 	chosen: boolean,
 	-- The open agent as last seen: it stays open when it goes offline.
@@ -79,6 +82,8 @@ type State = {
 	sent: { Sent }, count: number,
 	-- Whom the open chat is shared for: agents to ask, or "new", once its copy is there.
 	adding: { [string]: boolean },
+	-- The user allowed it here. It starts once its agent agrees, which only one panel hears.
+	starting: Spawn?,
 	drafts: { [string]: Draft }, note: { ok: boolean, text: string }?,
 }
 
@@ -404,6 +409,22 @@ end
 
 -- A chat opens at its newest message. Only once it is drawn: until then there is
 -- nothing to scroll.
+local CLIPBOARD = if tern.getenv("USERPROFILE")
+	then { "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); Get-Clipboard -Raw" }
+	elseif tern.getenv("WAYLAND_DISPLAY") then { "wl-paste", "--no-newline" }
+	else { "xclip", "-selection", "clipboard", "-o" }
+
+-- On a PC, Tern pastes with Ctrl+Shift+V and passes Ctrl+V on, which people expect to paste too.
+local function paste(draft: Draft, cx: any)
+	pcall(tern.process.run, CLIPBOARD, { timeout_ms = 5000 }, function(result)
+		local text = string.gsub(string.gsub(result.stdout, "\r\n?", "\n"), "\n$", "")
+		if result.status == 0 and text ~= "" then
+			replace(draft, draft.cursor, draft.cursor, text)
+			cx:render()
+		end
+	end)
+end
+
 local function to_end(state: State, cx: any)
 	local id = state.open
 	tern.timer(100, function()
@@ -481,6 +502,11 @@ local function connect(state: State, cx: any)
 				elseif data.detail and data.detail.id == state.open then
 					state.detail = data.detail
 					state.add()
+				elseif data.changed and data.changed.spawn and state.starting and state.starting.id == data.changed.spawn then
+					if data.changed.ok then
+						state.start(data.changed.spawn)
+					end
+					state.starting = nil
 				elseif data.changed and data.changed.id == state.open then
 					if not data.changed.ok then
 						state.adding = {}
@@ -890,6 +916,8 @@ local function step_of(mesh: Mesh?, action: string): (string, string?)
 		return "Message", if target then "to " .. who(mesh, target) else nil
 	elseif tool == "mesh_peers" then
 		return "Look who is online", nil
+	elseif tool == "mesh_spawn" then
+		return "Ask to start an agent", nil
 	elseif tool == "mesh_sessions" then
 		return "Read shared sessions", nil
 	elseif tool == "mesh_inbox" then
@@ -916,7 +944,10 @@ local function agent_row(mesh: Mesh, agent: Agent, group: string?): any
 	local usage, progress = agent.usage, agent.progress
 	local short, tone = shortage(agent)
 	local now = if working then (if doing ~= "" then doing else "Working…") elseif agent.state == "idle" then "Ready for you" elseif has_chat(agent.kind) then "Online" else "Online, reads its mesh inbox"
-	local second: { any } = { one_line({ span(now, if working then "accent" else "muted") }, true) }
+	if agent.spawn then
+		now = "Asks to start " .. agent.spawn.name
+	end
+	local second: { any } = { one_line({ span(now, if agent.spawn then "warning" elseif working then "accent" else "muted") }, true) }
 	if progress then
 		table.insert(second, ui.node("meter", { style = "ring", value = progress.done / progress.total, tone = "success" }))
 		table.insert(second, one_line({ span(progress.done .. "/" .. progress.total .. " tasks", "muted") }))
@@ -1570,6 +1601,23 @@ local function folder_page(page: Page): any
 	})
 end
 
+-- What the agent asks for, in full: the user allows exactly this.
+local function spawn_box(agent: Agent, spawn: Spawn, starting: boolean): any
+	return ui.node("col", { key = "spawn", gap = "sm" }, {
+		ui.node("row", { key = "top", align = "center", justify = "between", gap = "sm", wrap = true }, {
+			ui.lines({
+				ui.text({ span("Start another agent: " .. spawn.name .. "?", "strong") }),
+				ui.text({ span(speaker(agent, agent.kind or "") .. " asks. It works in " .. spawn.folder .. (if spawn.model ~= "" then " with " .. (string.match(spawn.model, "([^/]+)$") or spawn.model) else "") .. " and uses your account.", "muted") }),
+			}),
+			ui.node("row", { key = "acts", gap = "xs" }, {
+				ui.node("button", { key = "deny", text = "Deny", size = "sm", variant = "quiet", actions = { click = "deny" } }),
+				ui.node("button", { key = "allow", text = "Allow", size = "sm", variant = "primary", busy = starting, actions = { click = "allow" } }),
+			}),
+		}),
+		ui.node("scroll", { key = "task", max = { h = "9lines" } }, { ui.text({ span(spawn.task) }) }),
+	})
+end
+
 local function pane(state: State, mesh: Mesh): any
 	if state.page and state.page.look then
 		return look_page(state.page, if state.last then state.last.kind else nil, state.last ~= nil and state.last.dressable == true)
@@ -1604,6 +1652,9 @@ local function pane(state: State, mesh: Mesh): any
 		local list = tasks(if online then state.detail else nil)
 		if list then
 			table.insert(children, 3, list)
+		end
+		if online and agent.spawn then
+			table.insert(children, spawn_box(agent, agent.spawn, state.starting ~= nil))
 		end
 		table.insert(children, composer(state, agent, online))
 		table.insert(children, scene(agent.look))
@@ -1685,6 +1736,40 @@ local HOME = tern.getenv("HOME") or tern.getenv("USERPROFILE") or tern.plugin.di
 
 local function prompt_of(session: Session): string
 	return "Read the shared session " .. session.id .. " with mesh_sessions and continue its work."
+end
+
+-- Opens the agent the user allowed, with the program and profile of the one that asked. Its task comes from that one.
+local function start_asked(state: State, cx: any, id: string)
+	local asked = state.starting
+	if not asked or asked.id ~= id then
+		return
+	end
+	local argv = table.clone(BUN)
+	table.insert(argv, "agents")
+	tern.process.run(argv, { timeout_ms = 10000 }, function(result)
+		local good, programs = pcall(tern.json.decode, result.stdout)
+		local program: Program? = nil
+		local wanted = if asked.program == "claude-code" then "claude" else "omp"
+		for _, found in if good then programs else {} do
+			local alike = found.program == wanted and (wanted ~= "omp" or found.detail == (if asked.profile ~= "" then "profile " .. asked.profile else ""))
+			program = if alike then found else program or found
+		end
+		if not program then
+			cx:toast("error", "Mesh", "No omp or Claude Code with the mesh on this computer")
+			return
+		end
+		local command = table.clone(BUN)
+		table.move({ "start", "--as=" .. asked.name, "--", program.program }, 1, 4, #command + 1, command)
+		table.move(program.args, 1, #program.args, #command + 1, command)
+		if program.program == "omp" and asked.program == "omp" and asked.model ~= "" then
+			table.move({ "--model", asked.model }, 1, 2, #command + 1, command)
+		end
+		if program.program == "claude" then
+			-- Nothing wakes it, so it has to look for its task.
+			table.insert(command, "Another agent sends you a task over the mesh in a moment. Read it with mesh_inbox, and do it.")
+		end
+		new_tab(cx, "new", command, asked.folder)
+	end)
 end
 
 local function open_page(state: State, cx: any, act: string, session: Session?)
@@ -1779,7 +1864,10 @@ tern.block.define("panel", {
 				if running(cx.pane) then
 					cx:render()
 				end
-			end, add = function() end }
+			end, add = function() end, start = function() end }
+		state.start = function(id)
+			start_asked(state, cx, id)
+		end
 		state.add = function()
 			add(state, cx)
 		end
@@ -1809,6 +1897,13 @@ tern.block.define("panel", {
 		return if working > 0 then "Agents · " .. working .. " working" else "Agents"
 	end,
 	key = function(state: State, key, cx: any): boolean
+		if key.name == "v" and (key.ctrl or key.meta) and not (key.alt or key.shift) then
+			local agent = agent_of(state)
+			if state.page or agent then
+				paste(if state.page then state.page.path else draft_of(state, (agent :: Agent).id), cx)
+			end
+			return false
+		end
 		if state.page then
 			if key.name == "escape" then
 				leave(state)
@@ -1949,6 +2044,12 @@ tern.block.define("panel", {
 				tell(state, { set = { to = state.detail.id, session = state.detail.session, share = true } })
 			end
 			add(state, cx)
+			return
+		elseif (ev.act == "allow" or ev.act == "deny") and agent and agent.spawn then
+			local allow = ev.act == "allow"
+			state.starting = if allow then agent.spawn else nil
+			state.chosen = true
+			tell(state, { set = { to = agent.id, session = "", spawn = { id = agent.spawn.id, allow = allow } } })
 			return
 		elseif ev.act == "drop" and state.open then
 			local argv = table.clone(BUN)

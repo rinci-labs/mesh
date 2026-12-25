@@ -34,6 +34,10 @@ You can also write to an agent yourself: pick its card in the Agents panel, or r
 What agents call **you** is under *Your name* in the **…** menu.`,
   },
   {
+    id: "spawn", title: "Let an agent bring in another one", acts: [],
+    text: `Tell an agent to ask for one, such as "ask for a reviewer for this change". The panel shows its name, folder, model and task above the field. Choose *Allow*, and it opens in a tab of its own, does the task and sends the result back. Without your answer nothing starts.`,
+  },
+  {
     id: "devices", title: "Add another device", acts: ["invite", "trust"],
     text: `1. Install the mesh there: see https://mesh.rin.ci/docs/
 2. Here, choose *Invite a device*, or run \`mesh invite\`. It shows the invite. Treat it like a password.

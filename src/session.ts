@@ -1,8 +1,9 @@
 /** What every kind of agent gets from the mesh, whichever program hosts it. */
-import { basename } from "node:path";
-import { ActivityFeed, type Activity, type Watched } from "./activity";
+import { statSync } from "node:fs";
+import { basename, resolve } from "node:path";
+import { ActivityFeed, type Activity, type SpawnRequest, type Watched } from "./activity";
 import { KEEPER, MeshClient, MONITOR, type Message } from "./client";
-import { renderMessage, WakeBudget } from "./guard";
+import { cleanName, cleanText, renderMessage, SHORT_ID, WakeBudget } from "./guard";
 import type { Change, Detail } from "./detail";
 import { cleanLook, lookOf, type Look } from "./look";
 import { repoOf } from "./repo";
@@ -18,7 +19,11 @@ export interface SessionOptions {
    * turn. Returns true only when the agent is certain to see it; otherwise the
    * message also stays in the inbox until the agent reads or answers it.
    */
-  deliver(text: string, wake: boolean): boolean;
+  deliver(text: string, wake: boolean, message?: Message): boolean;
+  /** The host keeps the peer of a message beside its text, so the model need not read it. */
+  keepsPeer?: boolean;
+  /** The profile the program runs with, to start another one alike. */
+  profile?(): { profile: string; model: string };
   /** Something for the person at the keyboard, not the model. */
   notify(text: string): void;
   /** What the agent is doing, for the user's panels. */
@@ -48,6 +53,19 @@ export interface SendArguments {
 
 /** MCP clients commonly give up on a tool call after 60 seconds. */
 export const MAX_WAIT_SECONDS = 50;
+/** Agents one session can bring in, and how long its user has to answer. */
+const SPAWN_MAX = 8;
+const SPAWN_WAIT_MS = 15 * 60_000;
+/** From the click until the new agent is online. */
+const JOIN_WAIT_MS = 3 * 60_000;
+const TASK_MAX = 4_000;
+
+export interface SpawnArguments {
+  name: string;
+  task: string;
+  folder?: string;
+}
+
 const RECENT_MAX = 50;
 const INBOX_MAX = 200;
 
@@ -72,13 +90,15 @@ export class MeshSession {
   private look: Look;
   /** The session the look belongs to, once it is saved. */
   private lookOwner = "";
+  private spawning: (SpawnRequest & { at: number }) | null = null;
+  private spawned = 0;
 
   private constructor(
     client: (session: MeshSession) => MeshClient, readonly shelf: Shelf, private readonly store: Store,
     private readonly options: SessionOptions, private readonly defaultName: string,
   ) {
     this.client = client(this);
-    this.look = lookOf(this.client.id);
+    this.look = this.firstLook(this.client.id);
     this.sync = new ShareSync(this.client, store, shelf);
     this.feed = new ActivityFeed(this.client, {
       activity: async () => {
@@ -86,9 +106,11 @@ export class MeshSession {
         if (!activity) return null;
         await this.recall();
         const { look } = this;
+        if (this.spawning && Date.now() - this.spawning.at > SPAWN_WAIT_MS) this.spawning = null;
+        const spawn = this.spawning ?? undefined;
         const folder = options.where?.() ?? options.cwd;
-        if (store.isExcluded(folder)) return { ...activity, look };
-        return { ...activity, look, repo: repoOf(folder, (other) => !store.isExcluded(other)) ?? undefined };
+        if (store.isExcluded(folder)) return { ...activity, look, spawn };
+        return { ...activity, look, spawn, repo: repoOf(folder, (other) => !store.isExcluded(other)) ?? undefined };
       },
       chat: () => options.chat?.() ?? null,
       writing: () => options.writing?.() ?? "",
@@ -175,22 +197,75 @@ export class MeshSession {
   }
 
   async send(args: SendArguments, signal?: AbortSignal): Promise<string> {
+    // Models see the start of an id.
+    const replyTo = args.reply_to && (this.recent.findLast(({ id }) => id.startsWith(args.reply_to!))?.id ?? args.reply_to);
     const wait = Math.min(MAX_WAIT_SECONDS, Math.max(0, args.wait_seconds ?? 0));
     const result = await this.client.send(args.to, args.text, {
-      replyTo: args.reply_to,
+      replyTo,
       expectsReply: args.reply_expected,
       waitMs: wait * 1000,
       signal,
     });
     // An answer proves the agent saw the message.
-    if (args.reply_to) this.inbox = this.inbox.filter(({ id }) => id !== args.reply_to);
+    if (replyTo) this.inbox = this.inbox.filter(({ id }) => id !== replyTo);
     const state = result.state === "delivered"
       ? "Delivered to the agent's program."
       : "Queued: the agent is away or has not approved this device. The relay keeps the message for up to 24 hours.";
     const answer = result.reply
       ? `\n${result.reply.replyTo ? "Reply:" : "This arrived while waiting. It does not say which message it answers:"}\n${renderMessage(result.reply)}`
       : wait > 0 ? `\nNo reply within ${wait} seconds. A later reply arrives as a normal message.` : "";
-    return `${state} Message id ${result.id}.${answer}${this.unread()}`;
+    return `${state} Message id ${result.id.slice(0, SHORT_ID)}.${answer}${this.unread()}`;
+  }
+
+  /** Asks the user for one more agent. A panel shows it and starts the agent: nothing here can. */
+  spawn({ name, task, folder }: SpawnArguments): string {
+    if (this.spawning && Date.now() - this.spawning.at < SPAWN_WAIT_MS) throw new Error("The user has not answered your last request yet. Do not ask again.");
+    if (this.spawned >= SPAWN_MAX) throw new Error(`This session brought in ${SPAWN_MAX} agents already. Give the work to one of them.`);
+    const text = cleanText(task).trim();
+    if (!text || text.length > TASK_MAX) throw new Error(`Give a task of at most ${TASK_MAX} characters`);
+    const cwd = this.options.where?.() ?? this.options.cwd;
+    const where = resolve(cwd, folder ?? ".");
+    if (!statSync(where, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`No such folder: ${where}`);
+    if (this.store.isExcluded(where)) throw new Error("The user keeps that folder out of the mesh");
+    this.spawning = {
+      id: crypto.randomUUID(), name: cleanName(name, 24), task: text, folder: where, program: this.options.kind, ...(this.options.profile?.() ?? { profile: "", model: "" }), at: Date.now(),
+    };
+    this.changed();
+    const watched = this.client.peers().some(({ kind, device }) => kind === MONITOR && device === this.client.id.split(".")[0]);
+    this.options.notify(`Mesh: this agent asks to start "${this.spawning.name}". Allow it in the Agents panel.`);
+    return `Asked the user${watched ? "" : ", who has to open the Agents panel to see it"}. If they allow it, the agent gets the task by itself and answers you here. Go on or end your turn; do not wait or ask again.`;
+  }
+
+  private answerSpawn({ id, allow }: { id: string; allow: boolean }): string {
+    const request = this.spawning;
+    // Another panel can have been first.
+    if (request?.id !== id) throw new Error("That request is answered already");
+    this.spawning = null;
+    if (!allow) {
+      this.options.deliver(`(The user said no to starting "${request.name}". Do not ask for it again.)`, false);
+      return "Not started";
+    }
+    this.spawned++;
+    void this.brief(request);
+    return `Starting ${request.name}`;
+  }
+
+  /** Gives the new agent its task once it is online, at no cost to either model. */
+  private async brief({ name, task }: SpawnRequest): Promise<void> {
+    const own = this.client.id.split(".")[0];
+    const before = new Set(this.client.peers().map(({ id }) => id));
+    for (const end = Date.now() + JOIN_WAIT_MS; Date.now() < end; await Bun.sleep(500)) {
+      const joined = this.client.peers().find((peer) => peer.device === own && !before.has(peer.id) && peer.name.slice(0, -5) === name);
+      if (!joined) continue;
+      try {
+        await this.client.send(joined.id, `The user let me start you for this task. Tell me the result in a few lines when it is done.\n\n${task}`, { expectsReply: true });
+        this.options.deliver(`(${joined.name} is online and has its task. Its answer arrives here.)`, false);
+        return;
+      } catch {
+        // It joins again under another connection, say.
+      }
+    }
+    this.options.deliver(`("${name}" did not come online, so it did not get its task. Tell the user.)`, true);
   }
 
   /** Unread messages, or with `recent` the last ones including those already shown. */
@@ -219,8 +294,13 @@ export class MeshSession {
     // Given before the session was saved for the first time.
     if (!known && !this.lookOwner && (this.look.name || this.look.color)) return this.dress(session, this.look);
     this.lookOwner = session;
-    this.look = cleanLook(known ?? {}, lookOf(session))!;
+    this.look = cleanLook(known ?? {}, this.firstLook(session))!;
     this.client.rename(this.look.name || this.defaultName);
+  }
+
+  /** MESH_NAME also names it on its card. */
+  private firstLook(seed: string): Look {
+    return cleanLook({ name: process.env.MESH_NAME }, lookOf(seed))!;
   }
 
   private dress(session: string, look: Look): void {
@@ -249,6 +329,7 @@ export class MeshSession {
   }
 
   private async change(change: Change): Promise<string> {
+    if (change.spawn) return this.answerSpawn(change.spawn);
     if (change.look) {
       this.dress(await this.current(), cleanLook(change.look, this.look)!);
       return "Saved";
@@ -269,13 +350,13 @@ export class MeshSession {
   }
 
   private receive(message: Message): void {
-    const text = renderMessage(message);
+    const text = renderMessage(message, !this.options.keepsPeer);
     const received = { id: message.id, device: message.from.device, text };
     this.recent.push(received);
     if (this.recent.length > RECENT_MAX) this.recent.shift();
     const wake = this.budget.take(message.from.id, message.from.device);
     if (!wake) this.options.notify(`Mesh: many messages from ${message.from.name}; they no longer start turns for a while.`);
-    if (this.options.deliver(text, wake)) return;
+    if (this.options.deliver(text, wake, message)) return;
     this.inbox.push(received);
     if (this.inbox.length > INBOX_MAX) this.dropOne();
   }

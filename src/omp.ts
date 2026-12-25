@@ -1,11 +1,12 @@
 /** omp extension: messages from other agents arrive in the running session. */
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { INSTRUCTIONS, SESSIONS_TOOL } from "./guard";
+import { MONITOR } from "./client";
+import { cleanText, INSTRUCTIONS, SESSIONS_TOOL, SPAWN_TOOL } from "./guard";
 import { guideText } from "./guide";
 import type { Change, Detail, Task } from "./detail";
 import { action, FOLDER_ENTRY, sharedText, shortId } from "./share";
 import { OmpLimits, type Usage } from "./usage";
-import { MAX_WAIT_SECONDS, MeshSession, type SendArguments } from "./session";
+import { MAX_WAIT_SECONDS, MeshSession, type SendArguments, type SpawnArguments } from "./session";
 
 export default function mesh(pi: ExtensionAPI) {
   const z = pi.zod;
@@ -40,6 +41,15 @@ export default function mesh(pi: ExtensionAPI) {
 
   pi.setLabel("Rinci Mesh");
 
+  // The person sees who wrote and what. The tag around it is for the model.
+  let node: typeof import("@oh-my-pi/pi-tui/jsx-runtime").jsx | undefined;
+  import("@oh-my-pi/pi-tui/jsx-runtime").then(({ jsx }) => void (node = jsx), () => {}); // omp then shows its own card.
+  pi.registerMessageRenderer<{ from: string; panel: boolean; text: string }>("mesh", ({ details, content }) => {
+    if (!node) return undefined;
+    if (!details) return typeof content === "string" ? node("md", { text: `*${content.replace(/^\(|\)$/g, "")}*` }) : undefined;
+    return node("md", { text: `**${details.from}** *${details.panel ? "in the Agents panel" : "on the mesh"}*\n\n${details.text}` });
+  });
+
   const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 
   function registerTools(active: MeshSession) {
@@ -68,6 +78,20 @@ export default function mesh(pi: ExtensionAPI) {
       approval: "write",
       loadMode: "essential",
       execute: async (_id, params, signal) => text(await active.send(params as SendArguments, signal)),
+    });
+    pi.registerTool({
+      name: "mesh_spawn",
+      label: "Mesh spawn",
+      description: SPAWN_TOOL,
+      parameters: z.object({
+        name: z.string().describe("Short name, such as reviewer"),
+        task: z.string().describe("All it needs to know: it sees nothing of your session"),
+        folder: z.string().optional().describe("Where it works. Yours if left out"),
+      }),
+      // The user approves it in the panel.
+      approval: "read",
+      loadMode: "essential",
+      execute: async (_id, params) => text(active.spawn(params as SpawnArguments)),
     });
     pi.registerTool({
       name: "mesh_sessions",
@@ -183,9 +207,16 @@ export default function mesh(pi: ExtensionAPI) {
     session = await MeshSession.open({
       kind: "omp",
       cwd: ctx.cwd,
-      deliver(content, wake) {
+      keepsPeer: true,
+      // Its sessions are in ~/.omp/profiles/NAME/ then.
+      profile: () => ({
+        model: current?.model ? `${current.model.provider}/${current.model.id}` : "",
+        profile: /[\\/]\.omp[\\/]profiles[\\/](\w[\w.-]*)[\\/]/.exec(current?.sessionManager.getSessionDir() ?? "")?.[1] ?? "",
+      }),
+      deliver(content, wake, message) {
+        const details = message && { peer: message.from.id, from: message.from.user || message.from.name, panel: message.from.kind === MONITOR, text: cleanText(message.text) };
         pi.sendMessage(
-          { customType: "mesh", content, display: true, attribution: "agent" },
+          { customType: "mesh", content, display: true, attribution: "agent", details },
           wake ? { deliverAs: "aside", triggerTurn: true } : { deliverAs: "nextTurn" },
         );
         return true;

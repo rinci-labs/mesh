@@ -268,6 +268,7 @@ const { positionals, values } = parseArgs({
     wait: { type: "string" },
     channel: { type: "boolean", default: false },
     json: { type: "boolean", default: false },
+    as: { type: "string" },
     install: { type: "boolean", default: false },
     page: { type: "string" },
     /** Keeps a tab opened just for this command readable. */
@@ -441,7 +442,7 @@ async function main(): Promise<void> {
     case "agents":
       return console.log(JSON.stringify(startable()));
     case "start": // Made by "agents".
-      process.exitCode = await startScript(need(args[0], "a program"), args.slice(1));
+      process.exitCode = await startScript(need(args[0], "a program"), args.slice(1), values.as);
       return;
     case "mcp":
       return serveMcp({ channel: values.channel });

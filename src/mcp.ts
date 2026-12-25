@@ -9,7 +9,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { claudeActivity, claudeChat, ClaudeTasks } from "./activity";
-import { INSTRUCTIONS, SESSIONS_TOOL } from "./guard";
+import { INSTRUCTIONS, SESSIONS_TOOL, SPAWN_TOOL } from "./guard";
 import { MAX_WAIT_SECONDS, MeshSession, NOT_JOINED, type SendArguments } from "./session";
 
 const TOOLS = [
@@ -32,6 +32,19 @@ const TOOLS = [
         wait_seconds: { type: "number", description: `Wait here for the reply, at most ${MAX_WAIT_SECONDS}` },
       },
       required: ["to", "text"],
+    },
+  },
+  {
+    name: "mesh_spawn",
+    description: SPAWN_TOOL,
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        name: { type: "string", description: "Short name, such as reviewer" },
+        task: { type: "string", description: "All it needs to know: it sees nothing of your session" },
+        folder: { type: "string", description: "Where it works. Yours if left out" },
+      },
+      required: ["name", "task"],
     },
   },
   {
@@ -70,7 +83,7 @@ function sendArguments(input: Record<string, unknown>): SendArguments {
 
 export async function serveMcp(options: { channel: boolean }): Promise<void> {
   const server = new Server(
-    { name: "mesh", version: "0.8.0" },
+    { name: "mesh", version: "0.9.0" },
     {
       capabilities: { tools: {}, ...(options.channel ? { experimental: { "claude/channel": {} } } : {}) },
       instructions: options.channel ? INSTRUCTIONS : `${INSTRUCTIONS} Messages are not pushed to you: check mesh_inbox.`,
@@ -112,6 +125,12 @@ export async function serveMcp(options: { channel: boolean }): Promise<void> {
       switch (request.params.name) {
         case "mesh_peers": text = session.peers(); break;
         case "mesh_send": text = await session.send(sendArguments(input), extra.signal); break;
+        case "mesh_spawn": {
+          const { name, task, folder } = input;
+          if (typeof name !== "string" || typeof task !== "string") throw new Error("mesh_spawn needs `name` and `task`");
+          text = session.spawn({ name, task, ...(typeof folder === "string" ? { folder } : {}) });
+          break;
+        }
         case "mesh_sessions":
           text = await session.sessions(
             typeof input.session === "string" ? input.session : undefined, typeof input.page === "number" ? input.page : undefined);
