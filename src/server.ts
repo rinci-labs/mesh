@@ -82,12 +82,16 @@ async function github(): Promise<void> {
   const user = JSON.parse(quiet([gh, "api", "user"]) ?? "null") as { login: string; id: number; name: string | null } | null;
   if (!user) return;
   const name = user.name || user.login;
-  // GitHub's own address for the account, so that commits do not show a private one.
-  const email = `${user.id}+${user.login}@users.noreply.github.com`;
-  if (!confirm(`\nCommits need a name. Use "${name} <${email}>"?`)) return say("do", "git: no name for commits yet");
+  // GitHub's own address for the account, so that commits do not show a private one by default.
+  const hidden = `${user.id}+${user.login}@users.noreply.github.com`;
+  // Keys pressed while the sign-in was open are no answer to this.
+  await attached(["bash", "-c", "while read -rt 0.1; do :; done"]);
+  const typed = prompt(`\nCommits show a name and an address. Yours: ${name} <${hidden}>\nAnother address (Enter: keep this one):`)?.trim();
+  const email = typed && /^[^\s@<>]+@[^\s@<>]+$/.test(typed) ? typed : hidden;
+  if (typed && email !== typed) console.log(`"${typed}" is not an address. To change it: git config --global user.email ADDRESS`);
   quiet([git, "config", "--global", "user.name", name]);
   quiet([git, "config", "--global", "user.email", email]);
-  say("ok", `git: commits as ${name}`);
+  say("ok", `git: commits as ${name} <${email}>`);
 }
 
 /** Every step says so when it is done already, so running it again is safe. */

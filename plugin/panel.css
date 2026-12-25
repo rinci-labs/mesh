@@ -572,6 +572,15 @@
 	margin-inline: auto;
 }
 
+/* The button of a device sits at the end of its heading. */
+[data-surface^='plugin.mesh.'] [data-id$='.side.list'] .sf-section-head > .sf-head {
+	flex: 1;
+	min-width: 0;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.side.list.'][data-id*='.start-'] {
+	margin-left: auto;
+}
+
 /* A group of agents: its cards take the whole width, without the rule beside them. */
 [data-surface^='plugin.mesh.'] [data-id$='.side.list'] .sf-section-body {
 	margin-left: 0;

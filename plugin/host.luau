@@ -153,7 +153,8 @@ local function at_work(mesh: Mesh): number
 	return count
 end
 
-type Group = { key: string, title: string, icon: string?, agents: { Agent }, working: number }
+-- `device`: the group is that device, where a new agent can start.
+type Group = { key: string, title: string, icon: string?, agents: { Agent }, working: number, device: string? }
 
 -- Keys of nodes may hold letters, digits and a few signs; a folder has any name.
 local function group_key(title: string): string
@@ -166,6 +167,24 @@ end
 -- order stays, so cards do not jump about.
 local function groups(state: State, mesh: Mesh): { Group }
 	local found: { Group }, by_title = {}, {} :: { [string]: Group }
+	local function device_group(device: string): Group
+		local title = if device == "this device" then "This device" else device
+		return { key = group_key(title), title = title, agents = {}, working = 0, icon = "monitor", device = device }
+	end
+	if state.by == "device" then
+		-- Also those without an agent: one can start there.
+		local names = { "this device" }
+		for _, keeper in mesh.keepers do
+			table.insert(names, keeper.device)
+		end
+		for _, name in names do
+			local group = device_group(name)
+			if not by_title[group.title] and (name == "this device" or table.find(mesh.devices, name)) then
+				by_title[group.title] = group
+				table.insert(found, group)
+			end
+		end
+	end
 	for _, agent in mesh.agents do
 		if not agent.approved then
 			continue
@@ -177,9 +196,9 @@ local function groups(state: State, mesh: Mesh): { Group }
 			else agent.folder or "No folder"
 		local group = by_title[title]
 		if not group then
-			group = {
+			group = if state.by == "device" then device_group(agent.device) else {
 				key = group_key(title), title = title, agents = {}, working = 0,
-				icon = if state.by == "device" then "monitor" elseif state.by == "state" then nil
+				icon = if state.by == "state" then nil
 					elseif title == agent.repo then "git-branch" else "folder",
 			}
 			by_title[title] = group
@@ -705,15 +724,20 @@ local function id_of(node: string): string
 	return (string.gsub(key, "~", "."))
 end
 
-local function group(state: State, key: string, title: string, icon: string?, working: number, items: { any }): any
+local function group(state: State, key: string, title: string, icon: string?, working: number, items: { any }, device: string?): any
 	local path = "main.split.side.list." .. key
 	local head: { any } = {}
 	if icon then
 		table.insert(head, ui.node("icon", { name = icon, tone = "muted" }))
 	end
-	table.insert(head, ui.text({ span(title), span("  " .. #items, "dim") }))
+	table.insert(head, ui.text(if #items > 0 then { span(title), span("  " .. #items, "dim") } else { span(title) }))
 	if working > 0 and state.by ~= "state" then
 		table.insert(head, ui.text({ span(working .. " working", "accent") }))
+	end
+	if device then
+		table.insert(head, ui.node("button", {
+			key = "start-" .. key, icon = "plus", size = "sm", variant = "quiet", title = "New agent on " .. (if device == "this device" then device else title), actions = { click = "start-on" },
+		}))
 	end
 	return ui.node("section", { key = key, head = path .. ".head", collapsible = true, collapsed = state.folded[key] == true }, {
 		ui.node("row", { key = "head", align = "center", gap = "sm" }, head),
@@ -1209,7 +1233,7 @@ local function side(state: State, mesh: Mesh): any
 		for _, agent in found.agents do
 			table.insert(cards, agent_row(mesh, agent, if state.by == "folder" or state.by == "repo" then found.title else nil))
 		end
-		table.insert(children, group(state, found.key, found.title, found.icon, found.working, cards))
+		table.insert(children, group(state, found.key, found.title, found.icon, found.working, cards, found.device))
 	end
 	if #mesh.sessions > 0 then
 		local rows = {}
@@ -2100,7 +2124,7 @@ local function begin(state: State, page: Page, id: string)
 	} })
 end
 
-local function open_page(state: State, cx: any, act: string, session: Session?)
+local function open_page(state: State, cx: any, act: string, session: Session?, device: string?)
 	local folders, seen = {}, {}
 	for _, info in tern.pane.list() do
 		local folder = info.cwd
@@ -2113,7 +2137,7 @@ local function open_page(state: State, cx: any, act: string, session: Session?)
 	local page: Page = { act = act, session = session, folders = folders, path = { text = "", cursor = 0, past = {}, typing = false } }
 	state.page, state.guide, state.away = page, false, false
 	if act == "new" then
-		look_at(state, page, "this device")
+		look_at(state, page, device or "this device")
 	end
 end
 
@@ -2374,6 +2398,13 @@ tern.block.define("panel", {
 			state.by = if ev.act == "by-device" and state.by == "device" and string.find(ev.id, "%-device%d+$") then "repo" else string.sub(ev.act, 4)
 		elseif ev.act == "new" or ev.act == "exclude" then
 			open_page(state, cx, ev.act)
+			return
+		elseif ev.act == "start-on" and state.mesh then
+			for _, found in groups(state, state.mesh) do
+				if found.device and string.sub(ev.id, -#found.key - 6) == "start-" .. found.key then
+					open_page(state, cx, "new", nil, found.device)
+				end
+			end
 			return
 		elseif ev.act == "resume" then
 			open_page(state, cx, "new", session_of(state))

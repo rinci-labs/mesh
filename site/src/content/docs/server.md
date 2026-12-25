@@ -36,7 +36,7 @@ This is the same second part. You can run it again at any time: what is done alr
 | Lets your approved devices start agents there and read their chats | yes |
 | Installs the [GitHub CLI](https://cli.github.com) for your user, after checking its checksum | yes |
 | Signs in to GitHub, for git too | you sign in, in a browser on any device |
-| Sets the name and address of your commits, with the private address GitHub gives you | yes |
+| Sets the name and address of your commits: the private one GitHub gives you, or one you type | yes |
 | Checks omp, Claude Code, Tern and approved devices, and says what to do | |
 
 ## What is left for you
