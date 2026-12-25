@@ -1,12 +1,13 @@
 /** Real clients against the real relay, run locally by wrangler. */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { MeshClient, type ClientOptions, type Message } from "../src/client";
 import { assertSendable, cleanName, cleanText, cleanUser, renderMessage, WakeBudget } from "../src/guard";
 import { cleanLook, lookOf } from "../src/look";
+import { Images, imagesIn, shrink, withoutNames } from "../src/images";
 import { cloneAddress, StartHost } from "../src/places";
 import { listedHash } from "../src/server";
 import { RoomCore } from "../relay/room";
@@ -849,6 +850,46 @@ describe("agent safety", () => {
     expect(await ask({ t: "begin", program: "omp", repos: [] }, Date.now() - 3_600_000)).toMatchObject({ ok: false, text: expect.stringContaining("too late") });
     expect(await ask({ t: "begin", program: "rm -rf /", repos: [] })).toMatchObject({ ok: false });
     expect(host.receive(from, { t: "chat" }, Date.now())).toBe(false);
+  }, 20_000);
+
+  test("an image reaches another device whole, and one that was changed does not", async () => {
+    const peer = (id: string) => ({ id: `${id}.s`, device: id, fingerprint: id, name: id, kind: "omp", folder: "f" });
+    const wire = (change: (data: Record<string, unknown>) => unknown) => {
+      const dirs = [mkdtempSync(join(tmpdir(), "mesh-img-a-")), mkdtempSync(join(tmpdir(), "mesh-img-b-"))];
+      const a: Images = new Images(dirs[0]!, "a", async (_to, data) => void b.receive(peer("a"), change(data as Record<string, unknown>)));
+      const b: Images = new Images(dirs[1]!, "b", async (_to, data) => void a.receive(peer("b"), data));
+      return { a, b };
+    };
+    // Noise, so that it takes several parts.
+    const side = 700;
+    const pixels = crypto.getRandomValues(new Uint8Array(60_000));
+    const bmp = Buffer.alloc(54 + side * side * 3);
+    bmp.write("BM");
+    bmp.writeUInt32LE(bmp.length, 2);
+    for (const [at, value] of [[10, 54], [14, 40], [18, side], [22, side]] as const) bmp.writeUInt32LE(value, at);
+    bmp.writeUInt16LE(1, 26);
+    bmp.writeUInt16LE(24, 28);
+    for (let at = 54; at < bmp.length; at++) bmp[at] = pixels[(at * 7) % pixels.length]!;
+    const bytes = await shrink(() => new Bun.Image(bmp));
+
+    const good = wire((data) => data);
+    const name = good.a.save(bytes);
+    let parts = 0;
+    const counted = wire((data) => (parts++, data));
+    counted.a.save(bytes);
+    await counted.a.send(peer("b"), name);
+    expect(parts).toBeGreaterThan(1);
+    expect(readFileSync(counted.b.path(name)!)).toEqual(Buffer.from(bytes));
+
+    const bad = wire((data) => ({ ...data, data: String(data.data).replace(/[A-M]/, "z") }));
+    bad.a.save(bytes);
+    await expect(bad.a.send(peer("b"), name)).rejects.toThrow("did not arrive");
+    expect(bad.b.path(name)).toBeNull();
+
+    expect(good.b.path("../device.json")).toBeNull();
+    const text = `look [image:${name}] and [image:../../x.webp]`;
+    expect(imagesIn(text)).toEqual([name]);
+    expect(withoutNames(text)).toBe("look [image] and [image:../../x.webp]");
   }, 20_000);
 
   test("a download is only taken with the hash listed for that very file", () => {

@@ -4,6 +4,8 @@
  *   {"send": {"to": ID, "text": TEXT}}   to an agent; the answer repeats an "n" given with it
  *   {"chat": ID}                          follow an agent's chat; null to stop
  *   {"read": ID}                          a shared session
+ *   {"paste": ID}                          keeps the image on the clipboard, for a message to that agent that
+ *                                          names it, as in [image:NAME];
  *   {"places": DEVICE}                     where agents can start on another device;
  *   {"begin": {"device": DEVICE, "program": ID, "repos": [{"folder": FOLDER}, {"clone": REPOSITORY}]}};
  *   {"rename": {"from": NAME, "to": NAME}} what this device calls another one;
@@ -16,6 +18,7 @@ import { hasAgent, KEEPER, MeshClient, MONITOR, type Peer } from "./client";
 import { cleanDetail, type Change } from "./detail";
 import { cleanName, cleanText, cleanUser } from "./guard";
 import { fingerprint, openInvite, type Store } from "./store";
+import { clipboardImage, Images, imagesIn } from "./images";
 import { cleanPlaces, StartHost, type Wish } from "./places";
 import { cleanLook, lookOf, type Look } from "./look";
 import { cleanTurns, Shelf, type Turn } from "./share";
@@ -65,12 +68,13 @@ export async function watch(store: Store, invite: string): Promise<never> {
     void (chats = chats.then(async () => print({ [kind]: { ...chat, turns: await placed(chat.turns, here) } })).catch(() => {}));
 
   const host = new StartHost(store, async (to, data) => client.share(to.id, data));
+  const images = new Images(store.dir, device.pub, (to, data) => client.share(to, data));
   const client = new MeshClient({
     room, device, name: "panel", kind: MONITOR, folder: "panel", user: cleanUser(store.config().user),
     isTrusted: (pub) => pub in store.config().trusted,
     onMessage: () => {},
     onShare(from, data, sentAt) {
-      if (host.receive(from, data, sentAt)) return;
+      if (host.receive(from, data, sentAt) || images.receive(from, data)) return;
       const { t, state, task, usage, doing: now, progress, repo, look, spawn, ok, text, turns, writing, private: hidden } = (data ?? {}) as Record<string, unknown>;
       if ((t === "chat" || t === "writing") && from.id === open) {
         if (t === "chat") said = { of: from.id, private: hidden === true, turns: cleanTurns(turns) };
@@ -161,9 +165,9 @@ export async function watch(store: Store, invite: string): Promise<never> {
   };
 
   const run = async (input: string) => {
-    const { send, chat, read, set, user, rename, places, begin } = JSON.parse(input) as {
+    const { send, chat, read, set, user, rename, places, begin, paste } = JSON.parse(input) as {
       send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string }; user?: string; rename?: { from: string; to: string };
-      places?: string; begin?: Wish & { device: string };
+      places?: string; begin?: Wish & { device: string }; paste?: string;
     };
     if (chat !== undefined && chat !== open) {
       const before = open;
@@ -200,8 +204,16 @@ export async function watch(store: Store, invite: string): Promise<never> {
       store.update((config) => void (config.user = cleanUser(user)));
       client.setUser(cleanUser(user));
     }
+    if (paste !== undefined) {
+      const image = await clipboardImage().catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+      print({ pasted: { to: paste, ...(image instanceof Error ? { error: image.message } : { name: image ? images.save(image) : "" }) } });
+    }
     if (send) {
       try {
+        const names = imagesIn(send.text);
+        const to = names.length > 0 ? client.peers().find(({ id }) => id === send.to) : undefined;
+        if (names.length > 0 && !to) throw new Error("That agent is offline, so it cannot take images now");
+        for (const name of names) await images.send(to!, name);
         const { state } = await client.send(send.to, send.text);
         print({ sent: { to: send.to, n: send.n, ok: true, text: state === "delivered" ? "Delivered" : "Waiting until the agent is back" } });
       } catch (error) {

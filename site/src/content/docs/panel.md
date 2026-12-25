@@ -35,6 +35,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | --- | --- |
 | Start an agent | **New**, then pick the device, one or more repositories, and the program. Or group the list by device and press **+** next to one. [On another device](/docs/devices/#start-agents-there) it has to be allowed there first |
 | Write to an agent | Pick its card and type. Enter sends, Shift+Enter makes a new line |
+| Send an image | Copy it, such as a screenshot, and press Ctrl+V in the field. Up to four in a message |
 | Go to the next agent | Up and Down in an empty field, or Alt+Up and Alt+Down |
 | Switch model or effort | The menus under the field (omp only) |
 | Share the session | **Share…** at the top, on the agent's own device. It says who gets it and what |
@@ -49,7 +50,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | Read how something works | **How to…** in the **…** menu |
 | Keep a folder out | The **…** menu |
 
-Your message arrives with your name, marked as written in a panel. It gives the agent no permissions. An agent at work reads it at its next step.
+Your message arrives with your name, marked as written in a panel. What you write on another approved device shows on your side too, with the name of that device. It gives the agent no permissions. An agent at work reads it at its next step.
 
 ## What each program tells
 

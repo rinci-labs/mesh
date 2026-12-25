@@ -1,8 +1,10 @@
 /** omp extension: messages from other agents arrive in the running session. */
+import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { MONITOR } from "./client";
 import { cleanText, INSTRUCTIONS, SESSIONS_TOOL, SPAWN_TOOL } from "./guard";
 import { guideText } from "./guide";
+import { withoutNames } from "./images";
 import type { Change, Detail, Task } from "./detail";
 import { action, FOLDER_ENTRY, sharedText, shortId } from "./share";
 import { OmpLimits, type Usage } from "./usage";
@@ -214,8 +216,12 @@ export default function mesh(pi: ExtensionAPI) {
         model: current?.model ? `${current.model.provider}/${current.model.id}` : "",
         profile: /[\\/]\.omp[\\/]profiles[\\/](\w[\w.-]*)[\\/]/.exec(current?.sessionManager.getSessionDir() ?? "")?.[1] ?? "",
       }),
-      deliver(content, wake, message) {
-        const details = message && { peer: message.from.id, from: message.from.user || message.from.name, panel: message.from.kind === MONITOR, text: cleanText(message.text) };
+      deliver(text, wake, message, images = []) {
+        const details = message && { peer: message.from.id, from: message.from.user || message.from.name, panel: message.from.kind === MONITOR, text: withoutNames(cleanText(message.text)) };
+        const content = images.length === 0 ? text : [
+          { type: "text" as const, text },
+          ...images.map((file) => ({ type: "image" as const, data: readFileSync(file).toString("base64"), mimeType: "image/webp" })),
+        ];
         pi.sendMessage(
           { customType: "mesh", content, display: true, attribution: "agent", details },
           wake ? { deliverAs: "aside", triggerTurn: true } : { deliverAs: "nextTurn" },

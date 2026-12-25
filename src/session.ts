@@ -6,6 +6,7 @@ import { KEEPER, MeshClient, MONITOR, type Message, type Peer } from "./client";
 import { cleanName, cleanText, renderMessage, SHORT_ID, WakeBudget } from "./guard";
 import type { Change, Detail } from "./detail";
 import { cleanLook, lookOf, type Look } from "./look";
+import { Images, imagesIn } from "./images";
 import { repoOf } from "./repo";
 import { Shelf } from "./share";
 import { fingerprint, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
@@ -18,8 +19,9 @@ export interface SessionOptions {
    * Hands a message to the running agent. `wake` says whether it may start a
    * turn. Returns true only when the agent is certain to see it; otherwise the
    * message also stays in the inbox until the agent reads or answers it.
+   * `images` are files that came with it; the text says where they are, too.
    */
-  deliver(text: string, wake: boolean, message?: Message): boolean;
+  deliver(text: string, wake: boolean, message?: Message, images?: string[]): boolean;
   /** The host keeps the peer of a message beside its text, so the model need not read it. */
   keepsPeer?: boolean;
   /** The profile the program runs with, to start another one alike. */
@@ -88,6 +90,7 @@ export class MeshSession {
   private readonly announced = new Set<string>();
 
   private readonly sync: ShareSync;
+  private readonly images: Images;
   private readonly feed: ActivityFeed;
   private look: Look;
   /** The session the look belongs to, once it is saved. */
@@ -101,6 +104,7 @@ export class MeshSession {
   ) {
     this.client = client(this);
     this.look = this.firstLook(this.client.id);
+    this.images = new Images(store.dir, shelf.device.pub, (to, data) => this.client.share(to, data));
     this.sync = new ShareSync(this.client, store, shelf);
     this.feed = new ActivityFeed(this.client, {
       activity: async () => {
@@ -156,7 +160,7 @@ export class MeshSession {
           const { t, chat } = (data ?? {}) as { t?: unknown; chat?: unknown };
           if (t === "watch") self.feed.watchedBy(from, chat === true);
           else if (t === "set") void self.feed.change(from, data, sentAt);
-          else if (!options.starts?.(from, data, sentAt)) self.sync.receive(from, data);
+          else if (!self.images.receive(from, data) && !options.starts?.(from, data, sentAt)) self.sync.receive(from, data);
         },
         onHeld: (from) => {
           if (self.announced.has(from.device)) return;
@@ -353,13 +357,14 @@ export class MeshSession {
   }
 
   private receive(message: Message): void {
-    const text = renderMessage(message, !this.options.keepsPeer);
+    const images = imagesIn(message.text).flatMap((name) => this.images.path(name) ?? []);
+    const text = [renderMessage(message, !this.options.keepsPeer), ...images.map((file) => `(Image: ${file})`)].join("\n");
     const received = { id: message.id, device: message.from.device, text };
     this.recent.push(received);
     if (this.recent.length > RECENT_MAX) this.recent.shift();
     const wake = this.budget.take(message.from.id, message.from.device);
     if (!wake) this.options.notify(`Mesh: many messages from ${message.from.name}; they no longer start turns for a while.`);
-    if (this.options.deliver(text, wake, message)) return;
+    if (this.options.deliver(text, wake, message, images)) return;
     this.inbox.push(received);
     if (this.inbox.length > INBOX_MAX) this.dropOne();
   }

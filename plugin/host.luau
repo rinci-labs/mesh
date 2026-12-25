@@ -41,12 +41,12 @@ type Detail = {
 	model: string?, efforts: { string }, effort: string?, sharedWith: { string }?,
 }
 -- `device` is where a message came from: "this device", the user's name for it, or its fingerprint.
-type Turn = { role: string, text: string, from: string?, peer: string?, device: string?, actions: { string }?, live: boolean? }
+type Turn = { role: string, text: string, from: string?, user: string?, peer: string?, device: string?, actions: { string }?, live: boolean? }
 type Chat = { id: string, turns: { Turn }, private: boolean?, earlier: number?, at: number? }
 -- `adds`: it asks an agent to join in on the open chat, from the page for sharing.
 type Sent = { to: string, n: number, text: string, status: string?, before: number, at: number, queued: boolean, adds: boolean? }
--- `cursor` counts bytes before the caret; `typing` joins letters into one step to undo.
-type Draft = { text: string, cursor: number, past: { { text: string, cursor: number } }, typing: boolean }
+-- `images` go with the message, by name. `cursor` counts bytes before the caret; `typing` joins letters into one step to undo.
+type Draft = { text: string, cursor: number, past: { { text: string, cursor: number } }, typing: boolean, images: { string }? }
 type Topic = { id: string, title: string, text: string, acts: { string } }
 type Places = {
 	device: string, there: boolean, allowed: boolean, programs: { { id: string, label: string, detail: string } },
@@ -96,6 +96,8 @@ type State = {
 	opened: number,
 	-- Messages on their way to a chat, which does not show them yet.
 	sent: { Sent }, count: number,
+	-- The picture of an image by its name, once it is on this device.
+	picture: (name: string) -> any,
 	-- Whom the open chat is shared for: agents to ask, or "new", once its copy is there.
 	adding: { [string]: boolean },
 	-- The user allowed it here. It starts once its agent agrees, which only one panel hears.
@@ -449,13 +451,46 @@ local CLIPBOARD = if tern.getenv("USERPROFILE")
 	elseif tern.getenv("WAYLAND_DISPLAY") then { "wl-paste", "--no-newline" }
 	else { "xclip", "-selection", "clipboard", "-o" }
 
+local IMAGES_MAX = 4
+-- As src/images.ts names an image in a message.
+local MARK = "%[image:(%x+%.webp)%]"
+
+local function without_marks(text: string): string
+	return (string.gsub(string.gsub(text, MARK, ""), "%s+$", ""))
+end
+
+local function images_in(text: string): { string }
+	local names = {}
+	for name in string.gmatch(text, MARK) do
+		if not table.find(names, name) and #names < IMAGES_MAX then
+			table.insert(names, name)
+		end
+	end
+	return names
+end
+
+-- A message that was not sent goes back into the field, with its images.
+local function put_back(draft: Draft, text: string)
+	replace(draft, #draft.text, #draft.text, (if draft.text ~= "" then "\n" else "") .. without_marks(text))
+	local images = draft.images or {}
+	for _, name in images_in(text) do
+		if #images < IMAGES_MAX and not table.find(images, name) then
+			table.insert(images, name)
+		end
+	end
+	draft.images = images
+end
+
 -- On a PC, Tern pastes with Ctrl+Shift+V and passes Ctrl+V on, which people expect to paste too.
-local function paste(draft: Draft, cx: any)
+-- Text goes first: a copied table is on the clipboard as a picture, too.
+local function paste(draft: Draft, cx: any, no_text: () -> ())
 	pcall(tern.process.run, CLIPBOARD, { timeout_ms = 5000 }, function(result)
 		local text = string.gsub(string.gsub(result.stdout, "\r\n?", "\n"), "\n$", "")
 		if result.status == 0 and text ~= "" then
 			replace(draft, draft.cursor, draft.cursor, text)
 			cx:render()
+		else
+			no_text()
 		end
 	end)
 end
@@ -605,9 +640,9 @@ local function connect(state: State, cx: any)
 							end
 						else
 							table.remove(state.sent, at)
-							-- Not lost: back into the field, unless the user went on.
-							if not message.adds and draft_of(state, message.to).text == "" then
-								replace(draft_of(state, message.to), 0, 0, message.text)
+							-- Not lost: back into the field, after what the user wrote since.
+							if not message.adds then
+								put_back(draft_of(state, message.to), message.text)
 							end
 							if message.to == state.open or message.adds then
 								state.note = data.sent
@@ -627,6 +662,20 @@ local function connect(state: State, cx: any)
 				elseif data.places and state.page and state.page.device == data.places.device then
 					state.page.places = data.places
 					check_again(state, state.page)
+				elseif data.pasted then
+					if data.pasted.error then
+						cx:toast("error", "Image", data.pasted.error)
+					elseif data.pasted.name ~= "" then
+						local draft = draft_of(state, data.pasted.to)
+						local images = draft.images or {}
+						if #images >= IMAGES_MAX then
+							cx:toast("error", "Image", "A message takes " .. IMAGES_MAX .. " images")
+						elseif not table.find(images, data.pasted.name) then
+							table.insert(images, data.pasted.name)
+						end
+						draft.images = images
+						state.chosen = true
+					end
 				elseif data.begun then
 					local page = state.page
 					if not data.begun.ok then
@@ -669,7 +718,7 @@ local function connect(state: State, cx: any)
 				for _, message in state.sent do
 					local draft = draft_of(state, message.to)
 					if not message.status and not message.adds then
-						replace(draft, #draft.text, #draft.text, (if draft.text ~= "" then "\n" else "") .. message.text)
+						put_back(draft, message.text)
 					end
 				end
 				state.sent = {}
@@ -702,6 +751,9 @@ end
 local function send(state: State)
 	local agent = agent_of(state)
 	local text = if agent then draft_of(state, agent.id).text else ""
+	for _, name in if agent then draft_of(state, agent.id).images or {} else {} do
+		text ..= (if text ~= "" then "\n" else "") .. "[image:" .. name .. "]"
+	end
 	-- Without a connection it stays in the field.
 	if agent and state.child and string.find(text, "%S") then
 		state.drafts[agent.id], state.note = nil, nil
@@ -832,6 +884,13 @@ end
 
 -- The field, and in the same box what the next message runs on: the model, the
 -- effort, how full the context is, the cost.
+-- An image of a message. Of one that is on another device only, it says so.
+local function shot(state: State, name: string, height: string): any
+	local picture = state.picture(name)
+	return if picture then ui.node("image", { key = "img-" .. string.sub(name, 1, 12), blob = picture, alt = "Image", max = { h = height } })
+		else ui.node("row", { key = "img-" .. string.sub(name, 1, 12), gap = "xs", align = "center" }, { ui.node("icon", { name = "image", tone = "muted" }), ui.text({ span("Image", "muted") }) })
+end
+
 local function composer(state: State, agent: Agent, online: boolean): any
 	local usage, detail = agent.usage, if online then state.detail else nil
 	local draft = draft_of(state, agent.id)
@@ -876,9 +935,15 @@ local function composer(state: State, agent: Agent, online: boolean): any
 	end
 	table.insert(right, ui.node("button", {
 		key = "send", icon = "arrow-up", variant = "primary", size = "sm", title = "Send (Enter)",
-		disabled = not online or not string.find(draft.text, "%S"), actions = { click = "send" },
+		disabled = not online or not (string.find(draft.text, "%S") or #(draft.images or {}) > 0), actions = { click = "send" },
 	}))
-	return ui.node("col", { key = "composer", gap = "none" }, {
+	local shots: { any } = {}
+	for i, name in draft.images or {} do
+		table.insert(shots, ui.node("row", { key = "shot-" .. i, gap = "none" }, {
+			shot(state, name, "4lines"), ui.node("button", { key = "drop-" .. i, icon = "x", size = "sm", title = "Leave this image out", actions = { click = "drop-image" } }),
+		}))
+	end
+	local rows = {
 		ui.node("editor", {
 			key = "draft-" .. key_of(agent.id), text = draft.text, cursor = units(string.sub(draft.text, 1, draft.cursor)), maxLines = 10,
 			placeholder = if online then "Write to this agent" else "This agent is offline", readonly = not online,
@@ -886,7 +951,12 @@ local function composer(state: State, agent: Agent, online: boolean): any
 		ui.node("row", { key = "bar", justify = "between", align = "center" }, {
 			ui.node("row", { key = "left", align = "center", gap = "xs", shrink = 1 }, left), ui.node("row", { key = "right", align = "center", gap = "sm" }, right),
 		}),
-	})
+	}
+	-- Not as an empty place in the list: what follows one does not show.
+	if #shots > 0 then
+		table.insert(rows, 1, ui.node("row", { key = "shots", gap = "sm", wrap = true }, shots))
+	end
+	return ui.node("col", { key = "composer", gap = "none" }, rows)
 end
 
 -- Where it runs: the folder, and the device when it is another one.
@@ -1291,7 +1361,7 @@ local function steps(mesh: Mesh?, actions: { string }, live: boolean): any
 	})
 end
 
-local function bubble(mesh: Mesh?, turn: Turn, index: number, before: Turn?, program: string, agent: Agent?, live: boolean, typing: Typing?): any
+local function bubble(state: State, mesh: Mesh?, turn: Turn, index: number, before: Turn?, program: string, agent: Agent?, live: boolean, typing: Typing?): any
 	local key = "t" .. index
 	if turn.role == "summary" then
 		return ui.node("section", { key = key, head = { span("Summary of what came before", "muted") }, collapsible = true, collapsed = true },
@@ -1299,7 +1369,9 @@ local function bubble(mesh: Mesh?, turn: Turn, index: number, before: Turn?, pro
 	end
 	-- What the user writes here arrives as a message from a panel.
 	local panel = is_own(turn)
-	local mine = turn.role == "user" or panel
+	-- So does what the user writes on another approved device, with a line that says who and where.
+	local away = is_panel(turn) and not panel and mesh ~= nil and table.find(mesh.devices, turn.device or "") ~= nil
+	local mine = turn.role == "user" or panel or away
 	local other, kind, look = "Another agent", nil :: string?, nil :: Look?
 	if is_panel(turn) then
 		other = "From a panel on " .. (turn.device or "another device")
@@ -1314,7 +1386,17 @@ local function bubble(mesh: Mesh?, turn: Turn, index: number, before: Turn?, pro
 	end
 	if turn.text ~= "" then
 		local shown = if typing then string.sub(turn.text, 1, typing.shown) else turn.text
-		table.insert(body, ui.node("md", { key = "text", text = safe(shown), run = false, stream = typing ~= nil or turn.live == true }))
+		-- Only what a person sent: an agent can write about such a name.
+		local names = if turn.role == "agent" then {} else images_in(turn.text)
+		if #names > 0 then
+			shown = without_marks(shown)
+		end
+		if shown ~= "" then
+			table.insert(body, ui.node("md", { key = "text", text = safe(shown), run = false, stream = typing ~= nil or turn.live == true }))
+		end
+		for _, name in names do
+			table.insert(body, shot(state, name, "14lines"))
+		end
 	end
 	local actions = turn.actions or {}
 	if #actions > 0 then
@@ -1324,6 +1406,7 @@ local function bubble(mesh: Mesh?, turn: Turn, index: number, before: Turn?, pro
 		key = key, side = if mine then "end" else "start",
 		author = if panel then "From a panel" elseif mine then "You" elseif turn.role == "other" then other else speaker(agent, program),
 		avatar = if not mine then key else nil,
+		status = if away then (if turn.user then turn.user .. " on " else "From ") .. (turn.device or "") else nil,
 		continued = before ~= nil and before.role == turn.role and before.from == turn.from and before.peer == turn.peer and before.device == turn.device,
 		actions = if turn.text ~= "" and not mine then { { act = "copy" } } else nil,
 	}, body)
@@ -1377,6 +1460,14 @@ local function log(state: State, program: string, working: boolean, agent: Agent
 	local function on_the_way(queued: boolean)
 		for _, message in state.sent do
 			if message.to == chat.id and message.queued == queued then
+				local body: { any } = {}
+				local said = without_marks(message.text)
+				if said ~= "" then
+					table.insert(body, ui.node("md", { key = "text", text = safe(said), run = false }))
+				end
+				for _, name in images_in(message.text) do
+					table.insert(body, shot(state, name, "14lines"))
+				end
 				table.insert(children, ui.node("message", {
 					key = "s" .. message.n, side = "end", pending = message.status == nil,
 					status = if not message.status then "Sending…"
@@ -1384,7 +1475,7 @@ local function log(state: State, program: string, working: boolean, agent: Agent
 						elseif not working and program ~= "omp" then message.status .. ". It is in its mesh inbox"
 						elseif not working then message.status
 						elseif queued then "The agent reads it at its next step" else nil,
-				}, { ui.node("md", { key = "text", text = safe(message.text), run = false }) }))
+				}, body))
 			end
 		end
 	end
@@ -1394,7 +1485,7 @@ local function log(state: State, program: string, working: boolean, agent: Agent
 			on_the_way(false)
 		end
 		local number = state.gone + index
-		local node = bubble(state.mesh, turn, number, chat.turns[index - 1], program, agent, live and turn == last, if state.typing and state.typing.turn == number then state.typing else nil)
+		local node = bubble(state, state.mesh, turn, number, chat.turns[index - 1], program, agent, live and turn == last, if state.typing and state.typing.turn == number then state.typing else nil)
 		if node.p.avatar then
 			node.p.avatar = prefix .. "." .. name .. ".t" .. number .. ".face"
 		end
@@ -2066,6 +2157,7 @@ local function new_tab(cx: any, act: string, command: { string }, folder: string
 end
 
 local HOME = tern.getenv("HOME") or tern.getenv("USERPROFILE") or tern.plugin.dir
+local IMAGES = (tern.getenv("MESH_HOME") or HOME .. "/.rinci-mesh") .. "/images/"
 
 local function prompt_of(session: Session): string
 	return "Read the shared session " .. session.id .. " with mesh_sessions and continue its work."
@@ -2242,7 +2334,14 @@ tern.block.define("panel", {
 				if running(cx.pane) then
 					cx:render()
 				end
-			end, add = function() end, start = function() end, launch = function() end }
+			end, add = function() end, start = function() end, launch = function() end, picture = function() end }
+		state.picture = function(name)
+			if not PICTURES[name] then
+				local good, bytes = pcall(tern.fs.read, IMAGES .. name)
+				PICTURES[name] = if good then cx:blob(bytes, "image/webp") else nil
+			end
+			return PICTURES[name]
+		end
 		state.launch = function(command, folder)
 			new_tab(cx, "new", command, folder)
 		end
@@ -2281,7 +2380,18 @@ tern.block.define("panel", {
 		if key.name == "v" and (key.ctrl or key.meta) and not (key.alt or key.shift) then
 			local agent = agent_of(state)
 			if state.page or agent then
-				paste(if state.page then state.page.path else draft_of(state, (agent :: Agent).id), cx)
+				paste(if state.page then state.page.path else draft_of(state, (agent :: Agent).id), cx, function()
+					if agent and not state.page then
+						tell(state, { paste = agent.id })
+					end
+				end)
+			end
+			return false
+		end
+		if key.name == "paste" and (key.text or "") == "" then
+			local agent = agent_of(state)
+			if agent and not state.page then
+				tell(state, { paste = agent.id })
 			end
 			return false
 		end
@@ -2451,6 +2561,8 @@ tern.block.define("panel", {
 		elseif ev.act == "new" or ev.act == "exclude" then
 			open_page(state, cx, ev.act)
 			return
+		elseif ev.act == "drop-image" and agent then
+			table.remove(draft_of(state, agent.id).images or {}, tonumber(string.match(ev.id, "drop%-(%d+)$")) or 0)
 		elseif ev.act == "start-on" and state.mesh then
 			for _, found in groups(state, state.mesh) do
 				if found.device and string.sub(ev.id, -#found.key - 6) == "start-" .. found.key then

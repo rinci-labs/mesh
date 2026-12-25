@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { cleanName, cleanText, redact } from "./guard";
+import { cleanName, cleanText, cleanUser, redact } from "./guard";
 import { fromBase64Url, LIMITS, PEER_PATTERN, KEY_PATTERN, sha256, sign, toBase64Url, utf8, verify, type Statement } from "./protocol";
 import { fingerprint, type Config, type Device, type Store } from "./store";
 
@@ -20,6 +20,8 @@ export interface Turn {
   text: string;
   /** The sender's name, of a message over the mesh. It chose that itself. */
   from?: string;
+  /** What the user is called on the device of the panel it was written in. */
+  user?: string;
   /** Its peer id, which names its device. The sender cannot make it up; the device this turn comes from could. */
   peer?: string;
   /** What the agent did: a tool and what it was used on, without its output. */
@@ -100,10 +102,12 @@ interface Read {
 }
 
 /** What renderMessage in guard.ts made, taken apart again. */
-function meshMessage(shown: string): { text: string; from?: string; peer?: string } {
+function meshMessage(shown: string): { text: string; from?: string; peer?: string; user?: string } {
   const [, from, peer = "", text] = /^<mesh_message from="([^"]*)"(?: peer="([^"]*)")?[^>]*>\n([\s\S]*)\n<\/mesh_message>/.exec(shown) ?? [];
   if (text === undefined) return { text: shown };
-  return { text, from, ...(PEER_PATTERN.test(peer) ? { peer } : {}) };
+  // After the end of the message, where its sender cannot write.
+  const user = /^\(From your user (.{1,40}) in the Agents panel\./m.exec(shown.slice(shown.lastIndexOf("</mesh_message>")))?.[1];
+  return { text, from, ...(PEER_PATTERN.test(peer) ? { peer } : {}), ...(user ? { user } : {}) };
 }
 
 /** Written into an omp session for each folder it works in. */
@@ -323,6 +327,7 @@ export function cleanTurns(value: unknown): Turn[] {
     text: cleanText(String(turn.text ?? "")),
     ...(turn.live === true ? { live: true } : {}),
     ...(typeof turn.from === "string" ? { from: cleanName(turn.from) } : {}),
+    ...(typeof turn.user === "string" && cleanUser(turn.user) ? { user: cleanUser(turn.user) } : {}),
     ...(typeof turn.peer === "string" && PEER_PATTERN.test(turn.peer) ? { peer: turn.peer } : {}),
     actions: Array.isArray(turn.actions) ? turn.actions.slice(0, ACTIONS_MAX + 1).map((entry) => oneLine(cleanText(String(entry)), 200)) : [],
   }));

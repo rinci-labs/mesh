@@ -568,6 +568,15 @@
 	box-shadow: none;
 	font-family: var(--font-ui);
 }
+/* Images that go with the message. */
+[data-surface^='plugin.mesh.'] [data-id$='.composer.shots'] {
+	margin-bottom: 10px;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.composer.shots.'][data-id*='.drop-'] {
+	align-self: flex-start;
+	margin-left: 2px;
+}
+
 /* The menu of the model lines up with the text above it. */
 [data-surface^='plugin.mesh.'] [data-id$='.composer'] [data-id$='.bar'] {
 	margin-top: 8px;
