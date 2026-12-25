@@ -6,7 +6,7 @@ import { cleanName, cleanText } from "./guard";
 import { serveMcp } from "./mcp";
 import { checkPrograms } from "./setup";
 import { findNetwork, openTunnel, reachable, serveRoom, type Tunnel } from "./serve";
-import { fingerprint, folderKey, newInvite, normalizeRelay, openInvite, readInvite, Store } from "./store";
+import { fingerprint, folderKey, newInvite, normalizeRelay, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
 
 const HELP = `mesh: live messages between AI agents on any machine
 
@@ -69,6 +69,15 @@ function forget(label: string): void {
   });
 }
 
+/** The relay's own words are not shown: an agent may be reading. */
+const RELAY_REFUSALS: Record<number, string> = {
+  401: "wrong create key",
+  404: "no relay for this version of the mesh there",
+  409: "the room exists already",
+  410: "this mesh is out of date: update it",
+  429: "too many requests; wait a minute",
+};
+
 async function relayRequest(method: "POST" | "DELETE", invite: string): Promise<void> {
   const room = await openInvite(invite);
   const { protocol, hostname: host } = new URL(room.relay);
@@ -81,11 +90,11 @@ async function relayRequest(method: "POST" | "DELETE", invite: string): Promise<
   const response = await fetch(`${room.relay}/v2/rooms/${room.id}`, {
     method,
     headers: { authorization: `Bearer ${key}` },
+    redirect: "error",
     ...(method === "POST" ? { body: room.access } : {}),
   });
   if (response.ok) return;
-  const body = (await response.json().catch(() => null)) as { error?: string } | null;
-  throw new Error(`The relay refused: ${body?.error ?? `HTTP ${response.status}`}`);
+  throw new Error(`The relay refused: ${RELAY_REFUSALS[response.status] ?? `HTTP ${response.status}`}`);
 }
 
 async function withClient<T>(use: (client: MeshClient) => Promise<T>): Promise<T> {
@@ -134,6 +143,7 @@ async function relay(label: string, options: { tunnel: boolean; url?: string; on
     throw error;
   });
   let tunnel: Tunnel | undefined;
+  let watch: NodeJS.Timeout | undefined;
   try {
     if (options.tunnel) {
       console.log("Opening a tunnel. This can take up to a minute.");
@@ -158,8 +168,17 @@ async function relay(label: string, options: { tunnel: boolean; url?: string; on
         ? `The address changed. On your other machines run "mesh join ${label}" again, with the invite from "mesh invite ${label}".`
         : `To add another machine: "mesh invite ${label}" here, "mesh join ${label}" there.`);
     }
+    // `mesh delete` runs in another process, and the invite must stop working then.
+    watch = setInterval(() => {
+      const invite = store.invite(label);
+      if (invite && readInvite(invite).secret === secret) return;
+      clearInterval(watch);
+      server.end();
+      setTimeout(() => stopped.resolve(`The room "${label}" was deleted, so its relay stopped.`), 500);
+    }, 1_000);
     console.log(await stopped.promise);
   } finally {
+    clearInterval(watch);
     tunnel?.stop();
     await server.stop();
   }
@@ -275,12 +294,15 @@ async function main(): Promise<void> {
       console.error("Anyone with this invite can enter the room. Share it over a private channel.");
       return console.log(savedInvite(args[0]));
     }
-    case "leave":
-      savedInvite(need(args[0], "a label"));
-      forget(args[0]!);
-      return console.log("Left.");
+    case "leave": {
+      const label = need(args[0], "a label");
+      savedInvite(label);
+      const hosted = store.config().hosted.includes(label);
+      forget(label);
+      return console.log(hosted ? "Left. Its relay on this machine stops, if it was running." : "Left.");
+    }
     case "delete":
-      // A room of this machine's own relay is gone once nobody runs it.
+      // A relay on this machine sees that the room is gone, and ends it.
       if (!store.config().hosted.includes(need(args[0], "a label"))) await relayRequest("DELETE", savedInvite(args[0]));
       forget(args[0]!);
       return console.log("Deleted.");
@@ -336,7 +358,7 @@ async function main(): Promise<void> {
       return withClient(async (client) => {
         const result = await client.send(target, text, { waitMs });
         console.log(result.state === "delivered" ? "Delivered to the agent's program." : "Queued at the relay.");
-        if (result.reply) console.log(`\n${result.reply.from.name}:\n${cleanText(result.reply.text)}`);
+        if (result.reply) console.log(`\n${result.reply.from.name}${result.reply.replyTo ? "" : " (does not say what it answers)"}:\n${cleanText(result.reply.text)}`);
         else if (waitMs > 0) console.log("No reply in time.");
       });
     }
@@ -351,6 +373,7 @@ async function main(): Promise<void> {
 }
 
 try {
+  refuseProjectSettings([process.cwd()]);
   // Awaited here, or Bun exits with success while stdin is still being read.
   await main();
 } catch (error) {

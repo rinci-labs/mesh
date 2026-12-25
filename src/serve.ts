@@ -1,8 +1,8 @@
 /**
  * The relay on your own machine, for one room. It listens on the loopback
  * address, for a tunnel to make reachable, or on one network you name, such as
- * a VPN. Never on all of them. Nothing is written to disk, and unlike the Cloudflare relay it has no way to make or delete
- * rooms over the network.
+ * a VPN. Never on all of them. Nothing is written to disk, and unlike the
+ * Cloudflare relay it has no way to make or delete rooms over the network.
  */
 import { Database } from "bun:sqlite";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -21,6 +21,8 @@ interface Connection {
 export interface LocalRelay {
   address: string;
   stop(): Promise<void>;
+  /** Tells everyone that the room is over. */
+  end(): void;
 }
 
 export interface Network {
@@ -75,7 +77,7 @@ export async function serveRoom(
       // The same answer for another room's path as for a wrong token.
       const peer = await authenticate(request, room.id, pathname === `/v2/rooms/${room.id}` ? digest : undefined);
       if (peer instanceof Response) return peer;
-      const full = core.admit(peer.id);
+      const full = core.admit(peer.id, peer.ts);
       if (full) return refuse(503, full);
       return server.upgrade(request, { data: peer }) ? undefined : refuse(400, "Upgrade failed");
     },
@@ -100,6 +102,7 @@ export async function serveRoom(
 
   return {
     address: `http://${hostname}:${server.port}`,
+    end: () => core.end("room deleted"),
     async stop() {
       clearInterval(sweep);
       // Not core.end(): the room is not over, agents reconnect when it is back.

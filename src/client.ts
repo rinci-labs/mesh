@@ -1,7 +1,7 @@
 /** One agent session's connection to a room. */
 import { assertSendable, cleanName } from "./guard";
 import {
-  accessProof, ackStatement, AUTH_HEADER, authStatement, fromBase64Url, isEnvelope, isSealedMeta, KEY_PATTERN, LIMITS, messageStatement, metaStatement,
+  accessProof, ackStatement, AUTH_HEADER, authStatement, fromBase64Url, isEnvelope, isSealedMeta, KEY_PATTERN, LIMITS, MESSAGE_ID_PATTERN, messageStatement, metaStatement,
   PEER_PATTERN, sha256, sign, toBase64Url, utf8, verify,
   type AuthHeader, type Bytes, type ClientFrame, type Envelope, type RelayFrame, type SealedMeta, type WirePeer,
 } from "./protocol";
@@ -90,7 +90,7 @@ interface Pending {
 
 interface Waiter {
   to: string;
-  resolve(reply: Message): void;
+  resolve(reply?: Message): void;
 }
 
 async function newSessionKey(): Promise<{ key: CryptoKey; pub: string }> {
@@ -113,7 +113,21 @@ async function open(key: CryptoKey, box: { n: string; c: string }): Promise<stri
   }
 }
 
+/** Null for anything but a JSON object. */
+function parseObject(json: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(json);
+    return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+const messageKey = (from: string, id: string) => `${from} ${id}`;
+
 const KEYS_MAX = 1024;
+/** Two clocks that the relay each accepts can differ this much. */
+const CLOCKS_APART_MS = 2 * LIMITS.authSkewMs;
 /** Far above an honest relay's largest frame, the list of everyone online. */
 const FRAME_MAX = 1024 * 1024;
 const BACKLOG_MAX = 1_000;
@@ -139,8 +153,9 @@ export class MeshClient {
   private readonly roster = new Map<string, Peer>();
   private readonly pending = new Map<string, Pending>();
   private readonly waiters = new Map<string, Waiter>();
+  /** By sender and id, as is `seen`: one device must not use up another's ids. */
   private readonly held = new Map<string, Message>();
-  /** Accepted messages by id, for as long as a copy of them would still be accepted. */
+  /** Accepted messages, for as long as a copy of them would still be accepted. */
   private readonly seen = new Map<string, number>();
   private backlog = 0;
   private socket: WebSocket | null = null;
@@ -217,6 +232,9 @@ export class MeshClient {
 
   async send(target: string, text: string, options: SendOptions = {}): Promise<SendResult> {
     assertSendable(text);
+    if (options.replyTo && !MESSAGE_ID_PATTERN.test(options.replyTo)) {
+      throw new Error("Not sent: reply_to takes the id of a message, 32 letters and digits");
+    }
     if (this.socket?.readyState !== WebSocket.OPEN) {
       throw new Error(`Not connected to the mesh${this.reason ? `: ${this.reason}` : ". Try again shortly."}`);
     }
@@ -255,7 +273,10 @@ export class MeshClient {
       const state = await this.settled(promise, options.signal);
       return { id, state, reply: await reply };
     } catch (error) {
-      this.waiters.delete(id);
+      this.waiters.get(id)?.resolve();
+      // An answer may be in already, and its sender told so: it must not get lost.
+      const answer = await reply;
+      if (answer) this.guarded(() => this.options.onMessage(answer));
       throw error;
     } finally {
       this.pending.delete(id);
@@ -358,6 +379,7 @@ export class MeshClient {
     if (why === undefined) {
       const response = await fetch(url, {
         headers: this.headers,
+        redirect: "manual",
         signal: AbortSignal.timeout(5_000),
       }).catch(() => null);
       if (!response) why = "the relay cannot be reached";
@@ -448,20 +470,22 @@ export class MeshClient {
   /** The relay is not trusted: everything it hands over is checked here. */
   private async receive(env: Envelope): Promise<void> {
     if (!isEnvelope(env) || env.to !== this.id) return;
-    if (this.held.has(env.id)) return;
+    const key = messageKey(env.from, env.id);
+    if (this.held.has(key)) return;
     const device = env.from.split(".")[0]!;
     const { room } = this.options;
     const authentic = await verify(device, messageStatement(room.id, env), env.s);
     const body = authentic
       ? await this.pairKey(env.from, env.k, this.id, (await this.sessionKey).pub).then((key) => open(key, env), () => null)
       : null;
-    // Forged, damaged, or far too old to be honest: clear it from the queue.
-    if (!body || Date.now() - env.ts > LIMITS.acceptMs) return this.push({ t: "ack", id: env.id });
+    // Forged, damaged, or with a time no honest sender has: clear it from the queue.
+    const age = Date.now() - env.ts;
+    if (!body || age > LIMITS.acceptMs || age < -CLOCKS_APART_MS) return this.push({ t: "ack", id: env.id });
     // Its acknowledgement was lost: repeat that, but not the message.
-    if (this.seen.has(env.id)) return this.acknowledge(env.id, env.from);
+    if (this.seen.has(key)) return this.acknowledge(env.id, env.from);
 
-    const content = JSON.parse(body) as { text?: unknown; replyTo?: unknown; expectsReply?: unknown };
-    if (typeof content.text !== "string") return this.push({ t: "ack", id: env.id });
+    const content = parseObject(body);
+    if (typeof content?.text !== "string") return this.push({ t: "ack", id: env.id });
     const message: Message = {
       id: env.id,
       from: this.roster.get(env.from) ?? {
@@ -469,14 +493,14 @@ export class MeshClient {
       },
       text: content.text,
       sentAt: new Date(env.ts),
-      ...(typeof content.replyTo === "string" && /^[a-f0-9]{32}$/.test(content.replyTo) ? { replyTo: content.replyTo } : {}),
+      ...(typeof content.replyTo === "string" && MESSAGE_ID_PATTERN.test(content.replyTo) ? { replyTo: content.replyTo } : {}),
       expectsReply: content.expectsReply === true,
     };
     if (this.isTrusted(message.from)) return this.accept(message);
     // Set aside, not acknowledged: the sender sees "queued".
     this.push({ t: "hold", id: message.id });
     if (this.held.size >= HELD_MAX) this.held.delete(this.held.keys().next().value!);
-    this.held.set(message.id, message);
+    this.held.set(key, message);
     this.guarded(() => this.options.onHeld?.(message.from));
   }
 
@@ -486,14 +510,15 @@ export class MeshClient {
 
   private accept(message: Message): void {
     const now = Date.now();
-    for (const [id, at] of this.seen) {
-      if (now - at <= LIMITS.acceptMs + LIMITS.authSkewMs) break;
-      this.seen.delete(id);
+    for (const [key, at] of this.seen) {
+      if (now - at <= LIMITS.acceptMs + CLOCKS_APART_MS) break;
+      this.seen.delete(key);
     }
-    this.seen.set(message.id, now);
+    this.seen.set(messageKey(message.from.id, message.id), now);
     void this.acknowledge(message.id, message.from.id);
     // Models forget reply_to. With one open question to this agent, its next
-    // message is the answer; with several, it could be to any of them.
+    // message is handed over, without a claim that it is the answer: the relay
+    // could have kept an old one back. With several, it could be to any of them.
     const open = [...this.waiters.values()].filter((entry) => entry.to === message.from.id);
     const waiter = message.replyTo ? this.waiters.get(message.replyTo) : open.length === 1 ? open[0] : undefined;
     // Only the agent that was asked can answer the question.
@@ -502,11 +527,11 @@ export class MeshClient {
   }
 
   private releaseHeld(): void {
-    for (const [id, message] of this.held) {
+    for (const [key, message] of this.held) {
       let trusted = false;
       this.guarded(() => (trusted = this.isTrusted(message.from)));
       if (!trusted) continue;
-      this.held.delete(id);
+      this.held.delete(key);
       this.accept(message);
     }
   }
@@ -517,8 +542,10 @@ export class MeshClient {
     if (!(await verify(device, metaStatement(this.options.room.id, wire.id, wire.meta), wire.meta.s))) return null;
     const body = await open(this.options.room.box, wire.meta);
     if (!body) return null;
-    const meta = JSON.parse(body) as { name?: unknown; kind?: unknown; folder?: unknown; key?: unknown };
-    if (typeof meta.key !== "string" || !KEY_PATTERN.test(meta.key)) return null;
+    // One member's bad presence must not cost the others the list it is in.
+    const meta = parseObject(body);
+    if (typeof meta?.key !== "string" || !KEY_PATTERN.test(meta.key)) return null;
+    const name = (value: unknown, max?: number) => cleanName(typeof value === "string" ? value : "", max);
     if (this.peerKeys.size >= KEYS_MAX) {
       // The oldest that is not online.
       for (const id of this.peerKeys.keys()) {
@@ -533,9 +560,9 @@ export class MeshClient {
       id: wire.id,
       device,
       fingerprint: await fingerprint(device),
-      name: cleanName(String(meta.name ?? "")),
-      kind: cleanName(String(meta.kind ?? ""), 24),
-      folder: cleanName(String(meta.folder ?? ""), 40),
+      name: name(meta.name),
+      kind: name(meta.kind, 24),
+      folder: name(meta.folder, 40),
     };
   }
 

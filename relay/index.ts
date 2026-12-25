@@ -82,7 +82,7 @@ export class Room extends DurableObject<Env> {
     const room = new URL(request.url).pathname.split("/").pop()!;
     const peer = await authenticate(request, room, await this.ctx.storage.get<Bytes>("access"));
     if (peer instanceof Response) return peer;
-    const full = this.core.admit(peer.id);
+    const full = this.core.admit(peer.id, peer.ts);
     if (full) return refuse(503, full);
 
     const { 0: client, 1: server } = new WebSocketPair();

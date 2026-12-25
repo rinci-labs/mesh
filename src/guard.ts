@@ -15,16 +15,18 @@ export const INSTRUCTIONS = [
 ].join(" ");
 
 /**
- * Drops terminal escapes and other control characters, and characters that do
- * not show but that a model still reads: zero-width and direction marks, and
- * the tag block, which can spell out hidden instructions. Keeps tabs, newlines
- * and the joiners that emoji and some scripts need.
+ * Terminal escapes and other control characters, and characters that do not
+ * show but that a model still reads and that can spell out hidden text. Keeps
+ * tabs, newlines, and for now the three that emoji and some scripts need.
  */
 const HIDDEN =
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e01ef}]/gu;
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\ufff9-\ufffb]|(?![\u200c\u200d\ufe0f])\p{Default_Ignorable_Code_Point}/gu;
+/** Those three, where they do nothing: joiners next to ASCII or each other, an emoji mark without an emoji. */
+const IDLE_JOINER =
+  /(?<![^\u0000-\u007f\u200c\u200d])[\u200c\u200d]|[\u200c\u200d](?![^\u0000-\u007f\u200c\u200d\ufe0f])|(?<!\p{Extended_Pictographic})\ufe0f(?!\u20e3)/gu;
 
 export function cleanText(text: string): string {
-  return text.replaceAll("\r\n", "\n").replace(HIDDEN, "");
+  return text.replaceAll("\r\n", "\n").replace(HIDDEN, "").replace(IDLE_JOINER, "");
 }
 
 /** Names come from other machines and reach the model: a small alphabet only. */
@@ -44,7 +46,7 @@ export function renderMessage(message: Message): string {
   ].join(" ");
   // Loose on purpose: a model also reads "</ mesh_message>" as an end. The
   // second name is the tag Claude Code puts around pushed messages.
-  const text = cleanText(message.text).replace(/<(?=[\s\u200c\u200d/]*(?:mesh_message|channel)\b)/gi, "&lt;");
+  const text = cleanText(message.text).replace(/[<\uff1c\ufe64](?=[\s/]*(?:mesh_message|channel)\b)/gi, "&lt;");
   // `mesh send` and the Tern palette leave the room right after sending.
   const oneWay = message.from.kind === "cli" && !message.expectsReply
     ? " Sent from a command line that has already left: a reply cannot reach it."

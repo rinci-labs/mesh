@@ -3,15 +3,12 @@
  * the agent programs it finds. Run it again after an update.
  */
 import { rmSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { $ } from "bun";
 import { installPlugins } from "../src/setup";
 import { Store } from "../src/store";
 
 const root = join(import.meta.dir, "..");
-// `bun run` puts the clone's own dependencies on the PATH, and omp is one of
-// them, for its types. Only programs of this machine count.
-process.env.PATH = (process.env.PATH ?? "").split(delimiter).filter((folder) => !folder.includes("node_modules")).join(delimiter);
 const folder = (await $`${process.execPath} pm bin -g`.text()).trim();
 const command = join(folder, process.platform === "win32" ? "mesh.exe" : "mesh");
 

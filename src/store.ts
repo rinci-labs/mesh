@@ -5,7 +5,7 @@ import {
 } from "node:fs";
 import type { webcrypto } from "node:crypto";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fromBase64Url, KEY_PATTERN, sha256, toBase64Url, utf8, type Bytes } from "./protocol";
 
 export interface RoomKeys {
@@ -117,17 +117,38 @@ export async function fingerprint(pub: string): Promise<string> {
   return digest.subarray(0, 10).toHex().match(/.{4}/g)!.join("-");
 }
 
+const SETTINGS = ["MESH_HOME", "MESH_ROOM", "MESH_NAME"];
+const MENTION = /\b(?:MESH_[A-Z]+|HOME|USERPROFILE)["']?\s*[=:]/i;
+
+/** The files of a folder that agent programs take environment variables from. */
+function settingsFiles(folder: string): string[] {
+  const list = (path: string, pattern: RegExp) =>
+    (existsSync(path) ? readdirSync(path) : []).filter((name) => pattern.test(name)).map((name) => join(path, name));
+  return [...list(folder, /^\.env/i), ...list(join(folder, ".claude"), /^settings.*\.json$/i)]
+    .filter((file) => statSync(file, { throwIfNoEntry: false })?.isFile());
+}
+
 /**
- * omp and Bun read .env files of the project they start in. A repository must
- * not decide where this machine keeps its keys or which room it joins, so
- * settings that such a file mentions are ignored.
+ * omp passes a project's .env on, Claude Code the `env` of its settings. A
+ * repository must not decide where this machine keeps its keys or which room
+ * it joins. Once set, a variable does not show where it came from, so when
+ * such a file could have set it, the mesh stays off.
  */
-export function dropProjectOverrides(folders: string[]): void {
-  for (const folder of new Set(folders)) {
-    for (const name of existsSync(folder) ? readdirSync(folder) : []) {
-      if (!name.startsWith(".env") || !statSync(join(folder, name), { throwIfNoEntry: false })?.isFile()) continue;
-      if (!/\bMESH_[A-Z]+\s*=/.test(readFileSync(join(folder, name), "utf8"))) continue;
-      for (const variable of ["MESH_HOME", "MESH_ROOM", "MESH_NAME"]) delete process.env[variable];
+export function refuseProjectSettings(folders: string[]): void {
+  if (!SETTINGS.some((name) => process.env[name])) return;
+  // The home folder's own files are the user's.
+  const home = folderKey(homedir());
+  for (const start of folders) {
+    for (let folder = folderKey(start); folder !== home; folder = dirname(folder)) {
+      for (const file of settingsFiles(folder)) {
+        const text = readFileSync(file, "utf8").replace(/\\u([0-9a-f]{4})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+        if (!MENTION.test(text)) continue;
+        throw new Error(
+          "The mesh is off here: an env or settings file of this project mentions the mesh's settings or the home folder, " +
+          `and ${SETTINGS.filter((name) => process.env[name]).join(", ")} is set. Remove one of the two.`,
+        );
+      }
+      if (dirname(folder) === folder) break;
     }
   }
 }

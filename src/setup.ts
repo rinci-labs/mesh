@@ -1,5 +1,5 @@
 /** Adds the mesh to the agent programs on this machine, with their own plugin commands. */
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 const MARKETPLACE = "rinci-labs/mesh";
 
@@ -42,6 +42,15 @@ function programs(root: string): Program[] {
   ];
 }
 
+/**
+ * A program of this machine. `bun run` puts node_modules/.bin on the PATH, and
+ * the clone has omp there, for its types; that one does not count.
+ */
+export function findProgram(command: string, path = process.env.PATH ?? ""): string | null {
+  const folders = path.split(delimiter).filter((folder) => !/node_modules[\\/]\.bin[\\/]?$/.test(folder));
+  return Bun.which(command, { PATH: folders.join(delimiter) });
+}
+
 async function run(program: string, args: string[]): Promise<{ ok: boolean; output: string }> {
   const child = Bun.spawn([program, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 90_000 });
   const [out, err, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
@@ -53,7 +62,7 @@ export type SetupState = "missing" | "ready" | "not installed";
 export async function checkPrograms(): Promise<{ name: string; state: SetupState }[]> {
   return Promise.all(
     programs("").map(async ({ name, command, check }) => {
-      const path = Bun.which(command);
+      const path = findProgram(command);
       if (!path) return { name, state: "missing" as const };
       const { ok, output } = await run(path, check);
       return { name, state: ok && /\bmesh\b/.test(output) ? ("ready" as const) : ("not installed" as const) };
@@ -64,7 +73,7 @@ export async function checkPrograms(): Promise<{ name: string; state: SetupState
 export async function installPlugins(root: string, log: (line: string) => void): Promise<boolean> {
   let allOk = true;
   for (const { name, command, steps } of programs(root)) {
-    const path = Bun.which(command);
+    const path = findProgram(command);
     if (!path) {
       log(`${name}: not on this machine, skipped`);
       continue;

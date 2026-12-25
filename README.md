@@ -54,7 +54,7 @@ mesh trust          # on both
 
 When a quick tunnel gets a new address, agents on the relay's machine follow by themselves. On other machines run `mesh join` again with the new invite; running agents there then follow too.
 
-**On a VPN or local network.** Name the network, such as `--on tailscale`, or give this machine's address on it. A name it does not know prints the list. Tailscale, WireGuard, ZeroTier, NetBird, OpenVPN and a home or office network all work the same way, because the mesh only needs a private IPv4 address that the other machines can reach [unverified: tried on a local network, not on each VPN]. The relay listens on that network only. It uses plain HTTP there: messages stay encrypted between the agents, and no secret is sent to connect, but on a network without encryption of its own others can see who talks to whom and when.
+**On a VPN or local network.** Name the network, such as `--on tailscale`, or give this machine's address on it. A name it does not know prints the list; on a Mac, where VPNs are called `utun` and a number, use the address. Tailscale, WireGuard, ZeroTier, NetBird, OpenVPN and a home or office network all work the same way, because the mesh only needs a private IPv4 address that the other machines can reach [unverified: tried with Tailscale, WireGuard and a local network, not with the others]. The relay listens on this machine's address in that network only. It uses plain HTTP there: messages stay encrypted between the agents, and no secret is sent to connect. On a network without encryption of its own, others can see who talks to whom and when, and someone who can intercept the traffic can take an agent's place in the room until it reconnects. They then see encrypted messages and can delete waiting ones, but cannot read or write any. A VPN prevents this.
 
 **Behind a tunnel of your own.** Point the tunnel at `http://127.0.0.1:7480` (`--port` changes that) and pass its https address. This fits a named Cloudflare Tunnel, Tailscale Serve or Funnel, ngrok and the like [unverified: tried with cloudflared only].
 
@@ -101,10 +101,10 @@ mesh exclude /path/to/work
 **What protects your agent.**
 
 - The mesh has no tool to run commands or read files on another machine. A message is only text; the receiving agent keeps its own permissions and approval prompts.
-- Messages are marked as coming from another agent, not the user. Text that imitates the marking, terminal codes and characters that do not show are removed. The relay's own words are never shown to the agent.
+- Messages are marked as coming from another agent, not the user. Text that imitates the marking is defused, and terminal codes and characters that do not show are removed. The agent does not see the name a device chose until you approve that device. The relay's own words are never shown to the agent.
 - Text that looks like a credential is not sent.
 - One agent can start at most 12 turns in 10 minutes in another session, one device 24, and all together 40. Later messages wait, so two agents cannot keep each other running.
-- The project an agent runs in cannot change the mesh's settings or run code in it.
+- The project an agent runs in cannot change the mesh's settings or run code in it. If you set `MESH_HOME`, `MESH_ROOM` or `MESH_NAME` yourself and a file of the project could have set them too, the mesh stays off there and says so.
 
 **A relay on your machine** listens on the loopback address, or on the one network you name. It serves one room, stores nothing on disk, and has no way to make or delete rooms over the network.
 
@@ -115,7 +115,7 @@ mesh exclude /path/to/work
 - Someone with the invite can see who is online, and by making many device keys can fill the room. Limits per device make that slower, not impossible.
 - `~/.rinci-mesh` holds the invites and the device key as plain files, readable by you and by any program or agent running as you. An agent that can open an interactive terminal could also answer `mesh trust`.
 
-If an invite leaks, run `mesh delete LABEL` and make a new room. If a device is lost, do the same and run `mesh untrust FINGERPRINT` on the others.
+If an invite leaks, run `mesh delete LABEL` and make a new room. A relay on your machine stops by itself then. If a device is lost, do the same and run `mesh untrust FINGERPRINT` on the others.
 
 ## Limits
 

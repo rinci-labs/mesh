@@ -45,7 +45,7 @@ export async function authenticate(
   request: Request,
   room: string,
   accessDigest: Bytes | undefined,
-): Promise<{ id: string; meta: SealedMeta } | Response> {
+): Promise<{ id: string; ts: number; meta: SealedMeta } | Response> {
   const header = request.headers.get(AUTH_HEADER) ?? "";
   // One answer for "no such room" and "wrong invite".
   const expected = accessDigest && (await sha256(await accessProof(accessDigest, header)));
@@ -61,12 +61,14 @@ export async function authenticate(
     verify(auth.pub, authStatement(room, auth), auth.sig),
     verify(auth.pub, metaStatement(room, id, auth.meta), auth.meta.s),
   ]);
-  return authOk && metaOk ? { id, meta: auth.meta } : refuse(401, "Bad device signature");
+  return authOk && metaOk ? { id, ts: auth.ts, meta: auth.meta } : refuse(401, "Bad device signature");
 }
 
 export class RoomCore<S extends RoomSocket> {
   /** Send budgets. Lost when the room sleeps, which needs it to be idle anyway. */
   private readonly budgets = new Map<string, { tokens: number; at: number }>();
+  /** When each session last signed in, by its own clock, while that sign-in would still pass. */
+  private readonly signIns = new Map<string, number>();
 
   constructor(private readonly host: RoomHost<S>) {}
 
@@ -80,10 +82,18 @@ export class RoomCore<S extends RoomSocket> {
   }
 
   /**
-   * Null when there is room for this session, else why not. Sessions that died
-   * without leaving make way, but not at the cost of another device's mail.
+   * Null when this session may come in, else why not. A sign-in counts once:
+   * without TLS someone can copy it, and would take over the session's place.
    */
-  admit(id: string): string | null {
+  admit(id: string, ts: number): string | null {
+    for (const [key, at] of this.signIns) if (at < Date.now() - LIMITS.authSkewMs) this.signIns.delete(key);
+    if (ts <= (this.signIns.get(id) ?? 0)) return "This sign-in was used before";
+    this.signIns.set(id, ts); // Also when the room is full: a copy could wait for a place.
+    return this.makeRoom(id);
+  }
+
+  /** Sessions that died without leaving make way, but not at the cost of another device's mail. */
+  private makeRoom(id: string): string | null {
     const online = this.online();
     if (online.has(id)) return null;
     const device = deviceOf(id);
