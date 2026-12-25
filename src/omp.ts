@@ -106,7 +106,7 @@ export default function mesh(pi: ExtensionAPI) {
       label: "Mesh sessions",
       description: SESSIONS_TOOL,
       parameters: z.object({
-        session: z.string().optional().describe("Id from the list. Leave out to get the list"),
+        session: z.string().optional().describe("Link, path, id or words of its title. Leave out for the list"),
         page: z.number().optional().describe("Page of a long session. The last one if left out"),
       }),
       approval: "read",
@@ -244,6 +244,10 @@ export default function mesh(pi: ExtensionAPI) {
         return file ? { file, program: "omp" } : null;
       },
       folders: worked,
+      reads(kept) {
+        for (const folder of kept) folders.add(folder);
+        noteFolders();
+      },
       writing() {
         const blocks = Array.isArray(answer?.content) ? (answer.content as { type?: string; text?: string }[]) : [];
         return blocks.map(({ type, text }) => (type === "text" && text ? text : "")).filter(Boolean).join("\n\n");

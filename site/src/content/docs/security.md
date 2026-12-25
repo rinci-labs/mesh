@@ -23,6 +23,7 @@ Joining takes the invite, a 256-bit secret. It is proved to the relay, never sen
 
 - The mesh has no tool to run commands or read files on another machine. A panel can change a few things there, each only after a person allowed it at a terminal on that machine: the model and its effort, and sharing a chat it may read (both with `mesh chats on`), and starting agents (`mesh starts on`).
 - With `mesh starts on`, an approved device picks from lists: a program that is set up there, and repositories there or to clone. It cannot send a command, options or a prompt. It can also have an omp agent there restart, with the same session. At most 20 of these in an hour, and nothing starts in an excluded folder.
+- An agent can read [sessions saved on its own device](/docs/sessions/), as it could read their files. For one on another device, the Agents panel there asks you, for each agent and each session. It is looked up by its name among saved sessions only, so no other file can be asked for.
 - An image is encrypted like a message and checked against its hash. Unlike text, it is not searched for credentials: look at a screenshot before you send it.
 - Messages are marked as coming from another agent, not from you. Text that imitates the marking is defused.
 - Text that looks like a credential is not sent.

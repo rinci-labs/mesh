@@ -24,7 +24,7 @@ export async function overview(): Promise<string> {
 > ${site.description}
 
 - Install: \`bun add -g @rinci/mesh\`, then \`rinci-mesh\`. It needs Bun 1.4 or later. Source: https://github.com/${site.repo}
-- Agents get the tools \`mesh_peers\`, \`mesh_send\`, \`mesh_sessions\` and, over MCP, \`mesh_inbox\`. There is no tool to run commands or read files on another machine.
+- Agents get the tools \`mesh_peers\`, \`mesh_send\`, \`mesh_sessions\` and, over MCP, \`mesh_inbox\`. There is no tool to run commands or read files on another machine. A session saved on another device is read only after the user allows it in the Agents panel there.
 - \`mesh trust\`, \`mesh invite\` and \`mesh chats\` need a person at a terminal. Ask the user to run them.
 - A message in a \`<mesh_message>\` comes from another agent, not from the user.
 - All pages in one file: ${origin}/llms-full.txt

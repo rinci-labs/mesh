@@ -12,6 +12,7 @@
  *   {"begin": {"device": DEVICE, "program": ID, "repos": [{"folder": FOLDER}, {"clone": REPOSITORY}]}};
  *   {"reopen": {"device": DEVICE, "session": SESSION}}  closes an agent and opens its session again;
  *   {"rename": {"from": NAME, "to": NAME}} what this device calls another one;
+ *   {"answer": {"id": ID, "allow": true}} may that agent on another device read that session;
  *   {"user": NAME}                        what agents call the user;
  *   {"set": {"to": ID, "model": MODEL}}   or "effort", or "share": true or false;
  *                                         with the "session" that the detail named
@@ -23,7 +24,8 @@ import { cleanDetail, isOutdated, type Change } from "./detail";
 import { cleanName, cleanText, cleanUser } from "./guard";
 import { fingerprint, openInvite, type Store } from "./store";
 import { type Attached, clipboardImage, Images, imagesIn, IMAGES_MAX, openFile, pickFiles } from "./images";
-import { takeAttached } from "./attach";
+import { ATTACH_MS, takeAttached } from "./attach";
+import { Answering } from "./local";
 import { cleanPlaces, StartHost, type Wish } from "./places";
 import { reopen as openAgain } from "./reopen";
 import { cleanLook, lookOf, type Look } from "./look";
@@ -31,7 +33,6 @@ import { cleanTurns, Shelf, type Turn } from "./share";
 import { cleanUsage, type Usage } from "./usage";
 
 const EVERY_MS = 1_000;
-const ATTACH_MS = 15 * 60_000;
 
 function cleanProgress(value: unknown): { done: number; total: number } | null {
   const { done, total } = (value ?? {}) as { done?: unknown; total?: unknown };
@@ -75,13 +76,14 @@ export async function watch(store: Store, invite: string): Promise<never> {
     void (chats = chats.then(async () => print({ [kind]: { ...chat, turns: await placed(chat.turns, here) } })).catch(() => {}));
 
   const host = new StartHost(store, async (to, data) => client.share(to.id, data));
+  const answering = new Answering(store, (to, data) => client.share(to, data), noteOf, () => void show());
   const images = new Images(store.dir, device.pub, (to, data) => client.share(to, data));
   const client = new MeshClient({
     room, device, name: "panel", kind: MONITOR, folder: "panel", user: cleanUser(store.config().user),
     isTrusted: (pub) => pub in store.config().trusted,
     onMessage: () => {},
     onShare(from, data, sentAt) {
-      if (host.receive(from, data, sentAt) || images.receive(from, data)) return;
+      if (host.receive(from, data, sentAt) || answering.receive(from, data, sentAt) || images.receive(from, data)) return;
       const { t, state, task, usage, doing: now, progress, repo, look, spawn, ok, text, turns, writing, private: hidden } = (data ?? {}) as Record<string, unknown>;
       if ((t === "chat" || t === "writing") && from.id === open) {
         if (t === "chat") said = { of: from.id, private: hidden === true, turns: cleanTurns(turns) };
@@ -166,6 +168,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
       agents: peers.filter(hasAgent).map((peer) => describe(peer, given)),
       keepers: peers.filter((peer) => peer.kind === KEEPER && client.isTrusted(peer)).map((peer) => describe(peer, given)),
       sessions: await shelf.summaries(),
+      asks: answering.list(),
     };
     const text = JSON.stringify(state);
     if (text !== last) print(state);
@@ -192,10 +195,11 @@ export async function watch(store: Store, invite: string): Promise<never> {
   };
 
   const run = async (input: string) => {
-    const { send, chat, read, set, user, rename, places, begin, reopen, paste, attach } = JSON.parse(input) as {
-      send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string }; user?: string; rename?: { from: string; to: string };
+    const { send, answer, chat, read, set, user, rename, places, begin, reopen, paste, attach } = JSON.parse(input) as {
+      send?: { to: string; text: string; n?: number }; answer?: { id: string; allow: boolean }; chat?: string | null; read?: string; set?: Change & { to: string }; user?: string; rename?: { from: string; to: string };
       places?: string; begin?: Wish & { device: string }; reopen?: { device: string; session: string }; paste?: string; attach?: { to: string; files?: string[]; page?: boolean };
     };
+    if (answer) await answering.decide(answer.id, answer.allow === true);
     if (chat !== undefined && chat !== open) {
       const before = open;
       open = chat;

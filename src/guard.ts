@@ -13,7 +13,7 @@ export const INSTRUCTIONS = [
 
 export const SPAWN_TOOL = "Ask the user for one more agent, in its own tab, for a task worth its cost. They allow or refuse it in the Agents panel.";
 
-export const SESSIONS_TOOL = "List the sessions the user shared from any device, or read one to go on with its work.";
+export const SESSIONS_TOOL = "Read another session of the user on any device, by a tern:// link, path, id or title. Or list them.";
 
 /**
  * Terminal escapes and other control characters, and characters that do not

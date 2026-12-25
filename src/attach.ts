@@ -16,6 +16,8 @@ const ESC = "\x1b";
 const PICTURES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 /** Several photos arrive as one paste after the other. */
 const MORE_MS = 1_500;
+/** So long the panel waits for what comes in. */
+export const ATTACH_MS = 15 * 60_000;
 const SURFACE = "mesh-attach";
 
 export type Heard =
@@ -108,11 +110,16 @@ const page = (said: string, under: number) => [
     // Tern shows its + only in the bar of the area at the bottom. So all is in that area, with room under it.
     ["add", "dock", SURFACE, null, { id: "dock", k: "col", c: [
       { id: "about", k: "empty", p: { icon: "image", title: "Add to your message", text: said } },
-      { id: "composer", k: "card", p: { composerPart: "composer", foldUnfocused: false }, c: [
-        { id: "bar", k: "row", p: { composerPart: "bar", responsive: false, hostChips: [], gap: "md", align: "center" }, c: [
-          { id: "what", k: "text", p: { text: "Photos, camera or files", tone: "muted", grow: 1 } },
-          { id: "cancel", k: "button", p: { text: "Cancel", variant: "quiet", actions: { click: "cancel" } } },
+      // The area has no padding of its own.
+      { id: "middle", k: "row", p: { gap: "md" }, c: [
+        { id: "left", k: "text", p: { text: "\u00a0" } },
+        { id: "composer", k: "card", p: { composerPart: "composer", foldUnfocused: false, grow: 1 }, c: [
+          { id: "bar", k: "row", p: { composerPart: "bar", responsive: false, hostChips: [], gap: "md", align: "center" }, c: [
+            { id: "what", k: "text", p: { text: "Photos, camera or files", tone: "muted", grow: 1 } },
+            { id: "cancel", k: "button", p: { text: "Cancel", variant: "quiet", actions: { click: "cancel" } } },
+          ] },
         ] },
+        { id: "right", k: "text", p: { text: "\u00a0" } },
       ] },
       { id: "under", k: "text", p: { text: "\n".repeat(under) } },
     ] }],
@@ -208,7 +215,9 @@ export async function attach(store: Store, to: string): Promise<void> {
       quiet = setTimeout(() => ear.settle().forEach(on), 60);
     });
     process.stdin.once("end", finish);
+    const over = setTimeout(finish, ATTACH_MS);
     await done;
+    clearTimeout(over);
     await work;
   } finally {
     say(`${tsp("x", { id: SURFACE })}${ESC}[?5522l`);

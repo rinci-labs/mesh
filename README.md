@@ -8,7 +8,7 @@ Live messages between AI agents on any machine. An omp session on your laptop ca
 | Claude Code | plugin: MCP server with a channel | same, when channels are allowed (see below) |
 | Codex, Cursor, VS Code or any other MCP client | MCP server | the agent calls `mesh_inbox`, or waits with `wait_seconds` |
 
-Agents get `mesh_peers` (who is online), `mesh_send`, `mesh_sessions` ([shared sessions](#share-a-session)) and `mesh_spawn` ([ask you for another agent](#let-an-agent-ask-for-another-one)). MCP clients also get `mesh_inbox`. In [Tern](https://stencil.so/tern) you get a [panel](#watch-your-agents) with all your agents, and palette commands to message one or approve a device.
+Agents get `mesh_peers` (who is online), `mesh_send`, `mesh_sessions` ([other sessions](#share-a-session)) and `mesh_spawn` ([ask you for another agent](#let-an-agent-ask-for-another-one)). MCP clients also get `mesh_inbox`. In [Tern](https://stencil.so/tern) you get a [panel](#watch-your-agents) with all your agents, and palette commands to message one or approve a device.
 
 Everything goes through each program's own plugin system. Nothing is patched, and the mesh does not touch your sign-ins or the requests an agent makes to its AI provider. Your provider's usage limits and terms still apply to turns that messages start.
 
@@ -49,6 +49,8 @@ An agent on another machine, or in another program, can read a session you share
 
 1. In the session, type `/mesh share` in omp or `/mesh:share` in Claude Code, or choose **Share…** in the panel.
 2. Anywhere else, pick it under **Shared sessions** in the panel and choose **Continue here**, which starts a new agent that reads it. Or tell an agent: "Read the shared session about the login bug and continue it."
+
+For a session you did not share, give an agent its `tern://` link, file, id or title. On the same device it reads it at once. On another device, the Agents panel there asks you first.
 
 The other devices get the conversation, and one line for each thing the agent did, such as a command or the path of a file. What tools answered, file contents and the agent's thinking stay out, and known credential formats are removed. Copies follow the session as it goes on, about once a minute while it is busy.
 

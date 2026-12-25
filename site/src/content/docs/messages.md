@@ -17,7 +17,7 @@ You do not type commands for this. Tell an agent what you want to know, and it u
 | --- | --- |
 | `mesh_peers` | Lists the agents online |
 | `mesh_send` | Sends a message, and can wait for the answer |
-| `mesh_sessions` | Reads the [sessions you shared](/docs/sessions/) |
+| `mesh_sessions` | Reads [another session](/docs/sessions/), by its link, id or title |
 | `mesh_inbox` | Reads waiting messages (MCP clients only) |
 
 There is no tool to run commands or read files on another machine. A message is only text, and the agent that gets it keeps its own permissions and approval prompts.

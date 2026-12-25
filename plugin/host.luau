@@ -30,7 +30,10 @@ type Agent = {
 	progress: { done: number, total: number }?, repo: string?, branch: string?,
 }
 type Session = { id: string, at: number, title: string, program: string, folder: string, turns: number, device: string }
+-- An agent on another device wants to read a session that is saved here.
+type Ask = { id: string, who: string, device: string, title: string, folder: string, kept: boolean }
 type Mesh = {
+	asks: { Ask }?,
 	-- The approved ones, by the user's name for them.
 	devices: { string },
 	chats: boolean, user: string,
@@ -79,6 +82,8 @@ type Page = {
 }
 type Typing = { turn: number, shown: number, rate: number, ticking: boolean }
 type State = {
+	-- The last question of an agent that a toast told about.
+	asked: string?,
 	-- No room on this machine yet.
 	setup: boolean,
 	-- The guide shows in place of a chat, once it is read.
@@ -749,6 +754,11 @@ local function connect(state: State, cx: any)
 					state.setup, state.mesh = true, nil
 				elseif data.agents then
 					state.setup = false
+					local ask = if data.asks then data.asks[#data.asks] else nil
+					if ask and ask.id ~= state.asked then
+						state.asked = ask.id
+						cx:toast("info", ask.who .. " on " .. ask.device .. " asks to read a session", "Answer in the Agents panel")
+					end
 					update(state, data)
 					follow_reopened(state)
 					state.add()
@@ -1217,7 +1227,7 @@ local function step_of(mesh: Mesh?, action: string): (string, string?)
 	elseif tool == "mesh_spawn" then
 		return "Ask to start an agent", nil
 	elseif tool == "mesh_sessions" then
-		return "Read shared sessions", nil
+		return "Read a session", nil
 	elseif tool == "mesh_inbox" then
 		return "Read messages", nil
 	end
@@ -2311,10 +2321,42 @@ local function spawn_box(agent: Agent, spawn: Spawn, starting: boolean): any
 	})
 end
 
+-- Nothing of a session leaves this device before the user says so here.
+local function ask_page(ask: Ask): any
+	local name = string.gsub(ask.who, "%-%x%x%x%x$", "")
+	local children: { any } = {
+		ui.lines({
+			ui.text({ span("Let " .. string.upper(string.sub(name, 1, 1)) .. string.sub(name, 2) .. " read a session?", "title") }),
+			ui.text({ span("This agent on " .. ask.device .. " asks for one that is saved here.", "muted") }),
+		}),
+		box("session", ui.node("icon", { name = "history", tone = "muted" }), { span(ask.title, "strong") }, ask.folder, {}),
+	}
+	if ask.kept then
+		table.insert(children, ui.node("row", { key = "kept", gap = "sm", align = "center" }, {
+			ui.node("icon", { name = "warn", tone = "warning" }),
+			ui.node("text", { key = "why", grow = 1, shrink = 1, spans = { span("You keep this folder out of the mesh. If you allow it, " .. ask.device .. " gets what was said there.", "warning") } }),
+		}))
+	end
+	table.insert(children, ui.node("row", { key = "acts", gap = "sm", justify = "end" }, {
+		ui.node("button", { key = "refuse", text = "Deny", actions = { click = "refuse" } }),
+		ui.node("button", { key = "let", text = "Allow", variant = "primary", actions = { click = "let" } }),
+	}))
+	return ui.node("col", { key = "page", gap = "md" }, children)
+end
+
+-- The question to answer next. It waits while another window is open, so that no click lands on it by chance.
+local function ask_of(state: State): Ask?
+	local asks = if state.mesh then state.mesh.asks else nil
+	return if asks and not state.page and not state.guide and not state.share then asks[1] else nil
+end
+
 -- What stands over the chat, as a window of its own, if anything does.
 local function page_over(state: State, mesh: Mesh): any?
 	local agent = agent_of(state)
-	if state.page and state.page.look then
+	local ask = ask_of(state)
+	if ask then
+		return ask_page(ask)
+	elseif state.page and state.page.look then
 		return look_page(state.page, if state.last then state.last.kind else nil, state.last ~= nil and state.last.dressable == true)
 	elseif state.page and state.page.act == "me" then
 		return name_page(state.page, mesh.devices)
@@ -2407,7 +2449,7 @@ end
 
 local function focus(state: State, cx: any)
 	local agent = agent_of(state)
-	if agent and not state.guide and not state.page and not state.share then
+	if agent and not state.guide and not state.page and not state.share and not ask_of(state) then
 		cx:frame({ { "focus", "main.split.chat.composer.draft-" .. key_of(agent.id) } })
 	end
 end
@@ -2931,6 +2973,13 @@ tern.block.define("panel", {
 			end
 			add(state, cx)
 			return
+		elseif ev.act == "let" or ev.act == "refuse" then
+			local ask = ask_of(state)
+			if ask and state.mesh and state.mesh.asks then
+				tell(state, { answer = { id = ask.id, allow = ev.act == "let" } })
+				table.remove(state.mesh.asks, 1)
+			end
+			return
 		elseif (ev.act == "allow" or ev.act == "deny") and agent and agent.spawn then
 			local allow = ev.act == "allow"
 			state.starting = if allow then agent.spawn else nil
@@ -3029,7 +3078,7 @@ tern.block.define("panel", {
 			under = ui.node("spinner", { label = { span("Connecting to your agents", "muted") } })
 		end
 		return { main = ui.col(given(under, if page then ui.node("col", { key = "over" }, {
-			ui.node("col", { key = "shade", actions = { click = if state.share and not state.page and not state.guide then "unsharing" else "unguide" } }, { ui.text(" ") }),
+			ui.node("col", { key = "shade", actions = if mesh and ask_of(state) then {} else { click = if state.share and not state.page and not state.guide then "unsharing" else "unguide" } }, { ui.text(" ") }),
 			page,
 		}) else nil)) }
 	end,

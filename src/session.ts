@@ -8,7 +8,8 @@ import type { Change, Detail } from "./detail";
 import { cleanLook, lookOf, type Look } from "./look";
 import { Images, imagesIn, whereabouts, withoutNames } from "./images";
 import { repoOf } from "./repo";
-import { Shelf } from "./share";
+import { Asking, findSaved, readSaved, recentHere, savedId, sessionName } from "./local";
+import { ExcludedError, Shelf, showPage } from "./share";
 import { fingerprint, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
 import { ShareSync } from "./sync";
 
@@ -38,11 +39,15 @@ export interface SessionOptions {
   writing?: Watched["writing"];
   /** Folders the session worked in, besides what its file says. */
   folders?: Watched["folders"];
+  /** The agent is about to read a session that worked in these folders, which the user keeps out of the mesh. */
+  reads?(folders: string[]): void;
   /** Tasks and models, for a panel that has this agent open. */
   detail?(): Partial<Detail>;
   /** Switches the model or the effort, and says what came of it. */
   change?(change: Change): Promise<string>;
   store?: Store;
+  /** Where omp and Claude Code keep their sessions, if not in the home folder. */
+  home?: string;
   /** Starts agents for approved devices. True when the data was about that. */
   starts?(from: Peer, data: unknown, sentAt: number): boolean;
 }
@@ -91,6 +96,7 @@ export class MeshSession {
 
   private readonly sync: ShareSync;
   private readonly images: Images;
+  private readonly asking: Asking;
   private readonly feed: ActivityFeed;
   private look: Look;
   /** The session the look belongs to, once it is saved. */
@@ -109,6 +115,7 @@ export class MeshSession {
     this.client.rename(this.title(this.look));
     this.images = new Images(store.dir, shelf.device.pub, (to, data) => this.client.share(to, data));
     this.sync = new ShareSync(this.client, store, shelf);
+    this.asking = new Asking(this.client, shelf.device.pub, (text) => void options.deliver(text, true));
     this.feed = new ActivityFeed(this.client, {
       activity: async () => {
         const activity = await options.activity?.();
@@ -163,7 +170,7 @@ export class MeshSession {
           const { t, chat } = (data ?? {}) as { t?: unknown; chat?: unknown };
           if (t === "watch") self.feed.watchedBy(from, chat === true);
           else if (t === "set") void self.feed.change(from, data, sentAt);
-          else if (!self.images.receive(from, data) && !options.starts?.(from, data, sentAt)) self.sync.receive(from, data);
+          else if (!self.asking.receive(from, data) && !self.images.receive(from, data) && !options.starts?.(from, data, sentAt)) self.sync.receive(from, data);
         },
         onHeld: (from) => {
           if (self.announced.has(from.device)) return;
@@ -305,9 +312,24 @@ export class MeshSession {
     return messages.length ? messages.map(({ text }) => text).join("\n\n") : "No messages.";
   }
 
-  /** The sessions the user shared, or one of them. */
-  sessions(id?: string, page?: number): Promise<string> {
-    return id ? this.shelf.show(id, page) : this.shelf.list();
+  /** The sessions the user shared and the last ones here, or one of any device by its id, link, path or title. */
+  async sessions(given?: string, page?: number): Promise<string> {
+    const wanted = given?.trim();
+    if (!wanted) return [await this.shelf.list(), await recentHere(this.store, [this.options.chat?.()?.file], this.options.home)].filter(Boolean).join("\n\n");
+    if (this.shelf.has(wanted)) return this.shelf.show(wanted, page);
+    const saved = await findSaved(wanted, this.store, this.options.home);
+    if (!saved) {
+      const { page: read, from } = await this.asking.read(wanted, page);
+      return showPage(read, sessionName(wanted)!.slice(-8), from.fingerprint, "The user allowed you to read it.");
+    }
+    const { page: read, folders } = await readSaved(saved, page);
+    const kept = folders.filter((folder) => this.store.isExcluded(folder));
+    if (kept.length > 0) {
+      // From here on this session knows what is in there, so it must not be shown elsewhere either.
+      if (!this.options.reads) throw new ExcludedError("That session worked in a folder that the user keeps out of the mesh. Tell the user.");
+      this.options.reads(kept);
+    }
+    return showPage(read, savedId(saved), "this device", kept.length > 0 ? "The user keeps its folder out of the mesh: pass nothing of it on to other agents." : "");
   }
 
   /** The key of the session the agent is in now, or "" while it is not saved. */

@@ -71,7 +71,7 @@ Most take the same JSON as Cursor. Look for "MCP servers" in its settings.
 | `mesh_peers` | | Lists the agents online |
 | `mesh_send` | `to`, `text`, and if you like `reply_to`, `reply_expected`, `wait_seconds` (at most 50) | Sends a message, and can wait for the answer |
 | `mesh_inbox` | | Reads waiting messages |
-| `mesh_sessions` | `session`, `page` | Lists the [sessions you shared](/docs/sessions/), or reads one |
+| `mesh_sessions` | `session`, `page` | Lists [sessions](/docs/sessions/), or reads one by its link, path, id or title |
 
 ## How messages arrive
 

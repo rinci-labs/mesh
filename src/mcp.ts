@@ -54,7 +54,7 @@ const TOOLS = [
     inputSchema: {
       type: "object" as const,
       properties: {
-        session: { type: "string", description: "Id from the list. Leave out to get the list" },
+        session: { type: "string", description: "Link, path, id or words of its title. Leave out for the list" },
         page: { type: "number", description: "Page of a long session. The last one if left out" },
       },
     },

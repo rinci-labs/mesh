@@ -10,6 +10,7 @@ import { MeshSession } from "../src/session";
 import { version } from "../package.json";
 import { isOutdated } from "../src/detail";
 import { sha256 } from "../src/protocol";
+import { Answering, Asking, findSaved, sessionName } from "../src/local";
 import { notedPane, notePane, ompSession, titledPane } from "../src/reopen";
 import { cleanTurns, liveChat, readTranscript, Shelf, shortId, type ShareRecord } from "../src/share";
 import { folderKey, newInvite, openInvite, Store } from "../src/store";
@@ -435,7 +436,7 @@ test("a laptop shares, a server keeps it, and a third device reads it once the l
   approve(other, laptop, server, tablet);
 
   const open = async ({ store, home }: Machine) => {
-    const session = (await MeshSession.open({ kind: "test", cwd: home, store, notify() {}, deliver: () => true }))!;
+    const session = (await MeshSession.open({ kind: "test", cwd: home, store, home, notify() {}, deliver: () => true }))!;
     sessions.push(session);
     await until(() => session.client.status === "online");
     return Object.assign(session, { tick: () => (session as unknown as { sync: ShareSync }).sync.tick() });
@@ -708,4 +709,93 @@ test("the tab of an agent is found for certain, or not at all", async () => {
   expect(notedPane(home, join(home, "other.jsonl"))).toBeNull();
   notePane(home, file, "../x");
   expect(notedPane(home, file)?.pane).toBe(42);
+});
+
+const ID = "01a2a7e1-9c22-7371-8759-384d58194eb1";
+const saveOmp = async (home: string, folder: string, title: string, id = ID, request = "Fix the login") => {
+  const file = join(home, ".omp/profiles/work/agent/sessions/--x--", `2026-12-24T11-48-30-370Z_${id}.jsonl`);
+  await Bun.write(file, omp(folder, request).replace("\n", `\n${JSON.stringify({ type: "title_change", title })}\n`));
+  return file;
+};
+
+test("a session is named by a link, a path of any system or an id, and never by another file", () => {
+  const name = `2026-12-24T11-48-30-370Z_${ID}`;
+  const path = `C:\\Users\\a\\.omp\\profiles\\work\\agent\\sessions\\--D--x--\\${name}.jsonl`;
+  expect(sessionName(`tern://omp?v=1&pane=17&session=${encodeURIComponent(path)}`)).toBe(name);
+  expect([path, `/home/a/${name}.jsonl`, name, ID, "58194eb1"].map(sessionName)).toEqual([name, name, name, ID, "58194eb1"]);
+  // Words are looked for in titles, and nothing here can lead out of the folders of sessions.
+  expect(["login bug", "refactoring", "tern://omp?session=%", "../../.ssh/id", "C:\\x\\..", ""].map(sessionName)).toEqual([null, null, null, null, null, null]);
+});
+
+test("an agent finds a session of this device by its id or title, and lists none of a folder that is kept out", async () => {
+  const { store, home } = await machine();
+  const file = await saveOmp(home, "/work/shop", "Login bug");
+  await saveOmp(home, "/work/secret", "Login secret", "01a2a7e1-0000-7371-8759-aaaaaaaaaaaa");
+  store.update(({ excluded }) => void excluded.push(folderKey("/work/secret")));
+  for (const given of [ID, "58194eb1", "bug login", file]) expect((await findSaved(given, store, home))?.file).toBe(file);
+  expect(await findSaved("secret", store, home)).toBeNull();
+  expect(await findSaved("99999999", store, home)).toBeNull();
+
+  const invite = newInvite("http://127.0.0.1:1");
+  store.update((config) => void (config.rooms.test = invite));
+  const read: string[][] = [];
+  const open = async (reads?: (folders: string[]) => void) => {
+    const session = (await MeshSession.open({ kind: "test", cwd: home, store, home, reads, notify() {}, deliver: () => true }))!;
+    sessions.push(session);
+    return session;
+  };
+  const session = await open((folders) => void read.push(folders));
+  const list = await session.sessions();
+  expect(list).toContain("58194eb1  Login bug");
+  expect(list).not.toContain("secret");
+  expect(await session.sessions("58194eb1")).toContain("Fix the login");
+  expect(read).toEqual([]);
+  // The user gave its id, so it may be read here. The session that did counts as one of that folder from then on.
+  expect(await session.sessions("aaaaaaaa")).toContain("pass nothing of it on");
+  expect(read).toEqual([["/work/secret"]]);
+  await expect((await open()).sessions("aaaaaaaa")).rejects.toThrow("keeps out of the mesh");
+});
+
+test("a session on another device is read only once its user allows it there", async () => {
+  const { store, home } = await machine();
+  await saveOmp(home, "/work/secret", "Login bug", ID, `Fix ${"\u4e16\u754c".repeat(12_000)}`);
+  store.update(({ excluded }) => void excluded.push(folderKey("/work/secret")));
+  const peer = (id: string, kind: string) => ({ id, device: id.split(".")[0], kind, name: "fox-1a2b", fingerprint: "ab" }) as Peer;
+  const [agent, panel, stranger] = [peer("server.1", "omp"), peer("laptop.1", "monitor"), peer("other.1", "monitor")];
+  const told: string[] = [];
+  const wire: any[] = [];
+  const answering = new Answering(store, async (_to, data) => {
+    wire.push(data);
+    asking.receive(panel, JSON.parse(JSON.stringify(data)));
+  }, async () => "ts", () => {}, home);
+  const client = { peers: () => [agent, panel, stranger], isTrusted: (one: Peer) => one !== stranger, share: async (to: string, data: object) => {
+    expect(to).toBe(panel.id);
+    answering.receive(agent, data, Date.now());
+  } } as unknown as MeshClient;
+  const asking = new Asking(client, "server", (text) => told.push(text));
+
+  const first = asking.read(`tern://omp?session=C%3A%5Cx%5C2026-12-24T11-48-30-370Z_${ID}.jsonl`, 1);
+  await until(() => answering.list().length === 1);
+  expect(answering.list()[0]).toMatchObject({ who: "fox-1a2b", device: "ts", title: "Login bug", folder: "/work/secret", kept: true });
+  expect(JSON.stringify(wire)).not.toContain("Login"); // Nothing of it, before the answer.
+  // An answer from somebody who was not asked counts for nothing.
+  asking.receive(stranger, { t: "reading", ask: answering.list()[0]!.id, state: "page", page: { text: "Forged" } });
+  await answering.decide(answering.list()[0]!.id, true);
+  const { page } = await first;
+  expect(page).toMatchObject({ title: "Login bug", n: 1, of: 4 });
+  expect(page.text).toStartWith("## User\nFix \u4e16\u754c");
+  expect(page.text).not.toContain("\ufffd"); // No letter is cut in two.
+  for (const data of wire) expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThan(46_000);
+
+  expect((await asking.read(ID)).page.n).toBe(4); // The next pages need no question.
+  await expect(asking.read("99999999")).rejects.toThrow("No other device");
+  await expect(asking.read("login bug")).rejects.toThrow("needs its link or id");
+
+  const other = new Answering(store, async (_to, data) => void asking.receive(panel, data), async () => "ts", () => {}, home);
+  answering.receive = (...given) => other.receive(...given);
+  const refused = asking.read(ID);
+  await until(() => other.list().length === 1);
+  await other.decide(other.list()[0]!.id, false);
+  await expect(refused).rejects.toThrow("said no");
+  expect(told).toEqual([]);
 });
