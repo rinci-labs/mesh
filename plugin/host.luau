@@ -56,6 +56,7 @@ type Page = {
 	act: string, folders: { string }, path: Draft, programs: { Program }?, session: Session?,
 	look: { to: string, animal: string, color: string, opacity: number, blur: number, speed: string, box: number }?,
 }
+type Typing = { turn: number, shown: number, rate: number, ticking: boolean }
 type State = {
 	-- No room on this machine yet.
 	setup: boolean,
@@ -70,6 +71,9 @@ type State = {
 	slim: boolean,
 	mesh: Mesh?, problem: string?, child: Child?,
 	-- The chosen row: an agent or a shared session.
+	-- `gone`: turns that fell out at the top, so that the others keep their keys.
+	-- `typing`: the turn whose text still comes in, how many bytes of it show, and how many more each second.
+	gone: number, typing: Typing?,
 	open: string?, chat: Chat?, detail: Detail?, away: boolean,
 	-- When it was opened, and how to draw again once its chat should be there.
 	asked: number, redraw: () -> (), add: () -> (), start: (id: string) -> (),
@@ -215,7 +219,7 @@ local function choose(state: State, id: string?)
 		return
 	end
 	state.open, state.chat, state.detail, state.note, state.last, state.share = id, nil, nil, nil, nil, nil
-	state.adding = {}
+	state.adding, state.gone, state.typing = {}, 0, nil
 	state.asked = os.time()
 	tern.timer((CHAT_S + 1) * 1000, state.redraw)
 	state.last = agent_of(state)
@@ -435,6 +439,74 @@ local function to_end(state: State, cx: any)
 end
 
 -- Runs `mesh watch` for as long as the pane is there.
+local TYPE_MS = 100
+
+-- Shows a few more words at each step, up to all there is.
+local function type_on(state: State, typing: Typing)
+	if typing.ticking then
+		return
+	end
+	typing.ticking = true
+	tern.timer(TYPE_MS, function()
+		typing.ticking = false
+		local turns = if state.chat then state.chat.turns else {}
+		local turn = turns[#turns]
+		if state.typing ~= typing or not turn then
+			return
+		end
+		local at = math.floor(typing.shown + typing.rate * TYPE_MS / 1000)
+		typing.shown = if at >= #turn.text then #turn.text else (string.find(turn.text, "%s", at) or #turn.text)
+		if typing.shown < #turn.text then
+			type_on(state, typing)
+		elseif not turn.live then
+			state.typing = nil
+		end
+		state.redraw()
+	end)
+end
+
+-- Takes the new state of the open chat, so that only what is new in it moves.
+local function flow(state: State, chat: Chat)
+	local old, new, gone = if state.chat then state.chat.turns else {}, chat.turns, state.gone
+	local function same(a: Turn?, b: Turn?): boolean
+		return a ~= nil and b ~= nil and a.role == b.role and a.text == b.text
+	end
+	for shift = 1, #old - 1 do
+		if #new > 1 and not same(old[1], new[1]) and same(old[shift + 1], new[1]) then
+			state.gone += shift
+			break
+		end
+	end
+	state.chat = chat
+	local last, was = new[#new], old[#old]
+	-- A new session gets its file, and with it the turn before, only once the first answer is done.
+	if was and was.live and last and last.role == "agent" and string.sub(last.text, 1, 40) == string.sub(was.text, 1, 40) then
+		state.gone = gone + #old - #new
+	end
+	local number = state.gone + #new
+	local before = old[number - gone]
+	if #old == 0 or not last or last.role ~= "agent" then
+		state.typing = nil
+		return
+	end
+	local typing = state.typing
+	if not typing or typing.turn ~= number then
+		if same(before, last) then
+			state.typing = nil
+			return
+		end
+		typing = { turn = number, shown = if before and before.role == "agent" then #before.text else 0, rate = 0, ticking = false }
+	end
+	-- Another text, not more of it: nothing to type.
+	if before and before.role == "agent" and string.sub(last.text, 1, typing.shown) ~= string.sub(before.text, 1, typing.shown) then
+		typing.shown = #last.text
+	end
+	state.typing = typing
+	-- It arrives once a second. Spread over a little more than that, it flows instead of jumping.
+	typing.rate = math.max(40, (#last.text - typing.shown) / (if last.live then 1.2 else 0.8))
+	type_on(state, typing)
+end
+
 local function connect(state: State, cx: any)
 	if not running(cx.pane) then
 		return
@@ -497,7 +569,7 @@ local function connect(state: State, cx: any)
 					if not state.chat then
 						to_end(state, cx)
 					end
-					state.chat = data.chat
+					flow(state, data.chat)
 					settle(state)
 				elseif data.detail and data.detail.id == state.open then
 					state.detail = data.detail
@@ -814,11 +886,10 @@ end
 -- the group or as the title, is left out.
 local function about(agent: Agent, group: string?, digits: string?): string
 	local repo, folder = agent.repo or "", agent.folder or ""
-	local titled = (agent.task or "") ~= ""
 	local same = folder == (string.match(repo, "([^/]+)$") or repo)
 	-- The device comes first: what follows is up to the agent, and long names get cut.
 	local text = program_name(agent.kind) .. (if agent.device == "this device" then "" else " on " .. agent.device) .. (digits or "")
-	if folder ~= "" and folder ~= group and (titled or group ~= nil) and not (group == repo and same) then
+	if folder ~= "" and folder ~= group and not (group == repo and same) then
 		text ..= " in " .. folder
 	end
 	if repo ~= "" and group == nil and not same then
@@ -966,7 +1037,7 @@ local function agent_row(mesh: Mesh, agent: Agent, group: string?): any
 			ui.node("col", { key = "about", grow = 1, shrink = 1, gap = "none" }, {
 				ui.node("row", { align = "center", gap = "sm" }, {
 					one_line(if name then { span(name, "strong"), span(if task ~= "" then "  " .. task else "", "muted") }
-						else { span(if task ~= "" then task elseif group then (if has_chat(agent.kind) then "New chat" else program_name(agent.kind)) else agent.folder or "", "strong") }, true),
+						else { span(if task ~= "" then task else speaker(agent, agent.kind or ""), "strong") }, true),
 					one_line({ span(ago(agent.since), "dim") }),
 				}),
 				ui.node("row", { align = "center", gap = "sm" }, second),
@@ -1118,7 +1189,7 @@ local function steps(mesh: Mesh?, actions: { string }, live: boolean): any
 	})
 end
 
-local function bubble(mesh: Mesh?, turn: Turn, index: number, before: Turn?, program: string, agent: Agent?, live: boolean): any
+local function bubble(mesh: Mesh?, turn: Turn, index: number, before: Turn?, program: string, agent: Agent?, live: boolean, typing: Typing?): any
 	local key = "t" .. index
 	if turn.role == "summary" then
 		return ui.node("section", { key = key, head = { span("Summary of what came before", "muted") }, collapsible = true, collapsed = true },
@@ -1140,7 +1211,8 @@ local function bubble(mesh: Mesh?, turn: Turn, index: number, before: Turn?, pro
 		table.insert(body, face(kind or other, look, { size = "xs" }))
 	end
 	if turn.text ~= "" then
-		table.insert(body, ui.node("md", { key = "text", text = safe(turn.text), run = false }))
+		local shown = if typing then string.sub(turn.text, 1, typing.shown) else turn.text
+		table.insert(body, ui.node("md", { key = "text", text = safe(shown), run = false, stream = typing ~= nil or turn.live == true }))
 	end
 	local actions = turn.actions or {}
 	if #actions > 0 then
@@ -1219,9 +1291,10 @@ local function log(state: State, program: string, working: boolean, agent: Agent
 		if writing and turn == last then
 			on_the_way(false)
 		end
-		local node = bubble(state.mesh, turn, index, chat.turns[index - 1], program, agent, live and turn == last)
+		local number = state.gone + index
+		local node = bubble(state.mesh, turn, number, chat.turns[index - 1], program, agent, live and turn == last, if state.typing and state.typing.turn == number then state.typing else nil)
 		if node.p.avatar then
-			node.p.avatar = prefix .. "." .. name .. ".t" .. index .. ".face"
+			node.p.avatar = prefix .. "." .. name .. ".t" .. number .. ".face"
 		end
 		table.insert(children, node)
 	end
@@ -1368,7 +1441,7 @@ local function share_page(state: State, mesh: Mesh, detail: Detail, agent: Agent
 	})
 	local devices = if count > 0
 		then box("devices", ui.node("icon", { name = "monitor" }), { span(table.concat(mesh.devices, ", "), "strong") },
-			if shared then "Has a copy that follows this chat" else "Agents there cannot read this chat yet", { share })
+			if shared then "Has a copy that stays up to date" else "Has no copy yet", { share })
 		else box("devices", ui.node("icon", { name = "monitor" }), { span("No other device yet", "strong") }, "Invite one, then approve it", {
 			ui.node("button", { key = "invite", text = "Invite", size = "sm", actions = { click = "invite" } }),
 			ui.node("button", { key = "trust", text = "Approve", size = "sm", actions = { click = "trust" } }),
@@ -1399,7 +1472,7 @@ local function share_page(state: State, mesh: Mesh, detail: Detail, agent: Agent
 				{ span(speaker(other, other.kind or ""), "strong"), span(if task ~= "" then "  " .. task else "", "muted") }, about(other, nil, digits_of(mesh, other)), actions))
 		end
 	end
-	table.insert(others, box("new", ui.node("icon", { name = "plus" }), { span("A new agent", "strong") }, "Pick a folder. It reads this chat and goes on with it.", {
+	table.insert(others, box("new", ui.node("icon", { name = "plus" }), { span("A new agent", "strong") }, "It reads this chat and goes on", {
 		ui.node("button", { key = "fresh", size = "sm", text = "Start", busy = state.adding.new == true, actions = { click = "fresh" } }),
 	}))
 	local children: { any } = { part("devices", "Your other devices", { devices }) }
@@ -1513,7 +1586,7 @@ local function look_page(page: Page, kind: string?, spreads: boolean): any
 				framed(kind, shown, { key = if look.color ~= "" then "bg-" .. look.color else "face", size = "lg" }),
 				ui.node("col", { key = "title", grow = 1, shrink = 1, gap = "none" }, {
 					one_line({ span(if page.path.text ~= "" then page.path.text else "Customize this agent", "strong") }, true),
-					one_line({ span(if spreads then "Your panels on all devices show it like this" else "Only this device shows it, until the agent is opened again", "muted") }, true),
+					one_line({ span(if spreads then "Shows on all your devices" else "Shows on this device only", "muted") }, true),
 				}),
 			}),
 			ui.node("button", { key = "close", icon = "x", title = "Back to the chat", variant = "quiet", actions = { click = "unguide" } }),
@@ -1643,7 +1716,7 @@ local function pane(state: State, mesh: Mesh): any
 		local working = online and agent.state == "working"
 		local task = agent.task or ""
 		children = {
-			head(state, named(agent) or (if task ~= "" then task else agent.folder or ""),
+			head(state, named(agent) or (if task ~= "" then task else speaker(agent, agent.kind or "")),
 				(if not online then "Offline" elseif working then "Working" elseif agent.state == "idle" then "Ready" else "Online") .. " · "
 					.. (if named(agent) and task ~= "" then task .. " · " else "") .. about(agent) .. (if state.detail and state.detail.sharedWith then " · shared" else ""),
 				agent_marks(state, agent, online), agent),
@@ -1859,7 +1932,7 @@ tern.block.define("panel", {
 		local state: State = {
 			setup = false, guide = false, by = if saved and saved.by then saved.by else "repo", folded = if saved and saved.folded then saved.folded else {},
 			slim = saved ~= nil and saved.slim == true,
-			 sent = {}, adding = {}, count = 0, drafts = {}, away = true, chosen = false, opened = os.time(), asked = os.time(),
+			 sent = {}, adding = {}, gone = 0, count = 0, drafts = {}, away = true, chosen = false, opened = os.time(), asked = os.time(),
 			redraw = function()
 				if running(cx.pane) then
 					cx:render()

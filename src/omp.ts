@@ -15,6 +15,7 @@ export default function mesh(pi: ExtensionAPI) {
   const limits = new OmpLimits();
   let doing = "";
   let current: ExtensionContext | null = null;
+  /** The last one, also when it is done: until the file has it, only this does. */
   let answer: { content: unknown } | null = null;
   /** Folders this session worked in: it can move, and its file only says where it is now. */
   const folders = new Set<string>();
@@ -287,7 +288,6 @@ export default function mesh(pi: ExtensionAPI) {
     if (ctx.agent.kind !== "main") return;
     working = false;
     doing = "";
-    answer = null;
     session?.changed();
   });
   pi.on("message_update", ({ message }, ctx) => {
@@ -296,7 +296,6 @@ export default function mesh(pi: ExtensionAPI) {
   pi.on("tool_execution_start", (event, ctx) => {
     if (ctx.agent.kind !== "main") return;
     doing = action(event.toolName, event.args);
-    answer = null; // In the file by now.
     session?.changed();
   });
 

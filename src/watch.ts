@@ -53,6 +53,8 @@ export async function watch(store: Store, invite: string): Promise<never> {
       // An agent here from before 0.7.1 does not say. It is most likely the user's own.
       return here && turn.from?.startsWith("panel-") ? { ...turn, device: "this device" } : turn;
     }));
+  /** What the open chat has in its file. */
+  let said: { of: string; private: boolean; turns: Turn[] } | null = null;
   // One after the other, or an older state of a chat could be printed last.
   let chats = Promise.resolve();
   const printChat = <T extends { turns: Turn[] }>(kind: "chat" | "read", chat: T, here: boolean) =>
@@ -63,8 +65,16 @@ export async function watch(store: Store, invite: string): Promise<never> {
     isTrusted: (pub) => pub in store.config().trusted,
     onMessage: () => {},
     onShare(from, data) {
-      const { t, state, task, usage, doing: now, progress, repo, look, spawn, ok, text, turns, private: hidden } = (data ?? {}) as Record<string, unknown>;
-      if (t === "chat" && from.id === open) return printChat("chat", { id: from.id, private: hidden === true, turns: cleanTurns(turns) }, from.device === device.pub);
+      const { t, state, task, usage, doing: now, progress, repo, look, spawn, ok, text, turns, writing, private: hidden } = (data ?? {}) as Record<string, unknown>;
+      if ((t === "chat" || t === "writing") && from.id === open) {
+        if (t === "chat") said = { of: from.id, private: hidden === true, turns: cleanTurns(turns) };
+        // The turns come first, but another chat can have been open in between.
+        if (said?.of !== from.id) return;
+        // Done, but not in its file yet: that comes next. Until then it stays as it is.
+        if (t === "writing" && !text) return;
+        const written = cleanTurns([{ role: "agent", text: t === "chat" ? writing : text, live: true }]);
+        return printChat("chat", { id: from.id, private: said.private, turns: withAnswer(said.turns, written[0]) }, from.device === device.pub);
+      }
       if (t === "detail" && from.id === open) return print({ detail: { id: from.id, ...cleanDetail(data) } });
       if (t === "changed") return print({ changed: { id: from.id, ok: ok === true, text: line(text, 200), ...(typeof spawn === "string" ? { spawn } : {}) } });
       if (t !== "activity" || (state !== "working" && state !== "idle" && state !== "online")) return;
@@ -196,6 +206,14 @@ export async function watch(store: Store, invite: string): Promise<never> {
     process.exit(0);
   })();
   for (;; await Bun.sleep(EVERY_MS)) await show();
+}
+
+/** The answer being written goes on in the turn it will be part of, so nothing moves when it is done. */
+function withAnswer(turns: Turn[], answer: Turn | undefined): Turn[] {
+  if (!answer?.text) return turns;
+  const last = turns.at(-1);
+  if (last?.role !== "agent") return [...turns, answer];
+  return [...turns.slice(0, -1), { ...last, text: [last.text, answer.text].filter(Boolean).join("\n\n"), live: true }];
 }
 
 /** Shown to the user, and started if they allow it: exactly this. */

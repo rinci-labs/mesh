@@ -6,7 +6,7 @@ import { cleanText, redact } from "./guard";
 import type { Look } from "./look";
 import type { Repo } from "./repo";
 import type { Usage } from "./usage";
-import { action, claudeSessionFile, fitChat, foldersIn, liveChat, type Program, type Turn } from "./share";
+import { action, claudeSessionFile, foldersIn, liveChat, type Program, type Turn } from "./share";
 
 export interface SpawnRequest {
   id: string;
@@ -70,10 +70,16 @@ const EVERY_MS = 2_000;
  * of a device share two messages a second, and most of that is for themselves.
  */
 const CHAT_SPACE_MS = 2_000;
+/** With one chat open there is room for more, and an answer is to flow. */
+const ONE_CHAT_SPACE_MS = 1_000;
 const SPACE_MS = 4_000;
 /** Of an agent whose chat nobody has open. */
 const CLOSED_SPACE_MS = 8_000;
+/** The start of an answer that tells whether the file has it: there, a long one is cut. */
+const KNOWN_BY = 400;
 const WRITING_MAX = 8_000;
+/** A longer one loses its start in steps this large: a panel draws it anew each time. */
+const WRITING_STEP = 4_000;
 const WATCHERS_MAX = 40;
 const PER_DEVICE_MAX = 5;
 /** Chats opened and changes asked for, per device: answers count towards what this device may send. */
@@ -93,6 +99,8 @@ interface Watcher {
   chat: boolean;
   seen: string;
   seenAt: number;
+  /** The state of the file whose turns it got. After that it only needs what is being written. */
+  turns: string;
   detail: string;
   detailAt: number;
 }
@@ -125,7 +133,7 @@ export class ActivityFeed {
     if (!known && (this.watchers.size >= WATCHERS_MAX || sameDevice >= PER_DEVICE_MAX)) return;
     const opened = chat && !known?.chat && this.mayAsk(from.device);
     this.watchers.set(from.id, {
-      device: from.device, until: Date.now() + WATCH_MS, told: known?.told ?? "", toldAt: known?.toldAt ?? 0, state: known?.state ?? "", seenAt: opened ? 0 : (known?.seenAt ?? 0), chat: chat && (opened || known?.chat === true), seen: opened ? "" : (known?.seen ?? ""),
+      device: from.device, until: Date.now() + WATCH_MS, told: known?.told ?? "", toldAt: known?.toldAt ?? 0, state: known?.state ?? "", seenAt: opened ? 0 : (known?.seenAt ?? 0), chat: chat && (opened || known?.chat === true), seen: opened ? "" : (known?.seen ?? ""), turns: opened ? "" : (known?.turns ?? ""),
       detail: opened ? "" : (known?.detail ?? ""), detailAt: opened ? 0 : (known?.detailAt ?? 0),
     });
     this.timer ??= setInterval(() => {
@@ -264,12 +272,13 @@ export class ActivityFeed {
   }
 
   private async tellChat(): Promise<void> {
-    const open = [...this.watchers].filter(([, { chat, seenAt }]) => chat && Date.now() - seenAt >= CHAT_SPACE_MS);
+    const space = [...this.watchers.values()].filter(({ chat }) => chat).length > 1 ? CHAT_SPACE_MS : ONE_CHAT_SPACE_MS;
+    const open = [...this.watchers].filter(([, { chat, seenAt }]) => chat && Date.now() - seenAt >= space);
     if (open.length === 0) return;
     const others = this.forOthers(open.map(([, watcher]) => watcher));
     // Nobody may read it: do not read the file either.
     if (!others && !open.some(([, { device }]) => this.watched.isOwn(device))) {
-      for (const [id, watcher] of open) this.tellTurns(id, watcher, "private", { private: true });
+      for (const [id, watcher] of open) this.tellTurns(id, watcher, "private", { t: "chat", private: true });
       return;
     }
     const source = this.watched.chat();
@@ -278,11 +287,11 @@ export class ActivityFeed {
     const learned = others ? await this.learn() : source;
     if (learned?.file !== source?.file) return; // Another session by now: the next round.
     const last = source ? this.last : null;
-    const writing = this.writing(last?.turns.at(-1));
-    const turns = writing ? fitChat([...(last?.turns ?? []), { role: "agent", text: writing, live: true }]) : (last?.turns ?? []);
+    const writing = this.writing(last?.turns.findLast(({ role }) => role === "agent"));
+    const turns = `${source?.file} ${last?.stamp}`;
     for (const [id, watcher] of open) {
       if (!this.mayRead(watcher.device, source)) {
-        this.tellTurns(id, watcher, "private", { private: true });
+        this.tellTurns(id, watcher, "private", { t: "chat", private: true });
         continue;
       }
       const detail = { t: "detail", ...cleanDetail(await this.watched.detail(this.watched.isOwn(watcher.device))) };
@@ -292,22 +301,23 @@ export class ActivityFeed {
         Object.assign(watcher, { detail: text, detailAt: Date.now() });
         this.client.share(id, detail).catch(() => void (watcher.detail = ""));
       }
-      this.tellTurns(id, watcher, `${source?.file} ${last?.stamp} ${writing && this.watched.writing?.().length}`, { turns });
+      this.tellTurns(id, watcher, `${turns} ${writing.length}`,
+        watcher.turns === turns ? { t: "writing", text: writing } : { t: "chat", turns: last?.turns ?? [], writing }, turns);
     }
   }
 
-  private tellTurns(id: string, watcher: Watcher, seen: string, what: object): void {
+  private tellTurns(id: string, watcher: Watcher, seen: string, what: object, turns = ""): void {
     if (watcher.seen === seen) return;
-    Object.assign(watcher, { seen, seenAt: Date.now() });
-    this.client.share(id, { t: "chat", ...what }).catch(() => void (watcher.seen = ""));
+    Object.assign(watcher, { seen, seenAt: Date.now(), turns });
+    this.client.share(id, what).catch(() => void Object.assign(watcher, { seen: "", turns: "" }));
   }
 
   /** What it is writing, up to the last whole word: half a credential would not be known as one. */
   private writing(last: Turn | undefined): string {
     const text = this.watched.writing?.() ?? "";
     const clean = redact(cleanText(text.slice(0, text.search(/\s\S*$/) + 1))).trim();
-    if (!clean || (last?.role === "agent" && last.text.includes(clean))) return "";
-    return clean.length > WRITING_MAX ? `…${clean.slice(-WRITING_MAX)}` : clean;
+    if (!clean || (last?.role === "agent" && last.text.includes(clean.slice(0, KNOWN_BY)))) return "";
+    return clean.length > WRITING_MAX ? `…${clean.slice(Math.ceil((clean.length - WRITING_MAX) / WRITING_STEP) * WRITING_STEP)}` : clean;
   }
 
   private async readChat({ file, program }: Source): Promise<void> {

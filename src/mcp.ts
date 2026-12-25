@@ -83,7 +83,7 @@ function sendArguments(input: Record<string, unknown>): SendArguments {
 
 export async function serveMcp(options: { channel: boolean }): Promise<void> {
   const server = new Server(
-    { name: "mesh", version: "0.9.0" },
+    { name: "mesh", version: "0.9.1" },
     {
       capabilities: { tools: {}, ...(options.channel ? { experimental: { "claude/channel": {} } } : {}) },
       instructions: options.channel ? INSTRUCTIONS : `${INSTRUCTIONS} Messages are not pushed to you: check mesh_inbox.`,
