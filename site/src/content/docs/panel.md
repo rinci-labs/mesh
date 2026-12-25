@@ -7,6 +7,8 @@ order: 3
 
 The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the command palette and choose **Agents panel**.
 
+**On a phone:** connect Tern to a computer that has the plugin and is in your room, open the command palette there and choose **New Agents panel block**. The panel runs on that computer, so the phone needs no setup of its own.
+
 ## What you see
 
 **On the left,** a card for each agent on all your devices, grouped by repository, with those at work first. It shows what the agent is on, what it does right now, how many of its tasks are done, its branch, its model, and how full its context is. Below the cards are the sessions you shared and the limits of each account your agents use.

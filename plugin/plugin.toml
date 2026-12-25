@@ -10,6 +10,7 @@ styles = ["panel.css"]
 
 [[blocks]]
 id = "panel"
-title = "Mesh"
+title = "Agents panel"
 icon = "sparkle"
-palette = false
+# Lets the palette open it without window.luau, which not every phone runs.
+palette = true

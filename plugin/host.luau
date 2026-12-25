@@ -4,7 +4,14 @@
 -- show; this draws it and passes on what the user does.
 local ui = tern.ui
 
-local BUN = { "bun", "--no-env-file", "--config=" .. tern.plugin.dir .. "/bunfig.toml", tern.plugin.dir .. "/mesh.js" }
+-- A Tern that runs as a service has a PATH without the folder Bun installs to.
+local HOME_BUN = (tern.getenv("HOME") or "") .. "/.bun/bin/bun"
+local BUN = {
+	if tern.fs.exists(HOME_BUN) then HOME_BUN else "bun",
+	"--no-env-file",
+	"--config=" .. tern.plugin.dir .. "/bunfig.toml",
+	tern.plugin.dir .. "/mesh.js",
+}
 local RETRY_MS = 5000
 local SETTLE_S = 10
 local STALE_S = 60
