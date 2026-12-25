@@ -71,7 +71,8 @@ export interface ClientOptions {
   /** Whether it takes part in keeping copies of shared sessions. */
   keeps?: boolean;
   /** Data from another program of the mesh on an approved device, not meant for the agent. */
-  onShare?(from: Peer, data: unknown): void;
+  /** `sentAt` is signed by the sender: the relay can hold a message back, but not date it anew. */
+  onShare?(from: Peer, data: unknown, sentAt: number): void;
 }
 
 /**
@@ -139,7 +140,7 @@ const messageKey = (from: string, id: string) => `${from} ${id}`;
 
 const KEYS_MAX = 1024;
 /** Two clocks that the relay each accepts can differ this much. */
-const CLOCKS_APART_MS = 2 * LIMITS.authSkewMs;
+export const CLOCKS_APART_MS = 2 * LIMITS.authSkewMs;
 /** Far above an honest relay's largest frame, the list of everyone online. */
 const FRAME_MAX = 1024 * 1024;
 const BACKLOG_MAX = 1_000;
@@ -518,7 +519,7 @@ export class MeshClient {
       this.remember(key);
       void this.acknowledge(env.id, env.from);
       const from = this.roster.get(env.from);
-      if (from) this.guarded(() => this.options.onShare?.(from, content.share));
+      if (from) this.guarded(() => this.options.onShare?.(from, content.share, env.ts));
       return;
     }
     if (typeof content?.text !== "string") return this.push({ t: "ack", id: env.id });

@@ -2,7 +2,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { INSTRUCTIONS, SESSIONS_TOOL } from "./guard";
 import type { Change, Detail, Task } from "./detail";
-import { action, sharedText, shortId } from "./share";
+import { action, FOLDER_ENTRY, sharedText, shortId } from "./share";
 import { OmpLimits, type Usage } from "./usage";
 import { MAX_WAIT_SECONDS, MeshSession, type SendArguments } from "./session";
 
@@ -15,6 +15,18 @@ export default function mesh(pi: ExtensionAPI) {
   let current: ExtensionContext | null = null;
   /** Folders this session worked in: it can move, and its file only says where it is now. */
   const folders = new Set<string>();
+
+  const worked = () => [...folders, ...(current?.sessionManager.getHeader()?.additionalDirectories ?? [])];
+
+  /** Folders written into the session, whose own record only says where it is now. */
+  const noted = new Set<string>();
+  function noteFolders() {
+    for (const cwd of worked()) {
+      if (noted.has(cwd)) continue;
+      noted.add(cwd);
+      pi.appendEntry(FOLDER_ENTRY, { cwd });
+    }
+  }
 
   pi.setLabel("Rinci Mesh");
 
@@ -70,7 +82,7 @@ export default function mesh(pi: ExtensionAPI) {
     const file = ctx.sessionManager.getSessionFile();
     if (!file) return "This session is not saved, so it cannot be shared.";
     try {
-      if (command === "share") return sharedText(await active.shelf.share(file, [...folders]));
+      if (command === "share") return sharedText(await active.shelf.share(file, worked()));
       const key = await active.shelf.keyOf(file);
       await active.shelf.unshare(key);
       return `No longer shared: ${shortId(key)}. Your other devices drop it when they are online.`;
@@ -94,8 +106,21 @@ export default function mesh(pi: ExtensionAPI) {
     };
   }
 
-  /** Its own todo list, as the last change to it left it. */
+  /** Read again only when the session went on: a long one takes a while to walk. */
+  let known: { leaf: string | null; tasks: Detail["tasks"] } | null = null;
   function tasks(ctx: ExtensionContext): Detail["tasks"] {
+    const leaf = ctx.sessionManager.getLeafId();
+    if (known?.leaf !== leaf) known = { leaf, tasks: readTasks(ctx) };
+    return known.tasks;
+  }
+
+  function progress(): { done: number; total: number } | undefined {
+    const items = current ? tasks(current).flatMap((phase) => phase.items).filter(({ status }) => status !== "dropped") : [];
+    return items.length ? { done: items.filter(({ status }) => status === "done").length, total: items.length } : undefined;
+  }
+
+  /** Its own todo list, as the last change to it left it. */
+  function readTasks(ctx: ExtensionContext): Detail["tasks"] {
     const STATUS: Record<string, Task["status"]> = { in_progress: "active", completed: "done", abandoned: "dropped" };
     for (const entry of ctx.sessionManager.getBranch().reverse()) {
       if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== "todo") continue;
@@ -154,13 +179,14 @@ export default function mesh(pi: ExtensionAPI) {
         return true;
       },
       notify: (message) => ctx.ui.notify(message, "warning"),
-      activity: () => ({ state: working ? "working" : "idle", task: pi.getSessionName() ?? "", usage: usage(), doing }),
+      activity: () => ({ state: working ? "working" : "idle", task: pi.getSessionName() ?? "", usage: usage(), doing, progress: progress() }),
       detail,
       change,
       chat() {
         const file = current?.sessionManager.getSessionFile();
-        return file ? { file, program: "omp", folders: [...folders] } : null;
+        return file ? { file, program: "omp" } : null;
       },
+      folders: worked,
     });
     if (session) registerTools(session);
   }
@@ -183,11 +209,28 @@ export default function mesh(pi: ExtensionAPI) {
     working = true;
     current = ctx;
     folders.add(ctx.cwd);
+    noteFolders();
     const file = ctx.sessionManager.getSessionFile();
     if (session && file) {
       const { shelf } = session;
       void shelf.keyOf(file).then((key) => shelf.follow(key, file, ctx.cwd)).catch(() => {});
     }
+  });
+  pi.on("session_switch", ({ reason }, ctx) => {
+    if (ctx.agent.kind !== "main") return;
+    current = ctx;
+    doing = "";
+    noted.clear();
+    if (reason === "fork") return noteFolders();
+    folders.clear();
+    folders.add(ctx.cwd);
+  });
+  // The new branch can start before the folders were noted.
+  pi.on("session_branch", (_event, ctx) => {
+    if (ctx.agent.kind !== "main") return;
+    current = ctx;
+    noted.clear();
+    noteFolders();
   });
   pi.on("agent_end", (_event, ctx) => {
     if (ctx.agent.kind !== "main") return;

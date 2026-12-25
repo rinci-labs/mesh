@@ -70,33 +70,38 @@ export function limitsFrom(output: string, provider: string, model: string): Lim
 }
 
 const FRESH_MS = 3 * 60_000;
+/** A panel can switch the provider back and forth: that must not start one program after the other. */
+const PAUSE_MS = 20_000;
 
-/** The limits of omp's account, asked now and then and only while someone looks. */
+/** The limits of omp's accounts, asked now and then and only while someone looks. */
 export class OmpLimits {
+  private busy = false;
   private asked = 0;
-  private about = "";
-  private limits: Limit[] = [];
+  private readonly known = new Map<string, { at: number; output: string }>();
 
   get(provider: string, model: string): Limit[] {
-    const about = `${provider} ${model}`;
-    if (about !== this.about) this.limits = [];
-    if (about !== this.about || Date.now() - this.asked > FRESH_MS) {
-      this.asked = Date.now();
-      this.about = about;
-      void this.ask(provider, model).then((limits) => {
-        if (this.about === about) this.limits = limits;
-      }).catch(() => {}); // The last ones stay.
+    const known = this.known.get(provider);
+    const now = Date.now();
+    if (!this.busy && now - this.asked > PAUSE_MS && now - (known?.at ?? 0) > FRESH_MS) {
+      this.busy = true;
+      this.asked = now;
+      this.known.set(provider, { at: now, output: known?.output ?? "" });
+      void this.ask(provider).then((output) => {
+        limitsFrom(output, provider, model); // Throws when it is no answer.
+        this.known.set(provider, { at: now, output });
+      }).catch(() => {}).finally(() => (this.busy = false)); // The last ones stay.
     }
-    return this.limits;
+    return known?.output ? limitsFrom(known.output, provider, model) : [];
   }
 
-  private async ask(provider: string, model: string): Promise<Limit[]> {
+  private async ask(provider: string): Promise<string> {
     const omp = findProgram("omp");
-    if (!omp) return [];
-    // Not in the project, whose files could set up something else.
+    if (!omp) throw new Error("omp is not on the PATH");
+    // Not in the project, and without what its .env could make the program load.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:BUN|NODE|LD|DYLD)_/i.test(name)));
     const child = Bun.spawn([omp, "usage", "--json", "--redact", "--no-extensions", "--provider", provider], {
-      cwd: homedir(), stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 20_000, windowsHide: true,
+      cwd: homedir(), env, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 20_000, windowsHide: true,
     });
-    return limitsFrom(await child.stdout.text(), provider, model);
+    return child.stdout.text();
   }
 }

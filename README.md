@@ -62,9 +62,9 @@ mesh keep --install
 
 ### Watch your agents
 
-In Tern, open the command palette and choose **Agents panel**. On the left are the agents on all your devices, those at work first, and the sessions you shared. On the right is the chat of the one you picked, as it goes on. Type to write to it; the arrow keys go to the next one.
+In Tern, open the command palette and choose **Agents panel**. On the left each agent on all your devices has a card, those at work first: what it is on, what it does right now, how many of its tasks are done, its folder, device and model, and how full its context is. Below them are the sessions you shared. On the right is the chat of the one you picked, as it goes on. Type to write to it; the arrow keys go to the next one.
 
-Under the field are the model, how full the context is, and what the session cost at list price. Below the list are the limits of each account your agents use, with the time they reset. A row in the list turns into a warning when its agent is past 80% of one.
+Under the field are the model, how full the context is, and what the session cost at list price. Below the list are the limits of each account your agents use, with the time they reset. A card shows a warning when its agent is past 80% of one.
 
 | | Context | Cost | Account limits | Tasks, model |
 | --- | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ mesh chats on
 
 It opens them to all devices approved there, so leave it off if one of those is not yours. Without it you still see the title, state, usage and limits of each agent there, and can write to it. Sharing a session is only possible on its own device. A message from the panel reaches the agent like any mesh message: marked as not coming from its user.
 
-An agent tells its state, the title of its session, its usage and its chat only while a panel asks. Known credential formats are removed, and what tools answered is not sent. Other MCP clients than Claude Code just show as online. For a panel of your own, `mesh watch` prints the same as JSON lines.
+An agent tells its state, the title of its session, its usage and its chat only while a panel asks. Known credential formats are removed, and what tools answered is not sent. A session that worked in an excluded folder shows no chat, tasks or commands elsewhere; for that, omp sessions carry a small note of the folders they worked in. Other MCP clients than Claude Code just show as online. For a panel of your own, `mesh watch` prints the same as JSON lines.
 
 ### Which relay
 

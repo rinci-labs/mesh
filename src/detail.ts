@@ -1,5 +1,5 @@
 /** What a panel shows about the one agent it has open, and what it can change there. */
-import { cleanText } from "./guard";
+import { cleanText, redact } from "./guard";
 
 export interface Task {
   text: string;
@@ -7,18 +7,21 @@ export interface Task {
 }
 
 export interface Detail {
+  /** Which session it is about: a change has to name it, since the agent can move on to another. */
+  session: string;
   tasks: { title: string; items: Task[] }[];
   /** Models it can switch to, as "provider/id". Empty when a panel cannot switch it. */
   models: { id: string; name: string }[];
   model?: string;
   efforts: string[];
   effort?: string;
-  /** Devices that get this session, or null when it is not shared. */
+  /** Devices that get this session, named on its own device only. Null when it is not shared. */
   sharedWith: string[] | null;
 }
 
 /** One of these at a time. */
 export interface Change {
+  session: string;
   model?: string;
   effort?: string;
   share?: boolean;
@@ -27,15 +30,16 @@ export interface Change {
 const MODELS_MAX = 80;
 const TASKS_MAX = 60;
 
-const text = (value: unknown, max: number) => cleanText(String(value ?? "")).replace(/\s+/g, " ").trim().slice(0, max);
+const text = (value: unknown, max: number) => redact(cleanText(String(value ?? ""))).replace(/\s+/g, " ").trim().slice(0, max);
 const list = (value: unknown, max: number): Record<string, unknown>[] =>
   (Array.isArray(value) ? value.slice(0, max) : []).filter((entry) => typeof entry === "object" && entry !== null);
 const strings = (value: unknown, max: number) => (Array.isArray(value) ? value.slice(0, max).map((entry) => text(entry, 60)) : []);
 
 /** As another device sent it, or as put together here: short, and nothing taken as it is. */
 export function cleanDetail(value: unknown): Detail {
-  const { tasks, models, model, efforts, effort, sharedWith } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const { session, tasks, models, model, efforts, effort, sharedWith } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   return {
+    session: text(session, 100),
     tasks: list(tasks, 20).map(({ title, items }) => ({
       title: text(title, 80),
       items: list(items, TASKS_MAX).map(({ text: task, status }) => ({
@@ -52,8 +56,9 @@ export function cleanDetail(value: unknown): Detail {
 
 /** Null when it asks for nothing this version knows. */
 export function readChange(value: unknown): Change | null {
-  const { model, effort, share } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
-  if (typeof model === "string") return { model };
-  if (typeof effort === "string") return { effort };
-  return typeof share === "boolean" ? { share } : null;
+  const { session, model, effort, share } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  if (typeof session !== "string") return null;
+  if (typeof model === "string") return { session, model };
+  if (typeof effort === "string") return { session, effort };
+  return typeof share === "boolean" ? { session, share } : null;
 }

@@ -71,8 +71,8 @@ const CREDENTIALS: [string, RegExp][] = [
   ["a GitLab token", /\bglpat-[\w-]{20,}\b/],
   ["an npm token", /\bnpm_[A-Za-z0-9]{36}\b/],
   ["a Hugging Face token", /\bhf_[A-Za-z0-9]{30,}\b/],
-  ["a signed token (JWT)", /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/],
-  ["a secret from an env file", /(?<![^\s;&|(])[A-Z][A-Z0-9_]*(?:SECRET|PASSWORD|PRIVATE_KEY|API_KEY|ACCESS_KEY|TOKEN)\s*=\s*["']?[^\s"'$<]{12,}/m],
+  ["a signed token (JWT)", /\beyJ[\w-]{10,4000}\.eyJ[\w-]{10,}\.[\w-]{10,}/],
+  ["a secret from an env file", /(?<![^\s;&|("'`])[A-Z][A-Z0-9_]*(?:SECRET|PASSWORD|PRIVATE_KEY|API_KEY|ACCESS_KEY|TOKEN)\s*=\s*["']?[^\s"'$<]{12,}/m],
   ["a URL with a password", /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:/@]+:[^\s/@]{6,}@/i],
 ];
 

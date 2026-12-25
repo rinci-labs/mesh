@@ -1,14 +1,15 @@
 /** Shared sessions, between real clients over a relay in this process. */
-import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeActivity } from "../src/activity";
+import { ActivityFeed, claudeActivity } from "../src/activity";
+import type { MeshClient, Peer } from "../src/client";
 import { serveRoom, type LocalRelay } from "../src/serve";
 import { MeshSession } from "../src/session";
 import { readTranscript, Shelf, shortId, type ShareRecord } from "../src/share";
 import { folderKey, newInvite, openInvite, Store } from "../src/store";
-import type { ShareSync } from "../src/sync";
+import { ShareSync } from "../src/sync";
 import { cleanUsage, limitsFrom } from "../src/usage";
 
 const folders: string[] = [];
@@ -298,7 +299,7 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   const mine = start(panel);
   const theirs = start(stranger);
   await until(() => mine.agents().some((one: any) => one.state === "working"), 20_000);
-  expect(mine.agents().find((one: any) => one.id === agent.client.id)).toMatchObject({ approved: true, task: "Fix [a GitHub token, removed]", since: 0, usage: activity.usage, doing: "" });
+  expect(mine.agents().find((one: any) => one.id === agent.client.id)).toMatchObject({ approved: true, task: "Fix [a GitHub token, removed]", since: 0, usage: activity.usage, doing: "", progress: null });
   expect(JSON.stringify(mine.seen)).not.toContain("obey-me");
   activity.state = "idle";
   await until(() => mine.agents().some((one: any) => one.state === "idle" && one.since > 0), 10_000);
@@ -318,7 +319,8 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   await until(() => chats(mine).length === 1, 10_000);
   expect(chats(mine)[0]).toEqual({ id: agent.client.id, private: true, turns: [] });
   // Nor can anyone switch its model before that.
-  const set = (panel: typeof mine, change: object) => panel.child.stdin.write(JSON.stringify({ set: { to: agent.client.id, ...change } }) + "\n");
+  const key = await agent.shelf.keyOf(file);
+  const set = (panel: typeof mine, change: object) => panel.child.stdin.write(JSON.stringify({ set: { to: agent.client.id, session: key, ...change } }) + "\n");
   const answers = (panel: typeof mine) => panel.seen.filter((line) => line.changed).map((line) => line.changed);
   set(mine, { model: "p/m" });
   set(theirs, { model: "p/m" });
@@ -329,7 +331,7 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   laptop.store.update((config) => void (config.chats = true));
   await until(() => chats(mine).length === 2, 10_000);
   await until(() => mine.seen.some((line) => line.detail));
-  expect(mine.seen.find((line) => line.detail).detail).toMatchObject({ sharedWith: null, model: "p/m", tasks: [{ items: [{ status: "done" }] }] });
+  expect(mine.seen.find((line) => line.detail).detail).toMatchObject({ session: key, sharedWith: null, model: "p/m", tasks: [{ items: [{ status: "done" }] }] });
   activity.state = "working";
   await until(() => mine.agents().some((one: any) => one.doing === "bash: bun test"), 10_000);
   set(mine, { model: "p/m" });
@@ -339,7 +341,11 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   set(mine, { share: true });
   await until(() => answers(mine).length === 3);
   expect(answers(mine)[2].ok).toBe(false);
-  expect(changes).toEqual([{ model: "p/m" }]);
+  // A change meant for the session before is not for this one.
+  set(mine, { model: "p/m", session: "another" });
+  await until(() => answers(mine).length === 4);
+  expect(answers(mine)[3]).toMatchObject({ ok: false, text: expect.stringContaining("another session") });
+  expect(changes).toEqual([{ session: key, model: "p/m" }]);
   expect(laptop.store.config().shared).toEqual({});
   const { turns } = chats(mine)[1];
   expect(turns.at(-1).text).toContain("Fixed.");
@@ -430,3 +436,101 @@ test("a laptop shares, a server keeps it, and a third device reads it once the l
   await until(async () => (await Promise.all([l3.tick(), s.tick(), t.tick()]), (await t.sessions()).includes("No session is shared")), 15_000);
   expect(tablet.shelf.entries().map(({ key, shared }) => [shortId(key), shared])).toEqual([[id, false]]);
 }, 60_000);
+
+/** A feed with the relay left out: what it sends, and what it was told to change. */
+function feedOn(source: { file: string; program: "omp" | "claude-code" }, mayRead: (folders: string[]) => boolean) {
+  const sent: any[] = [];
+  const changes: object[] = [];
+  const feed = new ActivityFeed({ share: async (_id: string, frame: object) => void sent.push(frame) } as unknown as MeshClient, {
+    activity: () => ({ state: "working", task: "", doing: "bash: pay salaries" }),
+    chat: () => source, folders: () => [], isOwn: (device) => device === "own",
+    detail: async () => ({ session: "s", tasks: [{ title: "", items: [{ text: "Set API_TOKEN=abcdefghijklmnop on staging", status: "active" }] }], models: [], efforts: [], sharedWith: null }),
+    change: async (change) => (changes.push(change), "done"),
+    mayRead: (_device, worked) => mayRead(worked),
+  });
+  const panel = (device: string) => ({ id: `${device}.1`, device }) as Peer;
+  return { feed, sent, changes, panel };
+}
+
+test("a command from an excluded folder stays here, also before anyone opens the chat", async () => {
+  const file = join(temporary(), "c.jsonl");
+  // Named once, far before the part of the file that a panel shows.
+  const long = lines({ type: "user", uuid: "a", cwd: "/work/secret", message: { content: "x" } }) + "\n".repeat(3_000_000);
+  await Bun.write(file, long + lines({ type: "user", uuid: "b", cwd: "/work/open", message: { content: "y" } }));
+  for (const [excluded, shown] of [["/work/secret", false], ["/work/other", true]] as const) {
+    const { feed, sent, changes, panel } = feedOn({ file, program: "claude-code" }, (worked) => !worked.includes(excluded));
+    feed.watchedBy(panel("other"), false);
+    await until(() => sent.length > 0);
+    expect("doing" in sent[0]).toBe(shown);
+    await feed.change(panel("other"), { session: "s", model: "p/m" }, Date.now());
+    expect(changes).toHaveLength(shown ? 1 : 0);
+    feed.stop();
+  }
+});
+
+test("a change that the relay held back or mixed up is not done, and answers have an end", async () => {
+  const file = join(temporary(), "s.jsonl");
+  await Bun.write(file, omp("/work/shop"));
+  const { feed, sent, changes, panel } = feedOn({ file, program: "omp" }, () => true);
+  const now = Date.now();
+  await feed.change(panel("own"), { session: "s", share: true }, now - 3600_000);
+  await feed.change(panel("own"), { session: "s", share: false }, now);
+  await feed.change(panel("own"), { session: "s", share: true }, now - 1);
+  expect(changes).toEqual([{ session: "s", share: false }]);
+  expect(sent.map(({ ok }) => ok)).toEqual([false, true, false]);
+  for (let i = 0; i < 30; i++) await feed.change(panel("other"), { session: "s", share: true }, Date.now());
+  expect(sent.length).toBeLessThan(20);
+  expect(changes).toHaveLength(1);
+  sent.length = 0;
+  feed.watchedBy(panel("own"), true);
+  await until(() => sent.some(({ t }) => t === "detail"));
+  expect(JSON.stringify(sent)).not.toContain("abcdefghijklmnop");
+  feed.stop();
+});
+
+test("an old session is not shared, and one that gets old is taken back", async () => {
+  const a = await machine();
+  const file = join(temporary(), "s.jsonl");
+  await Bun.write(file, omp("/work/shop"));
+  await a.shelf.share(file);
+  const old = new Date(Date.now() - 31 * 24 * 3600_000);
+  utimesSync(file, old, old);
+  await a.shelf.publish(await a.shelf.keyOf(file));
+  expect(a.store.config().shared).toEqual({});
+  expect(await a.shelf.list()).toContain("No session is shared");
+  await expect(a.shelf.share(file)).rejects.toThrow("30 days");
+});
+
+test("a session file that is gone still counts when its folder is excluded later, and so does a folder it moved from", async () => {
+  const a = await machine();
+  const [work, now] = [temporary(), temporary()];
+  const file = join(temporary(), "s.jsonl");
+  await Bun.write(file, omp(now) + lines({ type: "custom", id: "f", parentId: "d", customType: "mesh-folder", data: { cwd: work } }));
+  await a.shelf.share(file);
+  rmSync(file);
+  a.store.update((config) => void config.excluded.push(folderKey(work)));
+  await expect(a.shelf.publish(await a.shelf.keyOf(file))).rejects.toThrow("excluded");
+});
+
+test("a copy that got lost on the way is asked for again", async () => {
+  const a = await machine();
+  const other = await machine();
+  const asked: string[][] = [];
+  const peer = { id: `${other.device.pub}.${"1".repeat(16)}`, device: other.device.pub, keeps: true } as unknown as Peer;
+  const client = {
+    status: "online", id: `${a.device.pub}.${"2".repeat(16)}`, peers: () => [peer], isTrusted: () => true,
+    share: async (_id: string, frame: { t: string; keys: string[] }) => void (frame.t === "want" && asked.push(frame.keys)),
+  } as unknown as MeshClient;
+  const sync = new ShareSync(client, a.store, a.shelf);
+  try {
+    const key = `${other.device.pub}.${"a".repeat(16)}`;
+    sync.receive(peer, { t: "have", items: [[key, Date.now()]] });
+    await until(() => asked.length === 1);
+    setSystemTime(new Date(Date.now() + 61_000));
+    await sync.tick();
+    expect(asked).toEqual([[key], [key]]);
+  } finally {
+    setSystemTime();
+    sync.stop();
+  }
+});

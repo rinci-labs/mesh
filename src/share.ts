@@ -44,7 +44,7 @@ export interface ShareRecord {
   s: string;
 }
 
-const KEEP_MS = 30 * 24 * 3600_000;
+export const KEEP_MS = 30 * 24 * 3600_000;
 const TRANSCRIPT_MAX = 512 * 1024;
 const FILE_MAX = 128 * 1024 * 1024;
 const PER_DEVICE_MAX = 100;
@@ -101,6 +101,9 @@ function meshMessage(shown: string): { text: string; from?: string } {
   return text === undefined ? { text: shown } : { text, from };
 }
 
+/** Written into an omp session for each folder it works in. */
+export const FOLDER_ENTRY = "mesh-folder";
+
 function readOmp(entries: Json[]): Read {
   const header = entries.find(({ type }) => type === "session") ?? {};
   let leaf: unknown = null;
@@ -124,7 +127,8 @@ function readOmp(entries: Json[]): Read {
     }
   }
   const more = Array.isArray(header.additionalDirectories) ? header.additionalDirectories : [];
-  return { title, turns, folders: [header.cwd, ...more].filter((folder) => typeof folder === "string") };
+  const moves = entries.filter(({ customType }) => customType === FOLDER_ENTRY).map(({ data }) => (isObject(data) ? data.cwd : undefined));
+  return { title, turns, folders: [header.cwd, ...more, ...moves].filter((folder) => typeof folder === "string") };
 }
 
 function readClaude(entries: Json[]): Read {
@@ -189,7 +193,7 @@ const CHAT_MAX = 22_000;
 const CHAT_BYTES = 40_000;
 
 /** The end of a session that is going on. Reads only the end of its file. */
-export async function liveChat(file: string, program: Program): Promise<{ turns: Turn[]; folders: string[] }> {
+export async function liveChat(file: string, program: Program): Promise<Turn[]> {
   const { size: length } = statSync(file);
   const entries: Json[] = [];
   for (const line of (await Bun.file(file).slice(Math.max(0, length - TAIL)).text()).split("\n")) {
@@ -207,7 +211,21 @@ export async function liveChat(file: string, program: Program): Promise<{ turns:
   // Letters outside ASCII take up to three bytes, and it has to fit one message.
   while (end.length > 1 && utf8(JSON.stringify(end)).length > CHAT_BYTES) end.shift();
   const fits = utf8(JSON.stringify(end)).length <= CHAT_BYTES;
-  return { folders: read.folders, turns: fits ? end : [{ role: "agent", text: "…" }] };
+  return fits ? end : [{ role: "agent", text: "…" }];
+}
+
+/** Folders a session file names from a position on, without reading the rest of it. */
+export async function foldersIn(file: string, from: number): Promise<string[]> {
+  const STEP = 8 * 1024 * 1024;
+  const OVERLAP = 8 * 1024; // A folder can lie across two steps.
+  const found = new Set<string>();
+  const { size } = statSync(file);
+  for (let at = Math.max(0, from - OVERLAP); at < size; at += STEP) {
+    const part = await Bun.file(file).slice(at, at + STEP + OVERLAP).text();
+    // In what a tool printed the quotes are escaped, so that does not match.
+    for (const [, folder] of part.matchAll(/"cwd"\s*:\s*("(?:[^"\\]|\\.)*")/g)) found.add(JSON.parse(folder!) as string);
+  }
+  return [...found];
 }
 
 /** Null when nothing was said yet. */
@@ -401,13 +419,17 @@ export class Shelf {
   async share(file: string, folders: string[] = []): Promise<{ id: string; title: string; devices: number }> {
     const key = await this.keyOf(file);
     const { shared, trusted } = this.store.config();
+    const stat = statSync(file, { throwIfNoEntry: false });
+    if (stat && Date.now() - stat.mtimeMs > KEEP_MS) {
+      throw new Error("Nothing happened in this session for 30 days, so its copies would expire at once. Say something in it first.");
+    }
     if (!(key in shared) && Object.keys(shared).length >= PER_DEVICE_MAX) {
       throw new Error("This device shares 100 sessions already. Stop sharing one first.");
     }
     const read = await this.pack(file, folders);
     if (!read) throw new Error("There is nothing to share in this session yet. Say something in it first.");
     await this.commit(key, read.body, (config) => {
-      config.shared[key] = { file, folders: read.folders };
+      config.shared[key] = { file, folders: [...new Set([...(config.shared[key]?.folders ?? []), ...read.folders])] };
       return true;
     });
     return { id: this.nameOf(key), title: read.title, devices: Object.keys(trusted).length };
@@ -417,19 +439,19 @@ export class Shelf {
   async publish(key: string): Promise<void> {
     const mark = this.store.config().shared[key];
     if (!mark) return;
+    this.refuseExcluded(mark.folders); // Also when the file is gone.
     const stat = statSync(mark.file, { throwIfNoEntry: false });
-    if (stat && Date.now() - stat.mtimeMs > KEEP_MS) {
-      // Expired: signing it again would bring it back.
-      return this.store.update((config) => void delete config.shared[key]);
-    }
+    // Expired: signing it again would bring it back.
+    if (stat && Date.now() - stat.mtimeMs > KEEP_MS) return this.unshare(key);
     // Deleted here: what was shared stays until it expires, for the devices approved now.
     const read = stat ? await this.pack(mark.file, mark.folders) : null;
     const body = read?.body ?? this.read(key)?.body;
-    if (!body) return;
+    // Its file is gone, and so is what was shared of it.
+    if (!body) return stat ? undefined : this.store.update((config) => void delete config.shared[key]);
     await this.commit(key, body, (config) => {
       const now = config.shared[key];
       if (!now) return false; // Unshared while the file was being read.
-      if (read) now.folders = read.folders;
+      if (read) now.folders = [...new Set([...now.folders, ...read.folders])];
       return true;
     });
   }
@@ -451,13 +473,17 @@ export class Shelf {
     });
   }
 
+  private refuseExcluded(folders: string[]): void {
+    if (folders.some((folder) => this.store.isExcluded(folder))) {
+      throw new ExcludedError("Not shared: the session worked in a folder that you excluded from the mesh");
+    }
+  }
+
   private async pack(file: string, known: string[]): Promise<{ body: string; title: string; folders: string[] } | null> {
     const read = await readTranscript(file);
     if (!read) return null;
     const folders = [...new Set([...known, ...read.folders])];
-    if (folders.some((folder) => this.store.isExcluded(folder))) {
-      throw new ExcludedError("Not shared: the session worked in a folder that you excluded from the mesh");
-    }
+    this.refuseExcluded(folders);
     const body = toBase64Url(gzipSync(JSON.stringify(read.transcript)));
     if (body.length > BODY_MAX) throw new Error("The session is too large to share");
     return { body, folders, title: read.transcript.title };

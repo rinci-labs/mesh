@@ -4,7 +4,7 @@ import { ActivityFeed, type Activity, type Watched } from "./activity";
 import { KEEPER, MeshClient, MONITOR, type Message } from "./client";
 import { renderMessage, WakeBudget } from "./guard";
 import type { Change, Detail } from "./detail";
-import { sharedText, Shelf } from "./share";
+import { Shelf } from "./share";
 import { openInvite, readInvite, refuseProjectSettings, Store } from "./store";
 import { ShareSync } from "./sync";
 
@@ -23,6 +23,8 @@ export interface SessionOptions {
   activity?(): Activity | null | Promise<Activity | null>;
   /** Where the session is saved, for a panel that has its chat open. */
   chat?: Watched["chat"];
+  /** Folders the session worked in, besides what its file says. */
+  folders?: Watched["folders"];
   /** Tasks and models, for a panel that has this agent open. */
   detail?(): Partial<Detail>;
   /** Switches the model or the effort, and says what came of it. */
@@ -68,7 +70,8 @@ export class MeshSession {
     this.feed = new ActivityFeed(this.client, {
       activity: () => options.activity?.() ?? null,
       chat: () => options.chat?.() ?? null,
-      detail: () => this.detail(store),
+      folders: () => options.folders?.() ?? [],
+      detail: (own) => this.detail(store, own),
       change: (change) => this.change(change),
       isOwn: (device) => device === shelf.device.pub,
       mayRead: (device, folders) =>
@@ -102,10 +105,10 @@ export class MeshSession {
         isTrusted: (pub) => pub in store.config().trusted,
         onMessage: (message) => self.receive(message),
         keeps: true,
-        onShare(from, data) {
+        onShare(from, data, sentAt) {
           const { t, chat } = (data ?? {}) as { t?: unknown; chat?: unknown };
           if (t === "watch") self.feed.watchedBy(from, chat === true);
-          else if (t === "set") void self.feed.change(from, data);
+          else if (t === "set") void self.feed.change(from, data, sentAt);
           else self.sync.receive(from, data);
         },
         onHeld: (from) => {
@@ -171,22 +174,34 @@ export class MeshSession {
     return id ? this.shelf.show(id, page) : this.shelf.list();
   }
 
-  private async detail(store: Store): Promise<Detail> {
+  /** The key of the session the agent is in now, or "" while it is not saved. */
+  private async current(): Promise<string> {
     const file = this.options.chat?.()?.file;
+    return file ? this.shelf.keyOf(file) : "";
+  }
+
+  private async detail(store: Store, own: boolean): Promise<Detail> {
+    const session = await this.current();
     const { shared, trusted } = store.config();
-    const isShared = file !== undefined && (await this.shelf.keyOf(file)) in shared;
-    return { tasks: [], models: [], efforts: [], ...this.options.detail?.(), sharedWith: isShared ? Object.values(trusted) : null };
+    return {
+      tasks: [], models: [], efforts: [], ...this.options.detail?.(), session,
+      sharedWith: session in shared ? (own ? Object.values(trusted) : []) : null,
+    };
   }
 
   private async change(change: Change): Promise<string> {
+    if ((await this.current()) !== change.session) throw new Error("The agent is in another session now. Try again.");
     if (change.share === undefined) {
       if (!this.options.change) throw new Error("This program does not let others switch its model");
       return this.options.change(change);
     }
-    const source = this.options.chat?.();
-    if (!source) throw new Error("This session is not saved, so it cannot be shared");
-    if (change.share) return sharedText(await this.shelf.share(source.file, source.folders));
-    await this.shelf.unshare(await this.shelf.keyOf(source.file));
+    const file = this.options.chat?.()?.file;
+    if (!file || (await this.shelf.keyOf(file)) !== change.session) throw new Error("This session is not saved, so it cannot be shared");
+    if (change.share) {
+      await this.shelf.share(file, this.options.folders?.());
+      return "Shared. It follows this session until you stop";
+    }
+    await this.shelf.unshare(change.session);
     return "No longer shared";
   }
 

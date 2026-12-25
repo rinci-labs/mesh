@@ -8,3 +8,30 @@
 	border-radius: 0;
 	box-shadow: none;
 }
+
+/* Each agent is a card of three lines. A row of a list is one line otherwise. */
+[data-surface^='plugin.mesh.'] .sf-item:has([data-id$='.card']) {
+	height: auto;
+	padding: 10px 12px;
+	border-radius: var(--r-card);
+	box-shadow: inset 0 0 0 1px var(--l1);
+	white-space: normal;
+}
+[data-surface^='plugin.mesh.'] .sf-item:has([data-id$='.card']).sel {
+	box-shadow: inset 0 0 0 1px var(--l3);
+}
+[data-surface^='plugin.mesh.'] .sf-item:has([data-id$='.card']) + .sf-item {
+	margin-top: 8px;
+}
+[data-surface^='plugin.mesh.'] .sf-item-field:has([data-id$='.card']),
+[data-surface^='plugin.mesh.'] .sf-item-field [data-id$='.card'],
+[data-surface^='plugin.mesh.'] .sf-item-field [data-id$='.card'] > [data-id$='.about'],
+[data-surface^='plugin.mesh.'] .sf-item-field [data-id$='.about'] > .sf-row {
+	flex: 1 1 auto;
+	width: 100%;
+}
+[data-surface^='plugin.mesh.'] .sf-item-field,
+[data-surface^='plugin.mesh.'] .sf-item-field .sf-row > *,
+[data-surface^='plugin.mesh.'] .sf-item-field .sf-col {
+	min-width: 0;
+}

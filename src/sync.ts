@@ -5,7 +5,7 @@
 import { statSync } from "node:fs";
 import type { MeshClient, Peer } from "./client";
 import { PEER_PATTERN } from "./protocol";
-import { BODY_MAX, ExcludedError, type Shelf } from "./share";
+import { BODY_MAX, ExcludedError, KEEP_MS, type Shelf } from "./share";
 import type { Store } from "./store";
 
 type Frame =
@@ -65,6 +65,7 @@ export class ShareSync {
         this.told.delete(id);
         this.offers.delete(id);
       }
+      for (const [job, { from }] of this.incoming) if (![...leads.values()].includes(from)) this.incoming.delete(job);
       for (const [device, id] of leads) {
         const items = entries.filter(({ key, audience }) => audience.includes(device) && !key.startsWith(device))
           .slice(0, ITEMS_MAX).map(({ key, at }): [string, number] => [key, at]);
@@ -123,7 +124,7 @@ export class ShareSync {
     for (const [key, { file, folders }] of Object.entries(shared)) {
       try {
         const stat = statSync(file, { throwIfNoEntry: false });
-        const stamp = JSON.stringify([stat?.mtimeMs, stat?.size, file, folders, Object.keys(trusted), excluded]);
+        const stamp = JSON.stringify([stat?.mtimeMs, stat?.size, file, folders, Object.keys(trusted), excluded, stat && Date.now() - stat.mtimeMs > KEEP_MS]);
         const last = this.published.get(key);
         const quiet = !stat || Date.now() - stat.mtimeMs > QUIET_MS;
         const wait = last && !(quiet && last.ok) ? BUSY_MS : 0;
@@ -151,9 +152,11 @@ export class ShareSync {
       if (from !== id) continue;
       if (Date.now() - since <= ANSWER_MS) open++;
       else {
-        // Offered but not sent: no use to ask again until it is offered anew.
+        // Lost on the way, or the sender is busy: asked again after the others.
         this.incoming.delete(job);
+        const at = offers.get(key);
         offers.delete(key);
+        if (at !== undefined) offers.set(key, at);
       }
     }
     const keys: string[] = [];
@@ -194,7 +197,8 @@ export class ShareSync {
     if (!Number.isInteger(of) || of < 1 || of > PARTS_MAX || n !== (at === job.at ? job.parts.length : 0)) return;
     if (at !== job.at) Object.assign(job, { at, parts: [] }); // It changed since it was offered.
     job.parts.push(data);
-    job.since = Date.now();
+    // It sends one after the other: the ones after this wait for it.
+    for (const other of this.incoming.values()) if (other.from === from.id) other.since = Date.now();
     if (job.parts.length < of) return;
     this.incoming.delete(`${from.id} ${key}`);
     let record: unknown;
@@ -207,7 +211,10 @@ export class ShareSync {
       // Refused: do not ask for the same one again and again.
       if (!taken) this.offers.get(from.id)?.delete(key);
       else void this.tick();
-    }).catch(() => {});
+    }).catch(() => {
+      // It could not be saved: a while until the next try.
+      this.incoming.set(`${from.id} ${key}`, { ...job, since: Date.now(), parts: [] });
+    });
   }
 
   private say(to: string, frame: Frame): Promise<void> {

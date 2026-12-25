@@ -1,10 +1,10 @@
 /** Tells the user's own panels, on approved devices, what an agent is doing. Only while a panel asks. */
 import { statSync } from "node:fs";
-import type { MeshClient, Peer } from "./client";
+import { CLOCKS_APART_MS, type MeshClient, type Peer } from "./client";
 import { cleanDetail, readChange, type Change, type Detail } from "./detail";
 import { redact } from "./guard";
 import type { Usage } from "./usage";
-import { action, claudeSessionFile, liveChat, type Program, type Turn } from "./share";
+import { action, claudeSessionFile, foldersIn, liveChat, type Program, type Turn } from "./share";
 
 export interface Activity {
   state: "working" | "idle";
@@ -13,20 +13,23 @@ export interface Activity {
   usage?: Usage;
   /** What it does right now, such as "bash: bun test". */
   doing?: string;
+  /** How far it is with its own list of tasks. */
+  progress?: { done: number; total: number };
 }
 
 export interface Source {
   file: string;
   program: Program;
-  /** Folders it worked in, besides what the file says. */
-  folders?: string[];
 }
 
 export interface Watched {
   activity(): Activity | null | Promise<Activity | null>;
   /** The session file, for a panel that has this chat open. */
   chat(): Source | null;
-  detail(): Promise<Detail>;
+  /** Folders it worked in, besides what the file says. */
+  folders(): string[];
+  /** `own` when it is for a panel on this device. */
+  detail(own: boolean): Promise<Detail>;
   change(change: Change): Promise<string>;
   /** Whether that device is this one. */
   isOwn(device: string): boolean;
@@ -39,6 +42,11 @@ export const WATCH_MS = 90_000;
 const EVERY_MS = 2_000;
 const WATCHERS_MAX = 40;
 const PER_DEVICE_MAX = 5;
+/** Chats opened and changes asked for, per device: answers count towards what this device may send. */
+const ASKS_MAX = 10;
+const ASKS_MS = 30_000;
+/** A change is meant for now, not for whenever the relay hands it over. */
+const CHANGE_MS = 60_000;
 
 interface Watcher {
   device: string;
@@ -54,8 +62,15 @@ export class ActivityFeed {
   private readonly watchers = new Map<string, Watcher>();
   private timer: NodeJS.Timeout | undefined;
   private busy = false;
-  /** The chat as last read. Folders add up: the file is read from its end only. */
-  private last: { file: string; stamp: string; turns: Turn[]; folders: Set<string> } | null = null;
+  /** The chat as last read. */
+  private last: { file: string; stamp: string; turns: Turn[] } | null = null;
+  /** Folders the session file names, up to `size`. They add up. */
+  private known: { file: string; size: number; folders: Set<string> } | null = null;
+  private readonly asks = new Map<string, number[]>();
+  /** When the last change of each device was sent, by its own clock. */
+  private readonly changed = new Map<string, number>();
+  private changing = Promise.resolve();
+  private learning: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly client: MeshClient, private readonly watched: Watched) {}
 
@@ -63,9 +78,9 @@ export class ActivityFeed {
     const known = this.watchers.get(from.id);
     const sameDevice = [...this.watchers.values()].filter(({ device }) => device === from.device).length;
     if (!known && (this.watchers.size >= WATCHERS_MAX || sameDevice >= PER_DEVICE_MAX)) return;
-    const opened = chat && !known?.chat;
+    const opened = chat && !known?.chat && this.mayAsk(from.device);
     this.watchers.set(from.id, {
-      device: from.device, until: Date.now() + WATCH_MS, told: known?.told ?? "", chat, seen: opened ? "" : (known?.seen ?? ""),
+      device: from.device, until: Date.now() + WATCH_MS, told: known?.told ?? "", chat: chat && (opened || known?.chat === true), seen: opened ? "" : (known?.seen ?? ""),
       detail: opened ? "" : (known?.detail ?? ""),
     });
     this.timer ??= setInterval(() => void this.tell(), EVERY_MS);
@@ -94,37 +109,88 @@ export class ActivityFeed {
     }
   }
 
-  /** A panel wants to switch the model, or share the session. */
-  async change(from: Peer, value: unknown): Promise<void> {
+  private mayAsk(device: string): boolean {
+    if (this.watched.isOwn(device)) return true;
+    const now = Date.now();
+    const recent = (this.asks.get(device) ?? []).filter((at) => now - at < ASKS_MS);
+    if (recent.length >= ASKS_MAX) return false;
+    this.asks.set(device, [...recent, now]);
+    return true;
+  }
+
+  /** A panel wants to switch the model, or share the session. One at a time, in the order they came. */
+  change(from: Peer, value: unknown, sentAt: number): Promise<void> {
     const change = readChange(value);
-    if (!change) return;
-    let answer = { ok: false, text: "That agent's device does not let this one change it: run `mesh chats on` there" };
-    // Sharing sends the session on to more devices: only the one it runs on decides that.
-    if (this.watched.isOwn(from.device) || (change.share === undefined && this.mayRead(from.device))) {
-      answer = await this.watched.change(change).then(
+    if (!change || !this.mayAsk(from.device)) return Promise.resolve();
+    this.changing = this.changing.then(async () => {
+      const answer = await this.apply(from.device, change, sentAt).then(
         (text) => ({ ok: true, text }),
         (error: unknown) => ({ ok: false, text: error instanceof Error ? error.message : String(error) }),
       );
-    }
-    await this.client.share(from.id, { t: "changed", ...answer }).catch(() => {});
-    void this.tell();
+      await this.client.share(from.id, { t: "changed", ...answer });
+      void this.tell();
+    }).catch(() => {}); // The panel left.
+    return this.changing;
   }
 
-  /** Folders add up over the session, as far as they are known. */
-  private mayRead(device: string): boolean {
+  private async apply(device: string, change: Change, sentAt: number): Promise<string> {
+    const own = this.watched.isOwn(device);
+    // Sharing sends the session on to more devices: only the one it runs on decides that.
+    if (!own && change.share !== undefined) throw new Error("A session is shared from its own device only");
+    if (!own && !this.mayRead(device, await this.learn())) {
+      throw new Error("That agent's device does not let this one change it: run `mesh chats on` there");
+    }
+    if (Date.now() - sentAt > CHANGE_MS + (own ? 0 : CLOCKS_APART_MS) || sentAt <= (this.changed.get(device) ?? 0)) {
+      throw new Error("That arrived too late and was not done. Try again.");
+    }
+    this.changed.set(device, sentAt);
+    // One that hangs must not hold up the next.
+    return Promise.race([this.watched.change(change), Bun.sleep(CHANGE_MS / 2).then((): never => {
+      throw new Error("The agent did not answer in time");
+    })]);
+  }
+
+  /** Brings the folders of the session up to date, which decide who may read it. */
+  private learn(): Promise<Source | null> {
+    const next = this.learning.then(() => this.readFolders());
+    this.learning = next.catch(() => null);
+    return next;
+  }
+
+  private async readFolders(): Promise<Source | null> {
     const source = this.watched.chat();
-    const last = source && this.last?.file === source.file ? this.last : null;
-    return this.watched.mayRead(device, [...(last?.folders ?? []), ...(source?.folders ?? [])]);
+    if (!source) return null;
+    const size = statSync(source.file, { throwIfNoEntry: false })?.size ?? 0;
+    const last = this.known?.file === source.file ? this.known : null;
+    if (last?.size === size) return source;
+    const from = last && last.size < size ? last.size : 0;
+    const found = size > 0 ? await foldersIn(source.file, from) : [];
+    this.known = { file: source.file, size, folders: new Set([...(last?.folders ?? []), ...found]) };
+    return source;
+  }
+
+  /** Not as long as the folders of that session are unknown. */
+  private mayRead(device: string, source: Source | null): boolean {
+    if (this.watched.isOwn(device)) return true;
+    if (source && this.known?.file !== source.file) return false;
+    return this.watched.mayRead(device, [...(source ? this.known!.folders : []), ...this.watched.folders()]);
+  }
+
+  /** Whether any of them is on another device that may read chats at all. */
+  private forOthers(watchers: Iterable<Watcher>): boolean {
+    return [...watchers].some(({ device }) => !this.watched.isOwn(device) && this.watched.mayRead(device, []));
   }
 
   private async tellActivity(): Promise<void> {
     const activity = await this.watched.activity();
     if (!activity) return;
     const task = redact(activity.task).replace(/\p{Co}/gu, "").trim().slice(0, 120);
-    const { state, usage, doing } = activity;
+    const { state, usage, doing, progress } = activity;
+    // After the activity, so that its folder is among them.
+    const source = this.forOthers(this.watchers.values()) ? await this.learn() : this.watched.chat();
     for (const [id, watcher] of this.watchers) {
       // A command says as much as the chat it is in.
-      const frame = { t: "activity", state, task, usage, ...(doing && this.mayRead(watcher.device) ? { doing } : {}) };
+      const frame = { t: "activity", state, task, usage, ...(this.mayRead(watcher.device, source) ? { doing, progress } : {}) };
       const text = JSON.stringify(frame);
       if (watcher.told === text) continue;
       watcher.told = text;
@@ -134,36 +200,45 @@ export class ActivityFeed {
 
   private async tellChat(): Promise<void> {
     const open = [...this.watchers].filter(([, { chat }]) => chat);
-    if (open.length === 0) return;
-    const source = this.watched.chat();
-    // Nobody may read it anyway: do not read the file either.
-    if (source && open.some(([, { device }]) => this.watched.mayRead(device, []))) await this.readChat(source);
-    const last = source && this.last?.file === source.file ? this.last : null;
-    let detail: string | undefined;
-    for (const [id, watcher] of open) {
-      const allowed = this.mayRead(watcher.device);
-      if (allowed) {
-        detail ??= JSON.stringify({ t: "detail", ...cleanDetail(await this.watched.detail()) });
-        if (watcher.detail !== detail) {
-          watcher.detail = detail;
-          this.client.share(id, JSON.parse(detail)).catch(() => void (watcher.detail = ""));
-        }
-      }
-      const seen = allowed ? `${source?.file} ${last?.stamp}` : "private";
-      if (watcher.seen === seen) continue;
-      watcher.seen = seen;
-      this.client.share(id, allowed ? { t: "chat", turns: last?.turns ?? [] } : { t: "chat", private: true })
-        .catch(() => void (watcher.seen = ""));
+    const others = this.forOthers(open.map(([, watcher]) => watcher));
+    // Nobody may read it: do not read the file either.
+    if (!others && !open.some(([, { device }]) => this.watched.isOwn(device))) {
+      for (const [id, watcher] of open) this.tellTurns(id, watcher, "private", { private: true });
+      return;
     }
+    const source = this.watched.chat();
+    if (source) await this.readChat(source);
+    // After the chat, so that no folder in it is missed.
+    const learned = others ? await this.learn() : source;
+    if (learned?.file !== source?.file) return; // Another session by now: the next round.
+    const last = source ? this.last : null;
+    for (const [id, watcher] of open) {
+      if (!this.mayRead(watcher.device, source)) {
+        this.tellTurns(id, watcher, "private", { private: true });
+        continue;
+      }
+      const detail = { t: "detail", ...cleanDetail(await this.watched.detail(this.watched.isOwn(watcher.device))) };
+      if (this.watched.chat()?.file !== source?.file) return;
+      const text = JSON.stringify(detail);
+      if (watcher.detail !== text) {
+        watcher.detail = text;
+        this.client.share(id, detail).catch(() => void (watcher.detail = ""));
+      }
+      this.tellTurns(id, watcher, `${source?.file} ${last?.stamp}`, { turns: last?.turns ?? [] });
+    }
+  }
+
+  private tellTurns(id: string, watcher: Watcher, seen: string, what: object): void {
+    if (watcher.seen === seen) return;
+    watcher.seen = seen;
+    this.client.share(id, { t: "chat", ...what }).catch(() => void (watcher.seen = ""));
   }
 
   private async readChat({ file, program }: Source): Promise<void> {
     const stat = statSync(file, { throwIfNoEntry: false });
     const stamp = stat ? `${stat.mtimeMs} ${stat.size}` : "none";
-    const last = this.last?.file === file ? this.last : null;
-    if (last?.stamp === stamp) return;
-    const { turns, folders } = stat ? await liveChat(file, program) : { turns: [], folders: [] };
-    this.last = { file, stamp, turns, folders: new Set([...(last?.folders ?? []), ...folders]) };
+    if (this.last?.file === file && this.last.stamp === stamp) return;
+    this.last = { file, stamp, turns: stat ? await liveChat(file, program) : [] };
   }
 }
 

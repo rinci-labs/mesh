@@ -15,6 +15,7 @@ type Usage = { model: string, tokens: number?, window: number?, cost: number?, a
 type Agent = {
 	id: string, approved: boolean, name: string?, kind: string?, folder: string?,
 	device: string, fingerprint: string, state: string?, task: string?, since: number?, usage: Usage?, doing: string?,
+	progress: { done: number, total: number }?,
 }
 type Session = { id: string, at: number, title: string, program: string, folder: string, turns: number, device: string }
 type Mesh = {
@@ -23,7 +24,7 @@ type Mesh = {
 }
 type Task = { text: string, status: string }
 type Detail = {
-	id: string, tasks: { { title: string, items: { Task } } }, models: { { id: string, name: string } },
+	id: string, session: string, tasks: { { title: string, items: { Task } } }, models: { { id: string, name: string } },
 	model: string?, efforts: { string }, effort: string?, sharedWith: { string }?,
 }
 type Turn = { role: string, text: string, from: string?, actions: { string }? }
@@ -37,7 +38,7 @@ type State = {
 	-- The open agent as last seen: it stays open when it goes offline.
 	last: Agent?,
 	opened: number,
-	drafts: { [string]: string }, note: { ok: boolean, text: string }?,
+	drafts: { [string]: string }, note: { ok: boolean, text: string, to: string? }?,
 }
 
 local function span(text: string, style: string?): any
@@ -142,6 +143,9 @@ local function update(state: State, mesh: Mesh)
 	-- While the agents still come in, one at work is more worth to see.
 	local first = row_ids(mesh)[1]
 	local better = os.time() - state.opened < SETTLE_S and first ~= state.open and #(groups(mesh)) > 0
+	if state.chosen and not agent_of(state) and not session and not (state.last and state.last.id == state.open) then
+		state.chosen = false -- A shared session that is no longer there.
+	end
 	if not state.chosen and (better or not agent_of(state)) then
 		-- Agents come first, also those that connect a moment later. What the user
 		-- chose stays open: another agent must not get what is being typed.
@@ -195,7 +199,15 @@ local function connect(state: State, cx: any)
 				elseif data.detail and data.detail.id == state.open then
 					state.detail = data.detail
 				elseif data.changed and data.changed.id == state.open then
-					state.note = data.changed
+					local note = data.changed
+					state.note = note
+					-- The model and effort come back in its place.
+					tern.timer(4000, function()
+						if state.note == note and running(cx.pane) then
+							state.note = nil
+							cx:render()
+						end
+					end)
 				elseif data.read and data.read.id == state.open then
 					state.chat = data.read
 				end
@@ -235,6 +247,11 @@ local function key_of(id: string): string
 	return (string.gsub(id, "%.", "~"))
 end
 
+-- What a control under the chat is about.
+local function control(detail: Detail): string
+	return key_of(detail.id .. "~" .. detail.session)
+end
+
 local function id_of(node: string): string
 	local key = string.match(node, "([^%.]+)$") or ""
 	return (string.gsub(key, "~", "."))
@@ -269,57 +286,75 @@ local function until_text(ms: number?): string
 	return "resets in " .. math.floor(minutes / 1440 + 0.5) .. " days"
 end
 
--- Limits belong to an account, not to a chat: each account once, for all its agents.
+-- Limits belong to an account, not to a chat: each account once, for all its
+-- agents. They report at different moments, so the highest number counts.
 local function limits(mesh: Mesh): { any }
-	local nodes: { any } = {}
-	local seen: { [string]: boolean } = {}
+	local accounts: { { name: string, limits: { Limit } } } = {}
+	local seen: { [string]: { name: string, limits: { Limit } } } = {}
 	for _, agent in mesh.agents do
 		local usage = agent.usage
 		if agent.approved and usage and #usage.limits > 0 then
-			local account = usage.account or "account"
-			local id = account
-			for _, limit in usage.limits do
-				id ..= " " .. limit.label .. math.floor(limit.used * 100) .. "/" .. tostring(limit.resetsAt)
+			-- Two accounts at one provider start over at different times.
+			local name = usage.account or "account"
+			local id = name .. " " .. math.floor((usage.limits[1].resetsAt or 0) / 600000 + 0.5)
+			local account = seen[id]
+			if not account then
+				account = { name = name, limits = {} }
+				seen[id] = account
+				table.insert(accounts, account)
 			end
-			if not seen[id] then
-				seen[id] = true
-				local rows: { any } = {
-					ui.text({ span("Limits", "muted"), span("  " .. account, "dim") }),
-				}
-				for _, limit in usage.limits do
-					table.insert(rows, ui.node("col", { gap = "xs" }, {
-						ui.node("row", { justify = "between" }, {
-							ui.text({ span(limit.label), span("  " .. until_text(limit.resetsAt), "dim") }),
-							ui.text({ span(math.floor(limit.used * 100 + 0.5) .. "%", if limit.used >= BAD then "error" elseif limit.used >= WARN then "warning" else "muted") }),
-						}),
-						ui.node("meter", { value = math.min(1, limit.used), thresholds = { warn = WARN, bad = BAD } }),
-					}))
+			for _, limit in usage.limits do
+				local at = nil
+				for i, known in account.limits do
+					at = if known.label == limit.label then i else at
 				end
-				table.insert(nodes, ui.node("col", { key = "limits" .. #nodes, gap = "sm" }, rows))
+				if not at then
+					table.insert(account.limits, limit)
+				elseif limit.used > account.limits[at].used then
+					account.limits[at] = limit
+				end
 			end
 		end
 	end
+	local nodes: { any } = {}
+	for i, account in accounts do
+		local rows: { any } = { ui.text({ span("Limits", "muted"), span("  " .. account.name, "dim") }) }
+		for _, limit in account.limits do
+			table.insert(rows, ui.node("col", { gap = "xs" }, {
+				ui.node("row", { justify = "between" }, {
+					ui.text({ span(limit.label), span("  " .. until_text(limit.resetsAt), "dim") }),
+					ui.text({ span(math.floor(limit.used * 100 + 0.5) .. "%", if limit.used >= BAD then "error" elseif limit.used >= WARN then "warning" else "muted") }),
+				}),
+				ui.node("meter", { value = math.min(1, limit.used), thresholds = { warn = WARN, bad = BAD } }),
+			}))
+		end
+		table.insert(nodes, ui.node("col", { key = "limits" .. i, gap = "sm" }, rows))
+	end
 	return nodes
+end
+
+local function one_line(spans: { any }, grow: boolean?): any
+	return ui.node("text", { spans = spans, wrap = "none", lines = 1, grow = if grow then 1 else 0, shrink = if grow then 1 else 0 })
 end
 
 -- One quiet line under the field: the model, how full the context is, the cost.
 local function footer(state: State, usage: Usage?, working: boolean, detail: Detail?): any
 	local left: { any } = {}
 	if state.note then
-		local text = state.note.text .. (if working and state.note.ok then ". The agent reads it at its next step" else "")
-		left = { ui.text({ span(text, if state.note.ok then "muted" else "error") }) }
+		local text = state.note.text .. (if working and state.note.ok and state.note.to then ". The agent reads it at its next step" else "")
+		left = { one_line({ span(text, if state.note.ok then "muted" else "error") }, true) }
 	elseif detail and #detail.models > 0 then
 		local options = {}
 		for _, model in detail.models do
 			table.insert(options, { value = model.id, label = model.name, group = string.match(model.id, "^[^/]+") })
 		end
-		left = { ui.node("select", { key = "model", variant = "quiet", value = detail.model, options = options }) }
+		left = { ui.node("select", { key = "model-" .. control(detail), variant = "quiet", value = detail.model, options = options }) }
 		if #detail.efforts > 0 then
 			local efforts = {}
 			for _, effort in detail.efforts do
 				table.insert(efforts, { value = effort, label = effort })
 			end
-			table.insert(left, ui.node("select", { key = "effort", variant = "quiet", label = "Effort", value = detail.effort, options = efforts }))
+			table.insert(left, ui.node("select", { key = "effort-" .. control(detail), variant = "quiet", label = "Effort", value = detail.effort, options = efforts }))
 		end
 	elseif usage then
 		left = { ui.text({ span(usage.model, "muted") }) }
@@ -333,13 +368,13 @@ local function footer(state: State, usage: Usage?, working: boolean, detail: Det
 				style = "ring", value = math.min(1, used), thresholds = { warn = WARN, bad = BAD },
 				title = thousands(usage.tokens) .. " of " .. thousands(window) .. " tokens",
 			}))
-			table.insert(right, ui.text({ span(math.floor(used * 100 + 0.5) .. "% context", "muted") }))
+			table.insert(right, one_line({ span(math.floor(used * 100 + 0.5) .. "% context", "muted") }))
 		else
-			table.insert(right, ui.text({ span(thousands(usage.tokens) .. " in context", "muted") }))
+			table.insert(right, one_line({ span(thousands(usage.tokens) .. " in context", "muted") }))
 		end
 	end
 	if usage and usage.cost and usage.cost >= 0.005 then
-		table.insert(right, ui.text({ span(string.format("$%.2f", usage.cost), "muted") }))
+		table.insert(right, one_line({ span(string.format("$%.2f", usage.cost), "muted") }))
 	end
 	return ui.node("row", { key = "foot", justify = "between", align = "center" }, {
 		ui.node("row", { align = "center" }, left), ui.node("row", { align = "center", gap = "sm" }, right),
@@ -369,18 +404,42 @@ local function shortage(agent: Agent): (string?, string?)
 	return text, if most >= BAD then "error" else "warning"
 end
 
+-- One agent, with all there is to know at a glance: what it is on, what it does
+-- right now, how far its tasks are, where it runs, its model and its context.
 local function agent_row(agent: Agent): any
 	local working = agent.state == "working"
-	local task = agent.task or ""
+	local task, doing = agent.task or "", agent.doing or ""
+	local usage, progress = agent.usage, agent.progress
 	local short, tone = shortage(agent)
-	return ui.node("item", {
-		key = key_of(agent.id),
-		icon = if working then "activity" else "sparkle",
-		tone = if working then "accent" else "muted",
-		label = { span(if task ~= "" then task else agent.folder or "") },
-		detail = { span(if working and agent.doing and agent.doing ~= "" then agent.doing
-			elseif task ~= "" then place(agent.folder, agent.device) else place("new chat", agent.device)) },
-		value = if short then { span(short, tone) } else { span(ago(agent.since), "dim") },
+	local now = if working then (if doing ~= "" then doing else "Working…") elseif agent.state == "idle" then "Ready for you" else "Online"
+	local second: { any } = { one_line({ span(now, if working then "accent" else "muted") }, true) }
+	if progress then
+		table.insert(second, ui.node("meter", { style = "ring", value = progress.done / progress.total, tone = "success" }))
+		table.insert(second, one_line({ span(progress.done .. "/" .. progress.total .. " tasks", "muted") }))
+	end
+	local third: { any } = { one_line({ span((agent.kind or "") .. " in " .. place(agent.folder, agent.device) .. (if usage and usage.model ~= "" then " · " .. usage.model else ""), "dim") }, true) }
+	if short then
+		table.insert(third, one_line({ span(short, tone) }))
+	elseif usage and usage.tokens and usage.window and usage.window > 0 then
+		table.insert(third, one_line({ span(math.floor(usage.tokens / usage.window * 100 + 0.5) .. "% context", "dim") }))
+	end
+	return ui.node("item", { key = key_of(agent.id) }, {
+		ui.node("row", { key = "card", gap = "md", align = "start" }, {
+			ui.node("avatar", {
+				size = "md", text = agent.kind or "", seed = agent.kind or "",
+				icon = if usage and usage.account then "provider:" .. usage.account elseif agent.kind == "claude-code" then "provider:anthropic" else nil,
+				status = if working then "pending" elseif agent.state == "idle" then "success" else "muted",
+				title = agent.kind,
+			}),
+			ui.node("col", { key = "about", grow = 1, shrink = 1, gap = "none" }, {
+				ui.node("row", { align = "center", gap = "sm" }, {
+					one_line({ span(if task ~= "" then task else agent.folder or "", "strong") }, true),
+					one_line({ span(ago(agent.since), "dim") }),
+				}),
+				ui.node("row", { align = "center", gap = "sm" }, second),
+				ui.node("row", { align = "center", gap = "sm" }, third),
+			}),
+		}),
 	})
 end
 
@@ -475,9 +534,8 @@ local function bubble(turn: Turn, index: number, program: string): any
 	return ui.node("message", {
 		key = "t" .. index,
 		side = if mine then "end" else "start",
-		author = if mine then "You" elseif turn.role == "other" then turn.from or "Another agent"
+		author = if panel then "From a panel" elseif mine then "You" elseif turn.role == "other" then turn.from or "Another agent"
 			elseif turn.role == "summary" then "Summary of what came before" else program,
-		status = if panel then "Sent from a panel" else nil,
 	}, body)
 end
 
@@ -519,12 +577,13 @@ local function head(state: State, title: string, about: string, mark: any, narro
 	})
 end
 
-local function shared_with(detail: Detail?): string
+local function shared_with(detail: Detail?, own: boolean): string
 	local devices = if detail then detail.sharedWith else nil
 	if not devices then
 		return ""
 	end
-	return " · shared" .. (if #devices > 0 then " with " .. table.concat(devices, ", ") else ", no device approved yet")
+	-- Which devices, only the agent's own one says.
+	return " · shared" .. (if not own then "" elseif #devices > 0 then " with " .. table.concat(devices, ", ") else ", no device approved yet")
 end
 
 -- Its own list of tasks. It opens upwards, so it sits right above the field.
@@ -552,7 +611,7 @@ local function agent_marks(state: State, agent: Agent, online: boolean, badge: a
 		if agent.device == "this device" and state.chat and #state.chat.turns > 0 then
 			local shared = detail.sharedWith ~= nil
 			table.insert(marks, ui.node("button", {
-				key = "share", icon = "share", text = if shared then "Stop sharing" else "Share", size = "sm", variant = "quiet",
+				key = "share-" .. control(detail), icon = "share", text = if shared then "Stop sharing" else "Share", size = "sm", variant = "quiet",
 				actions = { click = if shared then "unshare" else "share" },
 			}))
 		end
@@ -575,7 +634,7 @@ local function pane(state: State, mesh: Mesh, narrow: boolean): any
 		local draft = state.drafts[agent.id] or ""
 		children = {
 			head(state, if task ~= "" then task else agent.folder or "",
-				(agent.kind or "") .. " in " .. place(agent.folder, agent.device) .. shared_with(state.detail),
+				(agent.kind or "") .. " in " .. place(agent.folder, agent.device) .. shared_with(state.detail, agent.device == "this device"),
 				agent_marks(state, agent, online, if not online then ui.badge("Offline", "muted") elseif working then ui.badge("Working", "accent") elseif agent.state == "idle" then ui.badge("Ready", "success") else ui.badge("Online", "muted")),
 				narrow),
 			log(state, agent.kind or "Agent", working),
@@ -666,13 +725,20 @@ tern.block.define("panel", {
 			end
 		elseif ev.act == "send" then
 			send(state)
-		elseif ev.ev == "change" and state.open then
-			local what = string.match(ev.id, "([^%.]+)$")
-			if what == "model" or what == "effort" then
-				tell(state, { set = { to = state.open, [what] = ev.value } })
+		elseif ev.ev == "change" or ev.act == "share" or ev.act == "unshare" then
+			-- The control names its agent and session: another can be open by the time the click arrives.
+			local what, key = string.match(ev.id, "(%a+)%-([^%.]+)$")
+			local detail = state.detail
+			if detail and key == control(detail) and detail.id == state.open then
+				state.chosen = true
+				local set: { [string]: any } = { to = detail.id, session = detail.session }
+				if what == "share" then
+					set.share = ev.act == "share"
+				else
+					set[what] = ev.value
+				end
+				tell(state, { set = set })
 			end
-		elseif (ev.act == "share" or ev.act == "unshare") and state.open then
-			tell(state, { set = { to = state.open, share = ev.act == "share" } })
 		elseif ev.act == "back" then
 			state.away = true
 		elseif ev.act == "continue" and state.open then
@@ -691,7 +757,7 @@ tern.block.define("panel", {
 		if cx.cols < NARROW then
 			return { main = ui.col({ if state.away then ui.node("split", { key = "split", grow = 1 }, { side(state, mesh) }) else pane(state, mesh, true) }) }
 		end
-		return { main = ui.col({ ui.node("split", { key = "split", grow = 1, sizes = { 0.32, 0.68 }, min = { "30ch", "40ch" } }, {
+		return { main = ui.col({ ui.node("split", { key = "split", grow = 1, sizes = { 0.36, 0.64 }, min = { "36ch", "40ch" } }, {
 			side(state, mesh), pane(state, mesh, false),
 		}) }) }
 	end,
