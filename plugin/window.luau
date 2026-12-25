@@ -58,6 +58,18 @@ local function choose(cx: any, action: string, chosen: (peer: Peer, cx: any) -> 
 end
 
 tern.command({
+	id = "panel",
+	title = "Agents panel",
+	description = "See what your agents on all devices are doing",
+	icon = "sparkle",
+	run = function(cx)
+		if not cx:new_block("mesh.panel", nil, "tab") then
+			cx:toast("error", "Mesh", "The panel is not available on this host")
+		end
+	end,
+})
+
+tern.command({
 	id = "message",
 	title = "Message an agent…",
 	description = "Pick an agent in the mesh and send it a message",
@@ -75,19 +87,6 @@ tern.command({
 						cx:toast("success", peer.name, (string.gsub(stdout, "%s+$", "")))
 					end, text)
 				end)
-		end)
-	end,
-})
-
-tern.command({
-	id = "peers",
-	title = "Who is online",
-	description = "List the agents in the mesh and copy a name",
-	icon = "sparkle",
-	run = function(cx)
-		choose(cx, "copy name", function(peer, cx)
-			cx:copy(peer.name)
-			cx:toast("info", "Copied " .. peer.name, "Device " .. peer.fingerprint)
 		end)
 	end,
 })

@@ -2,7 +2,7 @@
 import { hostname } from "node:os";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { KEEPER, MeshClient, type Peer } from "./client";
+import { hasAgent, MeshClient, type Peer } from "./client";
 import { cleanName, cleanText } from "./guard";
 import { installKeeper, keep } from "./keeper";
 import { serveMcp } from "./mcp";
@@ -10,6 +10,7 @@ import { checkPrograms } from "./setup";
 import { claudeSessionFile, sharedText, Shelf, shortId } from "./share";
 import { findNetwork, openTunnel, reachable, serveRoom, type Tunnel } from "./serve";
 import { fingerprint, folderKey, newInvite, normalizeRelay, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
+import { watch } from "./watch";
 
 const HELP = `mesh: live messages between AI agents on any machine
 
@@ -34,6 +35,9 @@ Agents
   mesh exclude [FOLDER]           keep agents in a folder out; without FOLDER, list them
   mesh include FOLDER             undo that
   mesh peers [--json]             agents online now
+  mesh chats on|off               whether panels on your approved devices may show the chats of
+                                  agents on this machine; panels here always may
+  mesh watch                      the mesh as JSON lines, for a panel such as the one in Tern
   mesh trust                      review and approve devices
   mesh untrust FINGERPRINT        withdraw an approval
   mesh send NAME [TEXT] [--wait S]  message an agent yourself; text may come on stdin
@@ -328,7 +332,7 @@ async function main(): Promise<void> {
     }
     case "peers":
       return withClient(async (client) => {
-        const peers = client.peers().filter((peer) => !values.json || peer.kind !== KEEPER);
+        const peers = client.peers().filter((peer) => !values.json || hasAgent(peer));
         if (values.json) {
           return console.log(JSON.stringify(peers.map((peer) => ({ ...peer, approved: client.isTrusted(peer) }))));
         }
@@ -384,7 +388,7 @@ async function main(): Promise<void> {
     case "unshare": {
       const shelf = new Shelf(store, await store.device());
       const session = need(args[0], "a session");
-      const key = /^[a-f0-9]{4,16}$/.test(session) ? shelf.find(session).key : await shelf.keyOf(sessionFile(session));
+      const key = /^(?:[\w-]{43}\.)?[a-f0-9]{4,16}$/.test(session) ? shelf.find(session).key : await shelf.keyOf(sessionFile(session));
       if (!(key in store.config().shared)) throw new Error("This device does not share that session");
       await shelf.unshare(key);
       return console.log(`No longer shared: ${shortId(key)}. Your other devices drop it when they are online.`);
@@ -398,6 +402,15 @@ async function main(): Promise<void> {
     case "keep":
       savedInvite();
       return values.install ? console.log(installKeeper()) : keep();
+    case "chats": {
+      if (args[0] !== "on" && args[0] !== "off") return console.log(`Chats of agents here are ${store.config().chats ? "open to approved devices" : "shown on this machine only"}.`);
+      // It opens every chat here to other devices, so an agent must not do it.
+      requirePerson("Changing who can read chats");
+      store.update((config) => void (config.chats = args[0] === "on"));
+      return console.log(args[0] === "on" ? "Panels on your approved devices can now show the chats of agents here." : "Only panels on this machine show the chats of agents here.");
+    }
+    case "watch":
+      return watch(store, savedInvite());
     case "mcp":
       return serveMcp({ channel: values.channel });
     case undefined:

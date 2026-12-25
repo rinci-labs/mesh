@@ -1,6 +1,7 @@
 /** What every kind of agent gets from the mesh, whichever program hosts it. */
 import { basename } from "node:path";
-import { KEEPER, MeshClient, type Message } from "./client";
+import { ActivityFeed, type Activity, type Watched } from "./activity";
+import { KEEPER, MeshClient, MONITOR, type Message } from "./client";
 import { renderMessage, WakeBudget } from "./guard";
 import { Shelf } from "./share";
 import { openInvite, readInvite, refuseProjectSettings, Store } from "./store";
@@ -17,6 +18,10 @@ export interface SessionOptions {
   deliver(text: string, wake: boolean): boolean;
   /** Something for the person at the keyboard, not the model. */
   notify(text: string): void;
+  /** What the agent is doing, for the user's panels. */
+  activity?(): Activity | null | Promise<Activity | null>;
+  /** Where the session is saved, for a panel that has its chat open. */
+  chat?: Watched["chat"];
   store?: Store;
 }
 
@@ -50,10 +55,17 @@ export class MeshSession {
   private readonly announced = new Set<string>();
 
   private readonly sync: ShareSync;
+  private readonly feed: ActivityFeed;
 
   private constructor(client: (session: MeshSession) => MeshClient, readonly shelf: Shelf, store: Store, private readonly options: SessionOptions) {
     this.client = client(this);
     this.sync = new ShareSync(this.client, store, shelf);
+    this.feed = new ActivityFeed(this.client, {
+      activity: () => options.activity?.() ?? null,
+      chat: () => options.chat?.() ?? null,
+      mayRead: (device, folders) =>
+        device === shelf.device.pub || (store.config().chats && !folders.some((folder) => store.isExcluded(folder))),
+    });
   }
 
   /** Null when this machine has not joined a room or the folder is excluded. */
@@ -81,7 +93,12 @@ export class MeshSession {
         folder,
         isTrusted: (pub) => pub in store.config().trusted,
         onMessage: (message) => self.receive(message),
-        onShare: (from, data) => self.sync.receive(from, data),
+        keeps: true,
+        onShare(from, data) {
+          const { t, chat } = (data ?? {}) as { t?: unknown; chat?: unknown };
+          if (t === "watch") self.feed.watchedBy(from, chat === true);
+          else self.sync.receive(from, data);
+        },
         onHeld: (from) => {
           if (self.announced.has(from.device)) return;
           self.announced.add(from.device);
@@ -98,12 +115,13 @@ export class MeshSession {
 
   stop(): void {
     this.sync.stop();
+    this.feed.stop();
     this.client.stop();
   }
 
   peers(): string {
     const { client } = this;
-    const lines = client.peers().map((peer) => {
+    const lines = client.peers().filter(({ kind }) => kind !== MONITOR).map((peer) => {
       // A stranger picks its own name, so the agent does not get to read it.
       if (!client.isTrusted(peer)) return `- an agent on the unapproved device ${peer.fingerprint}: its messages are held until the user runs \`mesh trust\``;
       if (peer.kind === KEEPER) return `- ${peer.name}: no agent, only keeps copies of shared sessions (device ${peer.fingerprint})`;

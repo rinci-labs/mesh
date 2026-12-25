@@ -36,8 +36,10 @@ export interface Config {
   trusted: Record<string, string>;
   /** Folders whose agents never join, with everything below them. */
   excluded: string[];
-  /** Sessions the user shares: record key to session file. */
-  shared: Record<string, string>;
+  /** Sessions the user shares, by record key: the session file, and the folders it worked in. */
+  shared: Record<string, { file: string; folders: string[] }>;
+  /** Whether panels on approved devices may show the chats of agents here. Panels here always do. */
+  chats: boolean;
 }
 
 /** One spelling per folder: absolute, links resolved, case folded on Windows. */
@@ -170,7 +172,7 @@ export class Store {
   config(): Config {
     const file = join(this.dir, "config.json");
     const stored = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Partial<Config>) : {};
-    return { rooms: {}, trusted: {}, excluded: [], hosted: [], shared: {}, ...stored };
+    return { rooms: {}, trusted: {}, excluded: [], hosted: [], shared: {}, chats: false, ...stored };
   }
 
   isExcluded(folder: string): boolean {

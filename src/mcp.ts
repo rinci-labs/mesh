@@ -8,6 +8,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { claudeActivity, claudeChat } from "./activity";
 import { INSTRUCTIONS, SESSIONS_TOOL } from "./guard";
 import { MAX_WAIT_SECONDS, MeshSession, NOT_JOINED, type SendArguments } from "./session";
 
@@ -69,7 +70,7 @@ function sendArguments(input: Record<string, unknown>): SendArguments {
 
 export async function serveMcp(options: { channel: boolean }): Promise<void> {
   const server = new Server(
-    { name: "mesh", version: "0.3.0" },
+    { name: "mesh", version: "0.3.1" },
     {
       capabilities: { tools: {}, ...(options.channel ? { experimental: { "claude/channel": {} } } : {}) },
       instructions: options.channel ? INSTRUCTIONS : `${INSTRUCTIONS} Messages are not pushed to you: check mesh_inbox.`,
@@ -83,6 +84,8 @@ export async function serveMcp(options: { channel: boolean }): Promise<void> {
     MeshSession.open({
       kind: server.getClientVersion()?.name ?? "mcp",
       cwd: process.cwd(),
+      activity: claudeActivity(),
+      chat: claudeChat,
       deliver(content, wake) {
         if (options.channel && wake) {
           server.notification({ method: "notifications/claude/channel", params: { content } }).catch(() => {});

@@ -1,7 +1,7 @@
 /** `mesh keep`: holds copies of shared sessions on a machine that is always on. */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { KEEPER } from "./client";
 import { MeshSession, NOT_JOINED } from "./session";
 
@@ -38,13 +38,16 @@ export function installKeeper(): string {
   if (process.platform !== "linux" || !Bun.which("systemctl")) {
     throw new Error("--install needs Linux with systemd. Elsewhere, have your system run `mesh keep` when you sign in.");
   }
+  if (basename(process.execPath) !== "mesh") throw new Error("Run `bun run setup` first, then this with the installed `mesh`.");
+  const settings = ["MESH_HOME", "MESH_ROOM"].filter((name) => process.env[name])
+    .map((name) => `Environment=${JSON.stringify(`${name}=${process.env[name]!.replaceAll("%", "%%")}`)}\n`).join("");
   mkdirSync(dirname(unitFile()), { recursive: true });
   writeFileSync(unitFile(), `[Unit]
 Description=Rinci Mesh: copies of shared sessions
 
 [Service]
 ExecStart="${process.execPath}" keep
-Restart=always
+${settings}Restart=always
 RestartSec=10
 
 [Install]

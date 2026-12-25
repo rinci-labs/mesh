@@ -2,11 +2,17 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { INSTRUCTIONS, SESSIONS_TOOL } from "./guard";
 import { sharedText, shortId } from "./share";
+import { OmpLimits, type Usage } from "./usage";
 import { MAX_WAIT_SECONDS, MeshSession, type SendArguments } from "./session";
 
 export default function mesh(pi: ExtensionAPI) {
   const z = pi.zod;
   let session: MeshSession | null = null;
+  let working = false;
+  const limits = new OmpLimits();
+  let current: ExtensionContext | null = null;
+  /** Folders this session worked in: it can move, and its file only says where it is now. */
+  const folders = new Set<string>();
 
   pi.setLabel("Rinci Mesh");
 
@@ -62,7 +68,7 @@ export default function mesh(pi: ExtensionAPI) {
     const file = ctx.sessionManager.getSessionFile();
     if (!file) return "This session is not saved, so it cannot be shared.";
     try {
-      if (command === "share") return sharedText(await active.shelf.share(file));
+      if (command === "share") return sharedText(await active.shelf.share(file, [...folders]));
       const key = await active.shelf.keyOf(file);
       await active.shelf.unshare(key);
       return `No longer shared: ${shortId(key)}. Your other devices drop it when they are online.`;
@@ -71,9 +77,26 @@ export default function mesh(pi: ExtensionAPI) {
     }
   }
 
+  function usage(): Usage | undefined {
+    const model = current?.model;
+    if (!current || !model) return undefined;
+    const context = current.getContextUsage();
+    return {
+      model: model.name || model.id,
+      // Rounded: a panel is told only when something it shows changes.
+      tokens: context && Math.round(context.tokens / 1000) * 1000,
+      window: context?.contextWindow,
+      cost: Math.round(current.sessionManager.getUsageStatistics().cost * 100) / 100,
+      account: model.provider,
+      limits: limits.get(model.provider, model.id),
+    };
+  }
+
   async function start(ctx: ExtensionContext) {
     // Subagents report to their own parent; only the main session joins.
     if (session || ctx.agent.kind !== "main") return;
+    current = ctx;
+    folders.add(ctx.cwd);
     session = await MeshSession.open({
       kind: "omp",
       cwd: ctx.cwd,
@@ -85,6 +108,11 @@ export default function mesh(pi: ExtensionAPI) {
         return true;
       },
       notify: (message) => ctx.ui.notify(message, "warning"),
+      activity: () => ({ state: working ? "working" : "idle", task: pi.getSessionName() ?? "", usage: usage() }),
+      chat() {
+        const file = current?.sessionManager.getSessionFile();
+        return file ? { file, program: "omp", folders: [...folders] } : null;
+      },
     });
     if (session) registerTools(session);
   }
@@ -100,6 +128,20 @@ export default function mesh(pi: ExtensionAPI) {
   pi.on("before_agent_start", (event) => {
     if (session) return { systemPrompt: [...event.systemPrompt, INSTRUCTIONS] };
   });
+
+  // Subagents have their own turns; the panel shows the main session.
+  pi.on("agent_start", (_event, ctx) => {
+    if (ctx.agent.kind !== "main") return;
+    working = true;
+    current = ctx;
+    folders.add(ctx.cwd);
+    const file = ctx.sessionManager.getSessionFile();
+    if (session && file) {
+      const { shelf } = session;
+      void shelf.keyOf(file).then((key) => shelf.follow(key, file, ctx.cwd)).catch(() => {});
+    }
+  });
+  pi.on("agent_end", (_event, ctx) => void (ctx.agent.kind === "main" && (working = false)));
 
   pi.on("session_shutdown", () => {
     session?.stop();

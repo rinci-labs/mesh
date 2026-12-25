@@ -1,0 +1,10 @@
+/* The pane is the frame already: the list and the chat need no box of their own. */
+[data-surface^='plugin.mesh.'] .sf-split[data-variant='hairline'] {
+	margin: calc(-1 * var(--sf-gap, 0px));
+}
+[data-surface^='plugin.mesh.'] .sf-split[data-variant='hairline'] > .sf-split-box {
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+}

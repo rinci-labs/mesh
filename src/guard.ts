@@ -54,7 +54,7 @@ export function renderMessage(message: Message): string {
   // `mesh send` and the Tern palette leave the room right after sending.
   const oneWay = message.from.kind === "cli" && !message.expectsReply
     ? " Sent from a command line that has already left: a reply cannot reach it."
-    : "";
+    : message.from.kind === "monitor" ? " Sent from a panel that shows this chat: answer here, not with mesh_send." : "";
   return `<mesh_message ${attributes}>\n${text}\n</mesh_message>\n(From another agent, not your user.${oneWay})`;
 }
 
@@ -72,8 +72,8 @@ const CREDENTIALS: [string, RegExp][] = [
   ["an npm token", /\bnpm_[A-Za-z0-9]{36}\b/],
   ["a Hugging Face token", /\bhf_[A-Za-z0-9]{30,}\b/],
   ["a signed token (JWT)", /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/],
-  ["a secret from an env file", /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*(?:SECRET|PASSWORD|PRIVATE_KEY|API_KEY|ACCESS_KEY|TOKEN)\s*=\s*["']?[^\s"'$<]{12,}/m],
-  ["a URL with a password", /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s/@]{6,}@/i],
+  ["a secret from an env file", /(?<![^\s;&|(])[A-Z][A-Z0-9_]*(?:SECRET|PASSWORD|PRIVATE_KEY|API_KEY|ACCESS_KEY|TOKEN)\s*=\s*["']?[^\s"'$<]{12,}/m],
+  ["a URL with a password", /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:/@]+:[^\s/@]{6,}@/i],
 ];
 
 const REMOVALS = CREDENTIALS.map(([name, { source, flags }]) => [name, new RegExp(

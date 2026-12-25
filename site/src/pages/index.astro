@@ -26,6 +26,7 @@ bun run setup`,
 mesh trust`,
   share: "/mesh share",
   keep: "mesh keep --install",
+  chats: "mesh chats on",
   doctor: "mesh doctor",
   worker: `bun run deploy:relay
 bunx wrangler secret put CREATE_KEY
@@ -241,6 +242,14 @@ mesh create main --relay https://rinci-mesh.<account>.workers.dev`,
               <Command code={commands.share} label="the command that shares a session" />
               <p class="mt-5">On a server that is always on, this keeps copies while your laptop is off:</p>
               <Command code={commands.keep} label="the command that keeps copies" />
+            </dd>
+          </div>
+          <div class:list={["border-t border-line", row]}>
+            <dt class="pixel-type text-[13px] text-dim">Watch agents</dt>
+            <dd class="max-w-[58ch] text-[15px] leading-relaxed text-dim">
+              In Tern, choose “Agents panel” in the command palette. It lists your agents on every device, shows the chat
+              of the one you pick with its usage and limits, and lets you write to it. Chats stay on their device until you run this there:
+              <Command code={commands.chats} label="the command that opens chats to your devices" />
             </dd>
           </div>
           <div class:list={["border-t border-line", row]}>

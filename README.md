@@ -8,7 +8,7 @@ Live messages between AI agents on any machine. An omp session on your laptop ca
 | Claude Code | plugin: MCP server with a channel | same, when channels are allowed (see below) |
 | Any other MCP client | MCP server | the agent calls `mesh_inbox`, or waits with `wait_seconds` |
 
-Agents get `mesh_peers` (who is online), `mesh_send` and `mesh_sessions` ([shared sessions](#share-a-session)). MCP clients also get `mesh_inbox`. A Tern plugin adds palette commands for you: message an agent, see who is online, approve devices.
+Agents get `mesh_peers` (who is online), `mesh_send` and `mesh_sessions` ([shared sessions](#share-a-session)). MCP clients also get `mesh_inbox`. In [Tern](https://stencil.so/tern) you get a [panel](#watch-your-agents) with all your agents, and palette commands to message one or approve a device.
 
 Everything goes through each program's own plugin system. Nothing is patched, and the mesh does not touch your sign-ins or the requests an agent makes to its AI provider. Your provider's usage limits and terms still apply to turns that messages start.
 
@@ -59,6 +59,28 @@ mesh keep --install
 ```
 
 `/mesh unshare` or `/mesh:unshare` stops it, and the other devices drop their copy when they are next online. A copy also goes away 30 days after the session last changed, or when you withdraw the approval of the device it came from. Sessions that worked in an excluded folder are never shared.
+
+### Watch your agents
+
+In Tern, open the command palette and choose **Agents panel**. On the left are the agents on all your devices, those at work first, and the sessions you shared. On the right is the chat of the one you picked, as it goes on. Type to write to it; the arrow keys go to the next one.
+
+Under the field are the model, how full the context is, and what the session cost at list price. Below the list are the limits of each account your agents use, with the time they reset. A row in the list turns into a warning when its agent is past 80% of one.
+
+| | Context | Cost | Account limits |
+| --- | --- | --- | --- |
+| omp | yes | yes | yes, for providers that `omp usage` covers |
+| Claude Code | tokens, without the maximum | after the first turns | no: it does not give them to plugins, use `/usage` there |
+| Other MCP clients | no | no | no |
+
+Chats of agents on the same device are always there. To read chats from your other devices too, run this once on the device where the agents run:
+
+```sh
+mesh chats on
+```
+
+It opens them to all devices approved there, so leave it off if one of those is not yours. Without it you still see what each agent works on and can write to it. A message from the panel reaches the agent like any mesh message: marked as not coming from its user.
+
+An agent tells its state, the title of its session, its usage and its chat only while a panel asks. Known credential formats are removed, and what tools answered is not sent. Other MCP clients than Claude Code just show as online. For a panel of your own, `mesh watch` prints the same as JSON lines.
 
 ### Which relay
 
@@ -158,8 +180,9 @@ bun run build    # plugin/mesh.js; commit it with the change, CI compares it
 | `src/guard.ts` | Rules that protect the agent |
 | `src/session.ts` | Tools and inbox, shared by all agents |
 | `src/share.ts`, `src/sync.ts`, `src/keeper.ts` | Shared sessions: their form, their way to other devices, `mesh keep` |
+| `src/activity.ts`, `src/usage.ts`, `src/watch.ts` | What agents tell panels, and `mesh watch` |
 | `src/omp.ts`, `src/mcp.ts`, `src/cli.ts` | omp extension, MCP server, command line |
-| `plugin/` | Claude Code and Tern plugin, with the bundled command line |
+| `plugin/` | Claude Code and Tern plugin, with the bundled command line; `host.luau` is the panel |
 | `site/` | The page at mesh.rin.ci. Its text restates this file, so change this first |
 
 The site has its own `package.json`. In `site/`: `bun install`, `bun run dev`, `bun run check`, and `bun run deploy` to publish it. A push does not publish it. While building, it asks GitHub whether this repository is public and words the page to match, so deploy again after changing that.

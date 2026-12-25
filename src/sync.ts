@@ -32,12 +32,13 @@ export class ShareSync {
   private stopped = false;
   private readonly told = new Map<string, string>();
   private readonly offers = new Map<string, Map<string, number>>();
-  /** Records asked for: from whom, when, and the pieces so far. */
-  private readonly incoming = new Map<string, { from: string; since: number; at: number; parts: string[] }>();
+  /** Records asked for, by sender and key: when, and the pieces so far. */
+  private readonly incoming = new Map<string, { from: string; key: string; since: number; at: number; parts: string[] }>();
   private readonly outgoing = new Set<string>();
-  private sending: Promise<void> = Promise.resolve();
+  /** One lane per device, so that one that asks a lot does not hold up the others. */
+  private readonly lanes = new Map<string, Promise<void>>();
   /** When each session file was last looked at and what it was then. */
-  private readonly published = new Map<string, { stamp: string; at: number }>();
+  private readonly published = new Map<string, { stamp: string; at: number; ok: boolean }>();
 
   constructor(private readonly client: MeshClient, private readonly store: Store, private readonly shelf: Shelf) {
     this.timer = setInterval(() => void this.tick(), TICK_MS);
@@ -68,11 +69,15 @@ export class ShareSync {
         const items = entries.filter(({ key, audience }) => audience.includes(device) && !key.startsWith(device))
           .slice(0, ITEMS_MAX).map(({ key, at }): [string, number] => [key, at]);
         const text = JSON.stringify(items);
-        if (text !== (this.told.get(id) ?? "[]")) {
-          await this.say(id, { t: "have", items });
-          this.told.set(id, text);
+        try {
+          if (text !== (this.told.get(id) ?? "[]")) {
+            await this.say(id, { t: "have", items });
+            this.told.set(id, text);
+          }
+          await this.ask(id, have);
+        } catch {
+          // This device only: the others still get theirs.
         }
-        await this.ask(id, have);
       }
     } catch {
       // The connection went away in between, or a file was being replaced. The next tick tries again.
@@ -114,31 +119,51 @@ export class ShareSync {
   }
 
   private async publish(): Promise<void> {
-    for (const [key, file] of Object.entries(this.store.config().shared)) {
-      const stat = statSync(file, { throwIfNoEntry: false });
-      if (!stat) continue; // Deleted here. What was shared stays until it expires.
-      const audience = Object.keys(this.store.config().trusted).join();
-      const stamp = `${stat.mtimeMs} ${stat.size} ${audience}`;
-      const last = this.published.get(key);
-      const quiet = Date.now() - stat.mtimeMs > QUIET_MS;
-      if (last?.stamp === stamp || (last && !quiet && Date.now() - last.at < BUSY_MS)) continue;
-      this.published.set(key, { stamp, at: Date.now() });
-      // It may have moved into an excluded folder since: then it is no longer shared.
-      await this.shelf.publish(key, file).catch((error: unknown) => {
-        if (error instanceof ExcludedError) return this.shelf.unshare(key);
-        this.published.delete(key); // Being written, perhaps: look again.
-      });
+    const { shared, trusted, excluded } = this.store.config();
+    for (const [key, { file, folders }] of Object.entries(shared)) {
+      try {
+        const stat = statSync(file, { throwIfNoEntry: false });
+        const stamp = JSON.stringify([stat?.mtimeMs, stat?.size, file, folders, Object.keys(trusted), excluded]);
+        const last = this.published.get(key);
+        const quiet = !stat || Date.now() - stat.mtimeMs > QUIET_MS;
+        const wait = last && !(quiet && last.ok) ? BUSY_MS : 0;
+        if ((last?.ok && last.stamp === stamp) || (last && Date.now() - last.at < wait)) continue;
+        this.published.set(key, { stamp, at: Date.now(), ok: false });
+        try {
+          await this.shelf.publish(key);
+        } catch (error) {
+          // It worked in an excluded folder, so it is no longer shared.
+          if (!(error instanceof ExcludedError)) throw error;
+          await this.shelf.unshare(key);
+        }
+        this.published.get(key)!.ok = true;
+      } catch {
+        // Being written, too large, or out of reach. Tried again in a minute.
+      }
     }
   }
 
   private async ask(id: string, have: Map<string, number>): Promise<void> {
-    for (const [key, { since }] of this.incoming) if (Date.now() - since > ANSWER_MS) this.incoming.delete(key);
+    const offers = this.offers.get(id);
+    if (!offers) return;
+    let open = 0;
+    for (const [job, { from, key, since }] of this.incoming) {
+      if (from !== id) continue;
+      if (Date.now() - since <= ANSWER_MS) open++;
+      else {
+        // Offered but not sent: no use to ask again until it is offered anew.
+        this.incoming.delete(job);
+        offers.delete(key);
+      }
+    }
     const keys: string[] = [];
-    for (const [key, at] of this.offers.get(id) ?? []) {
-      if (this.incoming.size >= 5) break;
-      if (at <= (have.get(key) ?? 0) || this.incoming.has(key) || key.startsWith(this.shelf.device.pub)) continue;
-      this.incoming.set(key, { from: id, since: Date.now(), at, parts: [] });
+    for (const [key, at] of offers) {
+      if (open >= 3) break;
+      const job = `${id} ${key}`;
+      if (at <= (have.get(key) ?? 0) || this.incoming.has(job) || key.startsWith(this.shelf.device.pub)) continue;
+      this.incoming.set(job, { from: id, key, since: Date.now(), at, parts: [] });
       keys.push(key);
+      open++;
     }
     if (keys.length) await this.say(id, { t: "want", keys });
   }
@@ -147,27 +172,31 @@ export class ShareSync {
     const job = `${to.id} ${key}`;
     if (this.outgoing.has(job)) return;
     this.outgoing.add(job);
-    this.sending = this.sending.then(async () => {
+    const lane = (this.lanes.get(to.device) ?? Promise.resolve()).then(async () => {
       const record = this.shelf.read(key);
       if (this.stopped || !record?.audience.includes(to.device)) return;
       const text = JSON.stringify(record);
       const of = Math.ceil(text.length / PART);
       for (let n = 0; n < of; n++) {
         await this.say(to.id, { t: "part", key, at: record.at, n, of, data: text.slice(n * PART, (n + 1) * PART) });
-        await Bun.sleep(PART_EVERY_MS);
+        await Bun.sleep(PART_EVERY_MS * this.lanes.size);
       }
-    }).catch(() => {}).finally(() => void this.outgoing.delete(job));
+    }).catch(() => {}).finally(() => {
+      this.outgoing.delete(job);
+      if (this.lanes.get(to.device) === lane) this.lanes.delete(to.device);
+    });
+    this.lanes.set(to.device, lane);
   }
 
   private piece(from: Peer, { key, at, n, of, data }: Extract<Frame, { t: "part" }>): void {
-    const job = this.incoming.get(key);
-    if (job?.from !== from.id || typeof data !== "string" || data.length > PART) return;
+    const job = this.incoming.get(`${from.id} ${key}`);
+    if (!job || typeof data !== "string" || data.length > PART) return;
     if (!Number.isInteger(of) || of < 1 || of > PARTS_MAX || n !== (at === job.at ? job.parts.length : 0)) return;
     if (at !== job.at) Object.assign(job, { at, parts: [] }); // It changed since it was offered.
     job.parts.push(data);
     job.since = Date.now();
     if (job.parts.length < of) return;
-    this.incoming.delete(key);
+    this.incoming.delete(`${from.id} ${key}`);
     let record: unknown;
     try {
       record = JSON.parse(job.parts.join(""));

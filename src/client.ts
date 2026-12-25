@@ -24,6 +24,9 @@ export interface Peer {
 
 /** The kind of `mesh keep`: a program that keeps copies, with no agent behind it. */
 export const KEEPER = "keeper";
+/** The kind of `mesh watch`, which a panel runs. */
+export const MONITOR = "monitor";
+export const hasAgent = ({ kind }: Pick<Peer, "kind">) => kind !== KEEPER && kind !== MONITOR;
 
 export interface Message {
   id: string;
@@ -65,7 +68,9 @@ export interface ClientOptions {
   /** A device nobody here approved sent something. Its text is withheld. */
   onHeld?(from: Peer): void;
   onStatus?(status: Status, reason?: string): void;
-  /** Data about shared sessions from an approved device. With this set, others know they can send it. */
+  /** Whether it takes part in keeping copies of shared sessions. */
+  keeps?: boolean;
+  /** Data from another program of the mesh on an approved device, not meant for the agent. */
   onShare?(from: Peer, data: unknown): void;
 }
 
@@ -252,7 +257,8 @@ export class MeshClient {
     if (device !== this.options.device.pub && !this.options.isTrusted(device)) {
       throw new Error(`Not sent: the device ${await fingerprint(device)} is not approved here. Ask the user to run \`mesh trust\`.`);
     }
-    if (this.roster.get(to)?.kind === KEEPER) throw new Error("Not sent: no agent is there. It only keeps copies of shared sessions.");
+    const known = this.roster.get(to);
+    if (known && !hasAgent(known)) throw new Error("Not sent: there is no agent behind that name.");
     const id = crypto.getRandomValues(new Uint8Array(16)).toHex();
     const waitMs = options.waitMs ?? 0;
     const content = {
@@ -273,7 +279,7 @@ export class MeshClient {
     }
   }
 
-  /** Sends data about shared sessions to a session of an approved device. */
+  /** Sends data for the program, not its agent, to a session of an approved device. */
   async share(to: string, data: object): Promise<void> {
     if (!this.isTrusted({ device: to.split(".")[0]! })) throw new Error("That device is not approved here");
     await this.post(crypto.getRandomValues(new Uint8Array(16)).toHex(), to, { share: data });
@@ -288,6 +294,8 @@ export class MeshClient {
       const { pub } = await this.sessionKey;
       const key = await this.pairKey(this.id, pub, to, peerKey);
       const unsigned = { id, from: this.id, to, ts: Date.now(), k: pub, ...(await seal(key, utf8(body))) };
+      // The relay hangs up on a larger frame.
+      if (unsigned.c.length > LIMITS.frameBytes - 1_024) throw new Error("The message is too long. Send a summary and where to find the rest.");
       const env: Envelope = { ...unsigned, s: await sign(this.options.device.key, messageStatement(this.options.room.id, unsigned)) };
       // The connection may have dropped meanwhile; nothing would answer then.
       if (this.socket?.readyState !== WebSocket.OPEN) throw new Error("The mesh connection dropped before the message was sent");
@@ -430,7 +438,7 @@ export class MeshClient {
   private async authHeader(): Promise<string> {
     const { device, room, kind, folder } = this.options;
     const { pub: key } = await this.sessionKey;
-    const presence = { name: this.name, kind: cleanName(kind, 24), folder: cleanName(folder, 40), key, keeps: this.options.onShare !== undefined };
+    const presence = { name: this.name, kind: cleanName(kind, 24), folder: cleanName(folder, 40), key, keeps: this.options.keeps === true };
     const sealed = await seal(room.box, utf8(JSON.stringify(presence)));
     const meta: SealedMeta = { ...sealed, s: await sign(device.key, metaStatement(room.id, this.id, sealed)) };
     const unsigned: Omit<AuthHeader, "sig"> = { pub: device.pub, session: this.session, ts: Date.now(), meta };

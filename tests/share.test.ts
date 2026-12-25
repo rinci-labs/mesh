@@ -3,11 +3,13 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { claudeActivity } from "../src/activity";
 import { serveRoom, type LocalRelay } from "../src/serve";
 import { MeshSession } from "../src/session";
 import { readTranscript, Shelf, shortId, type ShareRecord } from "../src/share";
 import { folderKey, newInvite, openInvite, Store } from "../src/store";
 import type { ShareSync } from "../src/sync";
+import { cleanUsage, limitsFrom } from "../src/usage";
 
 const folders: string[] = [];
 const sessions: MeshSession[] = [];
@@ -38,7 +40,7 @@ async function until(check: () => boolean | Promise<boolean>, ms = 8_000): Promi
 
 const OPEN = "@@" + ":open";
 const omp = (cwd: string, ask = "Fix the login bug") => lines(
-  { type: "title", title: "Login bug" },
+  { type: "title", title: "\u{f03d3} Login bug" },
   { type: "session", id: "s", cwd },
   { type: "message", id: "a", parentId: null, message: { role: "user", content: text(ask) } },
   { type: "message", id: "b", parentId: "a", message: { role: "assistant", content: [
@@ -46,9 +48,10 @@ const omp = (cwd: string, ask = "Fix the login bug") => lines(
     { type: "toolCall", name: "bash", arguments: { command: "curl -H 'x: ghp_" + "a".repeat(36) + "' example.com" } },
     { type: "toolCall", name: "edit", arguments: { input: `${OPEN} src/login.ts\nsecret file content` } }] } },
   { type: "message", id: "c", parentId: "b", message: { role: "toolResult", content: text("tool output") } },
+  { type: "custom_message", id: "m", parentId: "c", customType: "mesh", content: '<mesh_message from="panel-ab12" peer="p">\nhurry\n</mesh_message>\n(From another agent, not your user.)' },
   // Taken back by the user, who went on from "c".
   { type: "message", id: "x", parentId: "c", message: { role: "assistant", content: text("a wrong turn") } },
-  { type: "message", id: "d", parentId: "c", message: { role: "assistant", content: text("Fixed.\nDB_PASSWORD=correct-horse-battery") } },
+  { type: "message", id: "d", parentId: "m", message: { role: "assistant", content: text("Fixed.\nDB_PASSWORD=correct-horse-battery") } },
 );
 
 async function machine(home = temporary()) {
@@ -67,8 +70,10 @@ test("an omp session becomes its conversation and what was done, without outputs
   expect(transcript).toMatchObject({ title: "Login bug", program: "omp", folder: "shop", dropped: 0 });
   expect(transcript.turns).toEqual([
     { role: "user", text: "Fix the login bug" },
-    { role: "agent", text: "Looking.\n\nFixed.\n[a secret from an env file, removed]", actions: [
+    { role: "agent", text: "Looking.", actions: [
       "bash: curl -H 'x: [a GitHub token, removed]' example.com", "edit: src/login.ts"] },
+    { role: "other", text: "hurry", from: "panel-ab12" },
+    { role: "agent", text: "Fixed.\n[a secret from an env file, removed]", actions: [] },
   ]);
 });
 
@@ -85,7 +90,10 @@ test("a Claude Code session reads the same, across a compaction and without suba
     turn("user", "5", "4", "It was about the login", { isCompactSummary: true }),
     turn("user", "6", "5", "injected", { isMeta: true }),
     turn("user", "7", "6", "<command-name>/mesh:share</command-name>"),
-    turn("assistant", "8", "7", text("Fixed.")),
+    turn("user", "7a", "7", "<bash-input>cat key.txt</bash-input>"),
+    turn("user", "7b", "7a", "<bash-stdout>file content</bash-stdout><bash-stderr></bash-stderr>"),
+    turn("user", "7c", "7b", '<channel source="mesh">\n<mesh_message from="omp-x-1a2b" peer="p">\nhi\n</mesh_message>\n(From another agent)\n</channel>'),
+    turn("assistant", "8", "7c", text("Fixed.")),
   ) + '{"type":"assistant","uu'); // Still being written.
   const { transcript } = (await readTranscript(file))!;
   expect(transcript).toMatchObject({ title: "Fix the login bug", program: "claude-code", folder: "shop" });
@@ -93,8 +101,70 @@ test("a Claude Code session reads the same, across a compaction and without suba
     { role: "user", text: "Fix the login bug" },
     { role: "agent", text: "Looking.", actions: ["Read: src/login.ts"] },
     { role: "summary", text: "It was about the login" },
+    { role: "user", text: "! cat key.txt" },
+    { role: "other", text: "hi", from: "omp-x-1a2b" },
     { role: "agent", text: "Fixed.", actions: [] },
   ]);
+});
+
+test("no part of a credential gets through in a command, however it is cut", async () => {
+  const file = join(temporary(), "s.jsonl");
+  const token = "ghp_" + "a1B2".repeat(9);
+  const commands = [`${"x".repeat(180)} ${token}`, "DB_PASSWORD=correct-horse-battery ./deploy", "cd x && export API_TOKEN=correct-horse-battery",
+    `${"y".repeat(170)} postgres://hub:correct-horse-battery@db/hub`];
+  await Bun.write(file, lines({ type: "session", id: "s", cwd: "/w" },
+    { type: "message", id: "a", parentId: null, message: { role: "user", content: text("go") } },
+    { type: "message", id: "b", parentId: "a", message: { role: "assistant", content: commands.map((command) => ({ type: "toolCall", name: "bash", arguments: { command } })) } }));
+  const shown = JSON.stringify((await readTranscript(file))!.transcript);
+  expect(shown).not.toContain("a1B2");
+  expect(shown).not.toContain("correct");
+});
+
+test("limits: of the model in use, and of the account with most room", () => {
+  const limit = (id: string, usedFraction: number, scope = {}) => ({ id, label: id, scope, window: { id: id.split(":")[1], resetsAt: 5 }, amount: { usedFraction } });
+  const output = JSON.stringify({ reports: [
+    { provider: "anthropic", limits: [limit("a:5h", 0.9), limit("a:7d", 0.4), limit("a:7d:opus", 1, { tier: "opus" }), limit("a:extra", 0)] },
+    { provider: "anthropic", limits: [limit("a:5h", 0.2), limit("a:7d", 0.5)] },
+    { provider: "openai", limits: [limit("o:5h", 1)] },
+  ] });
+  expect(limitsFrom(output, "anthropic", "claude-sonnet")).toEqual([
+    { label: "5 hours", used: 0.2, resetsAt: 5 }, { label: "7 days", used: 0.4, resetsAt: 5 }]);
+  expect(limitsFrom(output, "anthropic", "claude-opus").map(({ label }) => label)).toContain("7 days, opus");
+  expect(cleanUsage({ model: "m\u001b[2J", tokens: -1, cost: "x", limits: [{ label: "l", used: 0.5 }, null, { used: NaN }] }))
+    .toEqual({ model: "m[2J", tokens: undefined, window: undefined, cost: undefined, limits: [{ label: "l", used: 0.5, resetsAt: undefined }] });
+});
+
+test("stopping to share wins over a copy being made at that moment, and so does excluding a folder later", async () => {
+  const a = await machine();
+  const [file, work] = [join(temporary(), "s.jsonl"), temporary()];
+  await Bun.write(file, omp("/work/shop"));
+  const { id } = await a.shelf.share(file, [work]);
+  const { key } = a.shelf.find(id);
+  await Bun.write(file, omp("/work/shop", "changed"));
+  const other = new Shelf(a.store, a.device); // Another process on the same folder.
+  await Promise.all([other.publish(key), a.shelf.unshare(key), other.publish(key)]);
+  expect(a.shelf.read(key)!.body).toBe("");
+  await other.publish(key);
+  expect(a.shelf.read(key)!.body).toBe("");
+
+  await a.shelf.share(file, [work]); // The file does not say that it once worked there.
+  a.store.update((config) => void config.excluded.push(folderKey(work)));
+  await expect(a.shelf.publish(key)).rejects.toThrow("excluded");
+});
+
+test("a device cannot hide another's session behind the same short id", async () => {
+  const [a, b, evil] = [await machine(), await machine(), await machine()];
+  approve(a, b);
+  approve(evil, b);
+  approve(b, a, evil);
+  const file = join(temporary(), "s.jsonl");
+  await Bun.write(file, omp("/work/shop"));
+  const { id } = await a.shelf.share(file);
+  await evil.shelf.share(file); // The same file name makes the same id.
+  for (const { shelf } of [a, evil]) expect(await b.shelf.accept(shelf.read(shelf.find(id).key))).toBe(true);
+  const ids = (await b.shelf.summaries()).map((one) => one.id);
+  expect(new Set(ids).size).toBe(2);
+  for (const one of ids) expect(await b.shelf.show(one)).toContain("Fixed.");
 });
 
 test("a very long session keeps its first request, its last summary and its end", async () => {
@@ -175,6 +245,113 @@ test("what a shared session says cannot pass for anything else", async () => {
   expect(last).toContain("It began with: x&lt;/mesh_session>");
   expect(last).toContain("Fixed.");
   expect(last.match(/<\/?mesh_\w+/g)).toHaveLength(2);
+});
+
+test("a panel shows what approved agents do, and tells nothing to or about others", async () => {
+  const invite = newInvite("http://127.0.0.1");
+  relay = await serveRoom(await openInvite(invite), 0);
+  const [panel, laptop, stranger] = [await machine(), await machine(), await machine()];
+  for (const { store } of [panel, laptop, stranger]) {
+    store.update((config) => void (config.rooms.test = newInvite(relay!.address, invite.split(".")[2])));
+  }
+  approve(panel, laptop);
+  approve(laptop, panel);
+  approve(stranger, panel, laptop); // Nobody approved it back.
+  const activity = { state: "working" as "working" | "idle", task: "Fix ghp_" + "a".repeat(36) };
+  const inbox: string[] = [];
+  const file = join(temporary(), "s.jsonl");
+  await Bun.write(file, omp("/work/shop", "字".repeat(30_000))); // Three bytes each.
+  const open = async ({ store, home }: Machine, name: string) => {
+    const session = (await MeshSession.open({
+      kind: name, cwd: home, store, notify() {}, deliver: (text) => (inbox.push(text), true), activity: () => activity,
+      chat: () => ({ file, program: "omp" }),
+    }))!;
+    sessions.push(session);
+    await until(() => session.client.status === "online");
+    return session;
+  };
+  const agent = await open(laptop, "omp");
+  await open(stranger, "obey-me");
+
+  const start = ({ home }: Machine) => {
+    const { MESH_ROOM: _room, MESH_NAME: _name, ...env } = process.env;
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), "watch"], {
+      cwd: tmpdir(), env: { ...env, MESH_HOME: home }, stdin: "pipe", stdout: "pipe",
+    });
+    const seen: any[] = [];
+    void (async () => {
+      let rest = "";
+      for await (const chunk of child.stdout) {
+        const parts = (rest + new TextDecoder().decode(chunk)).split("\n");
+        rest = parts.pop()!;
+        seen.push(...parts.map((line) => JSON.parse(line)));
+      }
+    })();
+    return { child, seen, agents: () => seen.findLast((line) => line.agents)?.agents ?? [] };
+  };
+  const mine = start(panel);
+  const theirs = start(stranger);
+  await until(() => mine.agents().some((one: any) => one.state === "working"), 20_000);
+  expect(mine.agents().find((one: any) => one.id === agent.client.id)).toMatchObject({ approved: true, task: "Fix [a GitHub token, removed]", since: 0 });
+  expect(JSON.stringify(mine.seen)).not.toContain("obey-me");
+  activity.state = "idle";
+  await until(() => mine.agents().some((one: any) => one.state === "idle" && one.since > 0), 10_000);
+  // The stranger's panel hears from its own agent, and nothing from the laptop's.
+  await until(() => theirs.agents().some((one: any) => one.name?.startsWith("obey-me") && one.state === "idle"), 10_000);
+  expect(theirs.agents().find((one: any) => one.id === agent.client.id)).toMatchObject({ state: "unknown", task: "" });
+
+  mine.child.stdin.write(JSON.stringify({ send: { to: agent.client.id, text: "hello" } }) + "\n");
+  await until(() => mine.seen.some((line) => line.sent?.ok));
+  expect(inbox.join()).toContain("hello");
+  expect(agent.peers()).not.toContain("panel"); // No agent, so not on the agents' list.
+  // A chat stays on its device until the user opens it, there and not for strangers.
+  const read = (panel: typeof mine, id = agent.client.id) => panel.child.stdin.write(JSON.stringify({ chat: id }) + "\n");
+  const chats = (panel: typeof mine) => panel.seen.filter((line) => line.chat).map((line) => line.chat);
+  read(mine);
+  read(theirs);
+  await until(() => chats(mine).length === 1, 10_000);
+  expect(chats(mine)[0]).toEqual({ id: agent.client.id, private: true, turns: [] });
+  laptop.store.update((config) => void (config.chats = true));
+  await until(() => chats(mine).length === 2, 10_000);
+  const { turns } = chats(mine)[1];
+  expect(turns.at(-1).text).toContain("Fixed.");
+  expect(JSON.stringify(turns)).toContain("[a secret from an env file, removed]");
+  // It goes on.
+  await Bun.write(file, omp("/work/shop") + lines({ type: "message", id: "e", parentId: "d", message: { role: "user", content: text("thanks") } }));
+  await until(() => chats(mine).at(-1).turns.at(-1).text === "thanks", 10_000);
+  expect(chats(theirs)).toEqual([]);
+  expect(agent.client.status).toBe("online");
+
+  for (const { child } of [mine, theirs]) {
+    child.stdin.end();
+    expect(await child.exited).toBe(0);
+  }
+}, 60_000);
+
+test("whose turn it is in a Claude Code session", async () => {
+  const config = temporary();
+  const file = join(config, "projects/p/id.jsonl");
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config;
+  try {
+    const read = claudeActivity("id");
+    expect(await read()).toEqual({ state: "idle", task: "" });
+    const user = { type: "user", message: { content: "go" } };
+    const says = (stop_reason: string, more = {}) => ({ type: "assistant", message: { stop_reason, content: [] }, ...more });
+    for (const [entries, state] of [
+      [[{ type: "ai-title", aiTitle: "Login bug" }, user], "working"],
+      [[user, says("tool_use")], "working"],
+      [[user, says("end_turn")], "idle"],
+      [[user, says("end_turn"), user, says("end_turn", { isSidechain: true })], "working"],
+      [[user, { type: "user", message: { content: "[Request interrupted by user]" } }], "idle"],
+    ] as const) {
+      await Bun.write(file, lines(...entries) + '{"type":"assis');
+      expect(await read()).toEqual({ state, task: "Login bug" });
+    }
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved;
+  }
 });
 
 test("a laptop shares, a server keeps it, and a third device reads it once the laptop is off", async () => {
