@@ -23,17 +23,14 @@ const commands = [
         {hero.title}
       </h1>
       <p class="brand-in mt-6 max-w-[56ch] text-[17px] leading-relaxed text-dim [--brand-delay:200ms]">{hero.description}</p>
-      <div class="brand-in mt-8 flex flex-wrap items-center gap-x-7 gap-y-4 [--brand-delay:280ms]">
-        <a
-          href="/docs/"
-          class="pixel-type inline-block bg-paper px-6 py-3.5 text-[12px] text-ink transition-transform duration-150 hover:bg-signal active:translate-y-px"
-        >
-          Get started
-        </a>
-        <a href="#how" class="inline-link text-[15px]">How it works</a>
+      <div class="brand-in mt-8 flex flex-wrap gap-3 text-[15px] font-medium [--brand-delay:280ms]">
+        <a href="/docs/" class="border border-paper bg-paper px-5 py-2.5 text-ink transition-colors duration-150 hover:border-signal hover:bg-signal">Get started</a>
+        <a href="#how" class="border border-faint px-5 py-2.5 transition-colors duration-150 hover:border-signal hover:text-signal">How it works</a>
       </div>
-      <ul class="brand-in mt-6 flex flex-wrap gap-x-5 gap-y-1 text-[14px] text-dim [--brand-delay:360ms]">
-        {hero.facts.map((fact) => <li>{fact}</li>)}
+      <ul class="brand-in mt-6 flex flex-wrap gap-x-6 gap-y-2 text-[14px] text-dim [--brand-delay:360ms]">
+        {hero.facts.map((fact) => (
+          <li class="flex items-center gap-2.5"><span class="size-1.5 shrink-0 bg-signal" aria-hidden="true"></span>{fact}</li>
+        ))}
       </ul>
       <div class="brand-in mt-12 md:mt-14 [--brand-delay:440ms]"><Agents /></div>
     </section>
