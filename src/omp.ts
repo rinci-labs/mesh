@@ -1,7 +1,8 @@
 /** omp extension: messages from other agents arrive in the running session. */
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { INSTRUCTIONS, SESSIONS_TOOL } from "./guard";
-import { sharedText, shortId } from "./share";
+import type { Change, Detail, Task } from "./detail";
+import { action, sharedText, shortId } from "./share";
 import { OmpLimits, type Usage } from "./usage";
 import { MAX_WAIT_SECONDS, MeshSession, type SendArguments } from "./session";
 
@@ -10,6 +11,7 @@ export default function mesh(pi: ExtensionAPI) {
   let session: MeshSession | null = null;
   let working = false;
   const limits = new OmpLimits();
+  let doing = "";
   let current: ExtensionContext | null = null;
   /** Folders this session worked in: it can move, and its file only says where it is now. */
   const folders = new Set<string>();
@@ -92,6 +94,50 @@ export default function mesh(pi: ExtensionAPI) {
     };
   }
 
+  /** Its own todo list, as the last change to it left it. */
+  function tasks(ctx: ExtensionContext): Detail["tasks"] {
+    const STATUS: Record<string, Task["status"]> = { in_progress: "active", completed: "done", abandoned: "dropped" };
+    for (const entry of ctx.sessionManager.getBranch().reverse()) {
+      if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== "todo") continue;
+      const phases = (entry.message.details as { phases?: { name: string; tasks: { content: string; status: string }[] }[] } | undefined)?.phases;
+      if (!phases) continue;
+      return phases.map(({ name, tasks }) => ({
+        title: name, items: tasks.map(({ content, status }) => ({ text: content, status: STATUS[status] ?? "pending" })),
+      }));
+    }
+    return [];
+  }
+
+  function detail(): Partial<Detail> {
+    const model = current?.model;
+    if (!current || !model) return {};
+    // The ones of the same account first: the list is cut at some length.
+    const models = current.models.list().toSorted((a, b) => Number(b.provider === model.provider) - Number(a.provider === model.provider));
+    return {
+      tasks: tasks(current),
+      // One per name: a dated release and its alias read the same.
+      models: [...Map.groupBy(models, ({ provider, id, name }) => `${provider} ${name || id}`).values()].map((same) => {
+        const { provider, id, name } = same.find(({ id }) => id === model.id) ?? same.reduce((a, b) => (b.id.length < a.id.length ? b : a));
+        return { id: `${provider}/${id}`, name: name || id };
+      }),
+      model: `${model.provider}/${model.id}`,
+      efforts: model.thinking ? ["off", ...model.thinking.efforts] : [],
+      effort: pi.getThinkingLevel() ?? "off",
+    };
+  }
+
+  async function change({ model, effort }: Change): Promise<string> {
+    if (!current) throw new Error("The session has not started yet");
+    if (model !== undefined) {
+      const wanted = current.models.list().find(({ provider, id }) => `${provider}/${id}` === model);
+      if (!wanted || !(await pi.setModel(wanted))) throw new Error("That model is not available there");
+      return `Now on ${wanted.name || wanted.id}`;
+    }
+    if (!effort || !detail().efforts?.includes(effort)) throw new Error("The model has no such effort");
+    pi.setThinkingLevel(effort as Parameters<typeof pi.setThinkingLevel>[0]);
+    return `Effort: ${effort}`;
+  }
+
   async function start(ctx: ExtensionContext) {
     // Subagents report to their own parent; only the main session joins.
     if (session || ctx.agent.kind !== "main") return;
@@ -108,7 +154,9 @@ export default function mesh(pi: ExtensionAPI) {
         return true;
       },
       notify: (message) => ctx.ui.notify(message, "warning"),
-      activity: () => ({ state: working ? "working" : "idle", task: pi.getSessionName() ?? "", usage: usage() }),
+      activity: () => ({ state: working ? "working" : "idle", task: pi.getSessionName() ?? "", usage: usage(), doing }),
+      detail,
+      change,
       chat() {
         const file = current?.sessionManager.getSessionFile();
         return file ? { file, program: "omp", folders: [...folders] } : null;
@@ -141,7 +189,12 @@ export default function mesh(pi: ExtensionAPI) {
       void shelf.keyOf(file).then((key) => shelf.follow(key, file, ctx.cwd)).catch(() => {});
     }
   });
-  pi.on("agent_end", (_event, ctx) => void (ctx.agent.kind === "main" && (working = false)));
+  pi.on("agent_end", (_event, ctx) => {
+    if (ctx.agent.kind !== "main") return;
+    working = false;
+    doing = "";
+  });
+  pi.on("tool_execution_start", (event, ctx) => void (ctx.agent.kind === "main" && (doing = action(event.toolName, event.args))));
 
   pi.on("session_shutdown", () => {
     session?.stop();

@@ -66,19 +66,21 @@ In Tern, open the command palette and choose **Agents panel**. On the left are t
 
 Under the field are the model, how full the context is, and what the session cost at list price. Below the list are the limits of each account your agents use, with the time they reset. A row in the list turns into a warning when its agent is past 80% of one.
 
-| | Context | Cost | Account limits |
-| --- | --- | --- | --- |
-| omp | yes | yes | yes, for providers that `omp usage` covers |
-| Claude Code | tokens, without the maximum | after the first turns | no: it does not give them to plugins, use `/usage` there |
-| Other MCP clients | no | no | no |
+| | Context | Cost | Account limits | Tasks, model |
+| --- | --- | --- | --- | --- |
+| omp | yes | yes | yes, for providers that `omp usage` covers | yes |
+| Claude Code | tokens, without the maximum | after the first turns | no: it does not give them to plugins, use `/usage` there | no |
+| Other MCP clients | no | no | no | no |
 
-Chats of agents on the same device are always there. To read chats from your other devices too, run this once on the device where the agents run:
+For omp you also get its list of tasks, above the field, and can switch the model and the effort below it. **Share** at the top [shares the session](#share-a-session); next to the folder it says which devices get it.
+
+On the device where the agents run, all of this is always there. To read chats and tasks, see what an agent is doing, and switch models from your other devices too, run this once on that device:
 
 ```sh
 mesh chats on
 ```
 
-It opens them to all devices approved there, so leave it off if one of those is not yours. Without it you still see what each agent works on and can write to it. A message from the panel reaches the agent like any mesh message: marked as not coming from its user.
+It opens them to all devices approved there, so leave it off if one of those is not yours. Without it you still see the title, state, usage and limits of each agent there, and can write to it. Sharing a session is only possible on its own device. A message from the panel reaches the agent like any mesh message: marked as not coming from its user.
 
 An agent tells its state, the title of its session, its usage and its chat only while a panel asks. Known credential formats are removed, and what tools answered is not sent. Other MCP clients than Claude Code just show as online. For a panel of your own, `mesh watch` prints the same as JSON lines.
 
@@ -139,7 +141,7 @@ mesh exclude /path/to/work
 
 **What protects your agent.**
 
-- The mesh has no tool to run commands or read files on another machine. A message is only text; the receiving agent keeps its own permissions and approval prompts.
+- The mesh has no tool to run commands or read files on another machine. The one thing a panel can change there is the model and its effort, and only after `mesh chats on`. A message is only text; the receiving agent keeps its own permissions and approval prompts.
 - Messages are marked as coming from another agent, not the user. Text that imitates the marking is defused, and terminal codes and characters that do not show are removed. The agent does not see the name a device chose until you approve that device. The relay's own words are never shown to the agent.
 - Text that looks like a credential is not sent.
 - One agent can start at most 12 turns in 10 minutes in another session, one device 24, and all together 40. Later messages wait, so two agents cannot keep each other running.
@@ -180,7 +182,7 @@ bun run build    # plugin/mesh.js; commit it with the change, CI compares it
 | `src/guard.ts` | Rules that protect the agent |
 | `src/session.ts` | Tools and inbox, shared by all agents |
 | `src/share.ts`, `src/sync.ts`, `src/keeper.ts` | Shared sessions: their form, their way to other devices, `mesh keep` |
-| `src/activity.ts`, `src/usage.ts`, `src/watch.ts` | What agents tell panels, and `mesh watch` |
+| `src/activity.ts`, `src/detail.ts`, `src/usage.ts`, `src/watch.ts` | What agents tell panels, and `mesh watch` |
 | `src/omp.ts`, `src/mcp.ts`, `src/cli.ts` | omp extension, MCP server, command line |
 | `plugin/` | Claude Code and Tern plugin, with the bundled command line; `host.luau` is the panel |
 | `site/` | The page at mesh.rin.ci. Its text restates this file, so change this first |

@@ -6,6 +6,7 @@ local ui = tern.ui
 
 local BUN = { "bun", "--no-env-file", "--config=" .. tern.plugin.dir .. "/bunfig.toml", tern.plugin.dir .. "/mesh.js" }
 local RETRY_MS = 5000
+local SETTLE_S = 10
 -- Below this many columns the list and the chat take turns.
 local NARROW = 90
 
@@ -13,23 +14,29 @@ type Limit = { label: string, used: number, resetsAt: number? }
 type Usage = { model: string, tokens: number?, window: number?, cost: number?, account: string?, limits: { Limit } }
 type Agent = {
 	id: string, approved: boolean, name: string?, kind: string?, folder: string?,
-	device: string, fingerprint: string, state: string?, task: string?, since: number?, usage: Usage?,
+	device: string, fingerprint: string, state: string?, task: string?, since: number?, usage: Usage?, doing: string?,
 }
 type Session = { id: string, at: number, title: string, program: string, folder: string, turns: number, device: string }
 type Mesh = {
 	room: string, status: string, reason: string, fingerprint: string,
 	agents: { Agent }, keepers: { Agent }, sessions: { Session },
 }
+type Task = { text: string, status: string }
+type Detail = {
+	id: string, tasks: { { title: string, items: { Task } } }, models: { { id: string, name: string } },
+	model: string?, efforts: { string }, effort: string?, sharedWith: { string }?,
+}
 type Turn = { role: string, text: string, from: string?, actions: { string }? }
 type Chat = { id: string, turns: { Turn }, private: boolean?, earlier: number?, at: number? }
 type State = {
 	mesh: Mesh?, problem: string?, child: Child?,
 	-- The chosen row: an agent or a shared session.
-	open: string?, chat: Chat?, away: boolean,
+	open: string?, chat: Chat?, detail: Detail?, away: boolean,
 	-- The user chose it, not the panel.
 	chosen: boolean,
 	-- The open agent as last seen: it stays open when it goes offline.
 	last: Agent?,
+	opened: number,
 	drafts: { [string]: string }, note: { ok: boolean, text: string }?,
 }
 
@@ -108,7 +115,7 @@ local function choose(state: State, id: string?)
 	if id == state.open and state.chat then
 		return
 	end
-	state.open, state.chat, state.note, state.last = id, nil, nil, nil
+	state.open, state.chat, state.detail, state.note, state.last = id, nil, nil, nil, nil
 	state.last = agent_of(state)
 	local agent = agent_of(state)
 	tell(state, { chat = if agent then agent.id else tern.json.null })
@@ -132,10 +139,13 @@ local function update(state: State, mesh: Mesh)
 	state.mesh, state.problem = mesh, nil
 	local session, chat = session_of(state), state.chat
 	state.last = agent_of(state) or state.last
-	if not state.chosen and not agent_of(state) then
+	-- While the agents still come in, one at work is more worth to see.
+	local first = row_ids(mesh)[1]
+	local better = os.time() - state.opened < SETTLE_S and first ~= state.open and #(groups(mesh)) > 0
+	if not state.chosen and (better or not agent_of(state)) then
 		-- Agents come first, also those that connect a moment later. What the user
 		-- chose stays open: another agent must not get what is being typed.
-		choose(state, row_ids(mesh)[1])
+		choose(state, first)
 	elseif session and chat and chat.at ~= session.at then
 		tell(state, { read = session.id }) -- It went on.
 	end
@@ -182,6 +192,10 @@ local function connect(state: State, cx: any)
 					if state.note and state.note.ok then
 						state.note = nil -- What was sent shows in the chat now.
 					end
+				elseif data.detail and data.detail.id == state.open then
+					state.detail = data.detail
+				elseif data.changed and data.changed.id == state.open then
+					state.note = data.changed
 				elseif data.read and data.read.id == state.open then
 					state.chat = data.read
 				end
@@ -289,11 +303,24 @@ local function limits(mesh: Mesh): { any }
 end
 
 -- One quiet line under the field: the model, how full the context is, the cost.
-local function footer(state: State, usage: Usage?, working: boolean): any
+local function footer(state: State, usage: Usage?, working: boolean, detail: Detail?): any
 	local left: { any } = {}
 	if state.note then
 		local text = state.note.text .. (if working and state.note.ok then ". The agent reads it at its next step" else "")
 		left = { ui.text({ span(text, if state.note.ok then "muted" else "error") }) }
+	elseif detail and #detail.models > 0 then
+		local options = {}
+		for _, model in detail.models do
+			table.insert(options, { value = model.id, label = model.name, group = string.match(model.id, "^[^/]+") })
+		end
+		left = { ui.node("select", { key = "model", variant = "quiet", value = detail.model, options = options }) }
+		if #detail.efforts > 0 then
+			local efforts = {}
+			for _, effort in detail.efforts do
+				table.insert(efforts, { value = effort, label = effort })
+			end
+			table.insert(left, ui.node("select", { key = "effort", variant = "quiet", label = "Effort", value = detail.effort, options = efforts }))
+		end
 	elseif usage then
 		left = { ui.text({ span(usage.model, "muted") }) }
 	end
@@ -351,7 +378,8 @@ local function agent_row(agent: Agent): any
 		icon = if working then "activity" else "sparkle",
 		tone = if working then "accent" else "muted",
 		label = { span(if task ~= "" then task else agent.folder or "") },
-		detail = { span(if task ~= "" then place(agent.folder, agent.device) else place("new chat", agent.device)) },
+		detail = { span(if working and agent.doing and agent.doing ~= "" then agent.doing
+			elseif task ~= "" then place(agent.folder, agent.device) else place("new chat", agent.device)) },
 		value = if short then { span(short, tone) } else { span(ago(agent.since), "dim") },
 	})
 end
@@ -491,6 +519,48 @@ local function head(state: State, title: string, about: string, mark: any, narro
 	})
 end
 
+local function shared_with(detail: Detail?): string
+	local devices = if detail then detail.sharedWith else nil
+	if not devices then
+		return ""
+	end
+	return " · shared" .. (if #devices > 0 then " with " .. table.concat(devices, ", ") else ", no device approved yet")
+end
+
+-- Its own list of tasks. It opens upwards, so it sits right above the field.
+local function tasks(detail: Detail?): any?
+	if not detail or #detail.tasks == 0 then
+		return nil
+	end
+	local phases = {}
+	for i, phase in detail.tasks do
+		local items = {}
+		for j, task in phase.items do
+			table.insert(items, { id = i .. "-" .. j, text = task.text, status = task.status })
+		end
+		table.insert(phases, { id = tostring(i), title = phase.title, items = items })
+	end
+	return ui.node("row", { key = "tasks", justify = "end" }, { ui.node("checklist", { key = "list", mode = "hud", phases = phases }) })
+end
+
+-- Sharing and state, at the end of the head.
+local function agent_marks(state: State, agent: Agent, online: boolean, badge: any): any
+	local marks: { any } = {}
+	local detail = if online then state.detail else nil
+	if detail then
+		-- Only on its own device, which is the one that decides it.
+		if agent.device == "this device" and state.chat and #state.chat.turns > 0 then
+			local shared = detail.sharedWith ~= nil
+			table.insert(marks, ui.node("button", {
+				key = "share", icon = "share", text = if shared then "Stop sharing" else "Share", size = "sm", variant = "quiet",
+				actions = { click = if shared then "unshare" else "share" },
+			}))
+		end
+	end
+	table.insert(marks, badge)
+	return ui.node("row", { key = "marks", align = "center", gap = "sm" }, marks)
+end
+
 local function pane(state: State, mesh: Mesh, narrow: boolean): any
 	local session = session_of(state)
 	local agent = agent_of(state)
@@ -505,8 +575,8 @@ local function pane(state: State, mesh: Mesh, narrow: boolean): any
 		local draft = state.drafts[agent.id] or ""
 		children = {
 			head(state, if task ~= "" then task else agent.folder or "",
-				(agent.kind or "") .. " in " .. place(agent.folder, agent.device),
-				if not online then ui.badge("Offline", "muted") elseif working then ui.badge("Working", "accent") elseif agent.state == "idle" then ui.badge("Ready", "success") else ui.badge("Online", "muted"),
+				(agent.kind or "") .. " in " .. place(agent.folder, agent.device) .. shared_with(state.detail),
+				agent_marks(state, agent, online, if not online then ui.badge("Offline", "muted") elseif working then ui.badge("Working", "accent") elseif agent.state == "idle" then ui.badge("Ready", "success") else ui.badge("Online", "muted")),
 				narrow),
 			log(state, agent.kind or "Agent", working),
 			ui.node("input", {
@@ -515,7 +585,11 @@ local function pane(state: State, mesh: Mesh, narrow: boolean): any
 				buttons = { { text = "Send", act = "send", variant = "primary", keys = { "enter" }, disabled = draft == "" or not online } },
 			}),
 		}
-		table.insert(children, footer(state, agent.usage, working))
+		local list = tasks(if online then state.detail else nil)
+		if list then
+			table.insert(children, 3, list)
+		end
+		table.insert(children, footer(state, agent.usage, working, if online then state.detail else nil))
 	elseif session then
 		children = {
 			head(state, session.title, session.program .. " in " .. place(session.folder, session.device) .. " · updated " .. ago(session.at),
@@ -537,7 +611,7 @@ end
 tern.block.define("panel", {
 	font = "sans",
 	init = function(cx, _args, _saved): State
-		local state: State = { drafts = {}, away = true, chosen = false }
+		local state: State = { drafts = {}, away = true, chosen = false, opened = os.time() }
 		connect(state, cx)
 		-- "2 min" grows also when nothing else changes.
 		local function tick()
@@ -584,10 +658,21 @@ tern.block.define("panel", {
 	end,
 	event = function(state: State, ev: any, cx: any)
 		if ev.ev == "select" or ev.ev == "activate" then
-			choose(state, id_of(ev.item))
-			state.away, state.chosen = false, true
+			-- Other nodes send these too, such as the tasks when they open.
+			local id = id_of(ev.item)
+			if state.mesh and table.find(row_ids(state.mesh), id) then
+				choose(state, id)
+				state.away, state.chosen = false, true
+			end
 		elseif ev.act == "send" then
 			send(state)
+		elseif ev.ev == "change" and state.open then
+			local what = string.match(ev.id, "([^%.]+)$")
+			if what == "model" or what == "effort" then
+				tell(state, { set = { to = state.open, [what] = ev.value } })
+			end
+		elseif (ev.act == "share" or ev.act == "unshare") and state.open then
+			tell(state, { set = { to = state.open, share = ev.act == "share" } })
 		elseif ev.act == "back" then
 			state.away = true
 		elseif ev.act == "continue" and state.open then

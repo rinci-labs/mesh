@@ -35,8 +35,9 @@ Agents
   mesh exclude [FOLDER]           keep agents in a folder out; without FOLDER, list them
   mesh include FOLDER             undo that
   mesh peers [--json]             agents online now
-  mesh chats on|off               whether panels on your approved devices may show the chats of
-                                  agents on this machine; panels here always may
+  mesh chats on|off               whether panels on your approved devices may show the chats and
+                                  tasks of agents on this machine, and switch their model;
+                                  panels here always may
   mesh watch                      the mesh as JSON lines, for a panel such as the one in Tern
   mesh trust                      review and approve devices
   mesh untrust FINGERPRINT        withdraw an approval
@@ -407,7 +408,7 @@ async function main(): Promise<void> {
       // It opens every chat here to other devices, so an agent must not do it.
       requirePerson("Changing who can read chats");
       store.update((config) => void (config.chats = args[0] === "on"));
-      return console.log(args[0] === "on" ? "Panels on your approved devices can now show the chats of agents here." : "Only panels on this machine show the chats of agents here.");
+      return console.log(args[0] === "on" ? "Panels on your approved devices can now show the chats and tasks of agents here, and switch their model." : "Only panels on this machine show the chats of agents here, and switch their model.");
     }
     case "watch":
       return watch(store, savedInvite());

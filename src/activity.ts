@@ -1,15 +1,18 @@
 /** Tells the user's own panels, on approved devices, what an agent is doing. Only while a panel asks. */
 import { statSync } from "node:fs";
 import type { MeshClient, Peer } from "./client";
+import { cleanDetail, readChange, type Change, type Detail } from "./detail";
 import { redact } from "./guard";
 import type { Usage } from "./usage";
-import { claudeSessionFile, liveChat, type Program, type Turn } from "./share";
+import { action, claudeSessionFile, liveChat, type Program, type Turn } from "./share";
 
 export interface Activity {
   state: "working" | "idle";
   /** The session's title. */
   task: string;
   usage?: Usage;
+  /** What it does right now, such as "bash: bun test". */
+  doing?: string;
 }
 
 export interface Source {
@@ -23,6 +26,10 @@ export interface Watched {
   activity(): Activity | null | Promise<Activity | null>;
   /** The session file, for a panel that has this chat open. */
   chat(): Source | null;
+  detail(): Promise<Detail>;
+  change(change: Change): Promise<string>;
+  /** Whether that device is this one. */
+  isOwn(device: string): boolean;
   /** Whether that device may read a chat that worked in these folders. */
   mayRead(device: string, folders: string[]): boolean;
 }
@@ -40,6 +47,7 @@ interface Watcher {
   /** It has this agent's chat open; the state of the file it has seen. */
   chat: boolean;
   seen: string;
+  detail: string;
 }
 
 export class ActivityFeed {
@@ -58,6 +66,7 @@ export class ActivityFeed {
     const opened = chat && !known?.chat;
     this.watchers.set(from.id, {
       device: from.device, until: Date.now() + WATCH_MS, told: known?.told ?? "", chat, seen: opened ? "" : (known?.seen ?? ""),
+      detail: opened ? "" : (known?.detail ?? ""),
     });
     this.timer ??= setInterval(() => void this.tell(), EVERY_MS);
     this.timer.unref();
@@ -85,14 +94,38 @@ export class ActivityFeed {
     }
   }
 
+  /** A panel wants to switch the model, or share the session. */
+  async change(from: Peer, value: unknown): Promise<void> {
+    const change = readChange(value);
+    if (!change) return;
+    let answer = { ok: false, text: "That agent's device does not let this one change it: run `mesh chats on` there" };
+    // Sharing sends the session on to more devices: only the one it runs on decides that.
+    if (this.watched.isOwn(from.device) || (change.share === undefined && this.mayRead(from.device))) {
+      answer = await this.watched.change(change).then(
+        (text) => ({ ok: true, text }),
+        (error: unknown) => ({ ok: false, text: error instanceof Error ? error.message : String(error) }),
+      );
+    }
+    await this.client.share(from.id, { t: "changed", ...answer }).catch(() => {});
+    void this.tell();
+  }
+
+  /** Folders add up over the session, as far as they are known. */
+  private mayRead(device: string): boolean {
+    const source = this.watched.chat();
+    const last = source && this.last?.file === source.file ? this.last : null;
+    return this.watched.mayRead(device, [...(last?.folders ?? []), ...(source?.folders ?? [])]);
+  }
+
   private async tellActivity(): Promise<void> {
     const activity = await this.watched.activity();
     if (!activity) return;
     const task = redact(activity.task).replace(/\p{Co}/gu, "").trim().slice(0, 120);
-    const { state, usage } = activity;
-    const frame = { t: "activity", state, task, usage };
-    const text = JSON.stringify(frame);
+    const { state, usage, doing } = activity;
     for (const [id, watcher] of this.watchers) {
+      // A command says as much as the chat it is in.
+      const frame = { t: "activity", state, task, usage, ...(doing && this.mayRead(watcher.device) ? { doing } : {}) };
+      const text = JSON.stringify(frame);
       if (watcher.told === text) continue;
       watcher.told = text;
       this.client.share(id, frame).catch(() => void (watcher.told = ""));
@@ -106,8 +139,16 @@ export class ActivityFeed {
     // Nobody may read it anyway: do not read the file either.
     if (source && open.some(([, { device }]) => this.watched.mayRead(device, []))) await this.readChat(source);
     const last = source && this.last?.file === source.file ? this.last : null;
+    let detail: string | undefined;
     for (const [id, watcher] of open) {
-      const allowed = this.watched.mayRead(watcher.device, [...(last?.folders ?? []), ...(source?.folders ?? [])]);
+      const allowed = this.mayRead(watcher.device);
+      if (allowed) {
+        detail ??= JSON.stringify({ t: "detail", ...cleanDetail(await this.watched.detail()) });
+        if (watcher.detail !== detail) {
+          watcher.detail = detail;
+          this.client.share(id, JSON.parse(detail)).catch(() => void (watcher.detail = ""));
+        }
+      }
       const seen = allowed ? `${source?.file} ${last?.stamp}` : "private";
       if (watcher.seen === seen) continue;
       watcher.seen = seen;
@@ -155,6 +196,7 @@ export function claudeActivity(id = process.env.CLAUDE_CODE_SESSION_ID): () => P
     let title = "";
     let usage: Usage | undefined;
     let cost: number | undefined;
+    let doing: string | undefined;
     for (const line of lines.reverse()) {
       if (state && title && usage && cost !== undefined) break;
       let entry: Record<string, any>;
@@ -172,10 +214,15 @@ export function claudeActivity(id = process.env.CLAUDE_CODE_SESSION_ID): () => P
         usage = { model: String(entry.message.model ?? ""), tokens, limits: [] };
       }
       if (state || entry.isSidechain || entry.isMeta || (entry.type !== "assistant" && entry.type !== "user")) continue;
+      if (entry.type === "assistant") {
+        const call = entry.message?.content?.findLast?.((block: any) => block?.type === "tool_use");
+        if (call) doing = action(call.name, call.input);
+      }
       if (entry.type === "assistant") state = entry.message?.stop_reason === "tool_use" || !entry.message?.stop_reason ? "working" : "idle";
       else state = /\[Request interrupted|"<(?:local-)?command-/.test(JSON.stringify(entry.message?.content ?? "")) ? "idle" : "working";
     }
     task = title || task;
-    return { state: state === "working" && Date.now() - mtimeMs < SILENT_MS ? "working" : "idle", task, ...(usage ? { usage: { ...usage, cost } } : {}) };
+    const working = state === "working" && Date.now() - mtimeMs < SILENT_MS;
+    return { state: working ? "working" : "idle", task, ...(working && doing ? { doing } : {}), ...(usage ? { usage: { ...usage, cost } } : {}) };
   };
 }

@@ -257,7 +257,11 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   approve(panel, laptop);
   approve(laptop, panel);
   approve(stranger, panel, laptop); // Nobody approved it back.
-  const activity = { state: "working" as "working" | "idle", task: "Fix ghp_" + "a".repeat(36) };
+  const activity = {
+    state: "working" as "working" | "idle", task: "Fix ghp_" + "a".repeat(36), doing: "bash: bun test",
+    usage: { model: "m", account: "anthropic", limits: [{ label: "5 hours", used: 0.4 }] },
+  };
+  const changes: object[] = [];
   const inbox: string[] = [];
   const file = join(temporary(), "s.jsonl");
   await Bun.write(file, omp("/work/shop", "字".repeat(30_000))); // Three bytes each.
@@ -265,6 +269,8 @@ test("a panel shows what approved agents do, and tells nothing to or about other
     const session = (await MeshSession.open({
       kind: name, cwd: home, store, notify() {}, deliver: (text) => (inbox.push(text), true), activity: () => activity,
       chat: () => ({ file, program: "omp" }),
+      detail: () => ({ tasks: [{ title: "Fix", items: [{ text: "Find it", status: "done" }] }], models: [{ id: "p/m", name: "M" }], model: "p/m" }),
+      change: async (change) => (changes.push(change), "Now on M"),
     }))!;
     sessions.push(session);
     await until(() => session.client.status === "online");
@@ -292,7 +298,7 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   const mine = start(panel);
   const theirs = start(stranger);
   await until(() => mine.agents().some((one: any) => one.state === "working"), 20_000);
-  expect(mine.agents().find((one: any) => one.id === agent.client.id)).toMatchObject({ approved: true, task: "Fix [a GitHub token, removed]", since: 0 });
+  expect(mine.agents().find((one: any) => one.id === agent.client.id)).toMatchObject({ approved: true, task: "Fix [a GitHub token, removed]", since: 0, usage: activity.usage, doing: "" });
   expect(JSON.stringify(mine.seen)).not.toContain("obey-me");
   activity.state = "idle";
   await until(() => mine.agents().some((one: any) => one.state === "idle" && one.since > 0), 10_000);
@@ -311,8 +317,30 @@ test("a panel shows what approved agents do, and tells nothing to or about other
   read(theirs);
   await until(() => chats(mine).length === 1, 10_000);
   expect(chats(mine)[0]).toEqual({ id: agent.client.id, private: true, turns: [] });
+  // Nor can anyone switch its model before that.
+  const set = (panel: typeof mine, change: object) => panel.child.stdin.write(JSON.stringify({ set: { to: agent.client.id, ...change } }) + "\n");
+  const answers = (panel: typeof mine) => panel.seen.filter((line) => line.changed).map((line) => line.changed);
+  set(mine, { model: "p/m" });
+  set(theirs, { model: "p/m" });
+  await until(() => answers(mine).length === 1);
+  expect(answers(mine)[0].text).toContain("mesh chats on");
+  expect(mine.seen.some((line) => line.detail)).toBe(false);
+
   laptop.store.update((config) => void (config.chats = true));
   await until(() => chats(mine).length === 2, 10_000);
+  await until(() => mine.seen.some((line) => line.detail));
+  expect(mine.seen.find((line) => line.detail).detail).toMatchObject({ sharedWith: null, model: "p/m", tasks: [{ items: [{ status: "done" }] }] });
+  activity.state = "working";
+  await until(() => mine.agents().some((one: any) => one.doing === "bash: bun test"), 10_000);
+  set(mine, { model: "p/m" });
+  await until(() => answers(mine).length === 2);
+  expect(answers(mine)[1]).toMatchObject({ ok: true, text: "Now on M" });
+  // Sharing it further is for its own device to decide.
+  set(mine, { share: true });
+  await until(() => answers(mine).length === 3);
+  expect(answers(mine)[2].ok).toBe(false);
+  expect(changes).toEqual([{ model: "p/m" }]);
+  expect(laptop.store.config().shared).toEqual({});
   const { turns } = chats(mine)[1];
   expect(turns.at(-1).text).toContain("Fixed.");
   expect(JSON.stringify(turns)).toContain("[a secret from an env file, removed]");

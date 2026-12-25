@@ -68,14 +68,14 @@ const oneLine = (text: string, max: number) => {
 };
 
 /** One line per tool call. Contents of files and answers of tools stay out. */
-function action(name: unknown, input: unknown): string {
+export function action(name: unknown, input: unknown): string {
   const given = isObject(input) ? input : {};
   // omp's edit names its files inside the script.
   const edited = typeof given.input === "string" ? [...given.input.matchAll(/^@@:open (.+)$/gm)].map(([, path]) => path).join(", ") : "";
   const subject = edited || ["command", "file_path", "path", "pattern", "query", "url", "title", "description", "to"]
     .map((field) => given[field]).find((value) => typeof value === "string" && value) || "";
   // Credentials go first: cut in half, they would not be recognized.
-  return oneLine(`${String(name ?? "tool")}: ${redact(cleanText(String(subject)))}`, 200);
+  return oneLine(`${String(name ?? "tool")}${subject ? `: ${redact(cleanText(String(subject)))}` : ""}`, 200);
 }
 
 /** The entries of the branch the session is on, oldest first. */
