@@ -18,8 +18,10 @@ export interface Turn {
   /** "other" is a message that came over the mesh. */
   role: "user" | "agent" | "other" | "summary";
   text: string;
-  /** The sender's name, of a message over the mesh. */
+  /** The sender's name, of a message over the mesh. It chose that itself. */
   from?: string;
+  /** Its peer id, which names its device. The sender cannot make it up; the device this turn comes from could. */
+  peer?: string;
   /** What the agent did: a tool and what it was used on, without its output. */
   actions?: string[];
   /** It is being written right now. */
@@ -98,9 +100,10 @@ interface Read {
 }
 
 /** What renderMessage in guard.ts made, taken apart again. */
-function meshMessage(shown: string): { text: string; from?: string } {
-  const [, from, text] = /^<mesh_message from="([^"]*)"[^>]*>\n([\s\S]*)\n<\/mesh_message>/.exec(shown) ?? [];
-  return text === undefined ? { text: shown } : { text, from };
+function meshMessage(shown: string): { text: string; from?: string; peer?: string } {
+  const [, from, peer = "", text] = /^<mesh_message from="([^"]*)"(?: peer="([^"]*)")?[^>]*>\n([\s\S]*)\n<\/mesh_message>/.exec(shown) ?? [];
+  if (text === undefined) return { text: shown };
+  return { text, from, ...(PEER_PATTERN.test(peer) ? { peer } : {}) };
 }
 
 /** Written into an omp session for each folder it works in. */
@@ -164,14 +167,14 @@ function readClaude(entries: Json[]): Read {
 /** Clean text, without credentials, and one turn for all the steps an agent took in a row. */
 function tidy(raw: Turn[]): Turn[] {
   const turns: Turn[] = [];
-  for (const { role, text, from, actions = [] } of raw) {
+  for (const { role, text, from, peer, actions = [] } of raw) {
     const clean = redact(cleanText(text));
     const last = turns.at(-1);
     if (role === "agent" && last?.role === "agent") {
       last.text = [last.text, clean].filter(Boolean).join("\n\n");
       last.actions!.push(...actions);
     } else if (clean || actions.length > 0) {
-      turns.push({ role, text: clean, ...(from ? { from } : {}), ...(role === "agent" ? { actions: [...actions] } : {}) });
+      turns.push({ role, text: clean, ...(from ? { from } : {}), ...(peer ? { peer } : {}), ...(role === "agent" ? { actions: [...actions] } : {}) });
     }
   }
   for (const turn of turns) {
@@ -316,6 +319,7 @@ export function cleanTurns(value: unknown): Turn[] {
     text: cleanText(String(turn.text ?? "")),
     ...(turn.live === true ? { live: true } : {}),
     ...(typeof turn.from === "string" ? { from: cleanName(turn.from) } : {}),
+    ...(typeof turn.peer === "string" && PEER_PATTERN.test(turn.peer) ? { peer: turn.peer } : {}),
     actions: Array.isArray(turn.actions) ? turn.actions.slice(0, ACTIONS_MAX + 1).map((entry) => oneLine(cleanText(String(entry)), 200)) : [],
   }));
 }

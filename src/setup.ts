@@ -1,7 +1,7 @@
 /** Adds the mesh to the agent programs on this machine, with their own plugin commands. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 
 interface Program {
   name: string;
@@ -25,7 +25,7 @@ function programs(root: string): Program[] {
       name: "Claude Code",
       command: "claude",
       steps: [
-        // From the clone: a server often has no access to the private repository.
+        // From the clone, so that every program runs the same version.
         // Fails when it was added before; the update then brings it up to date.
         { args: ["plugin", "marketplace", "add", root], mayFail: true },
         { args: ["plugin", "marketplace", "update", "rinci"] },
@@ -83,11 +83,43 @@ function ompProfiles(home: string): { name: string; ready: boolean }[] {
   return [{ name: "", ready: has(omp) }, ...profiles.map((name) => ({ name, ready: has(join(omp, "profiles", name)) }))];
 }
 
-/** What starts an agent that joins the mesh: omp in each profile that has it, and Claude Code. */
-export function startable(home = homedir()): { label: string; detail: string; command: string }[] {
-  const omp = ompProfiles(home).filter(({ ready }) => ready)
-    .map(({ name }) => ({ label: "omp", detail: name && `profile ${name}`, command: name ? `omp --profile ${name}` : "omp" }));
-  return [...omp, ...(findProgram("claude") ? [{ label: "Claude Code", detail: "", command: "claude" }] : [])];
+interface Startable {
+  label: string;
+  detail: string;
+  /** To type in a shell. */
+  typed: string;
+  /** To run without one. */
+  command: string[];
+}
+
+/**
+ * What starts an agent that joins the mesh: omp in each profile that has it, and
+ * Claude Code. By full path: Windows looks for a bare name in the current folder
+ * first, and that is a project, which could bring its own "claude".
+ */
+export function startable(home = homedir()): Startable[] {
+  const found = ompProfiles(home).filter(({ ready }) => ready)
+    .map(({ name }) => ({ label: "omp", detail: name && `profile ${name}`, program: "omp", args: name ? ["--profile", name] : [] }));
+  return [...found, { label: "Claude Code", detail: "", program: "claude", args: [] as string[] }].flatMap(({ label, detail, program, args }) => {
+    const path = findProgram(program);
+    if (!path) return [];
+    // A script, and the launcher Bun installs, start more programs by name, so they need `mesh start` around them.
+    const self = basename(process.execPath, ".exe") === "bun"
+      ? [process.execPath, "--no-env-file", `--config=${join(import.meta.dir, "bunfig.toml")}`, Bun.main] : [process.execPath];
+    const launcher = /\.(?:cmd|bat)$/i.test(path) || existsSync(path.replace(/\.exe$/i, ".bunx"));
+    const command = process.platform === "win32" && launcher ? [...self, "start", "--", program, ...args] : [path, ...args];
+    return [{ label, detail, typed: [program, ...args].join(" "), command }];
+  });
+}
+
+/** Runs a script or launcher on Windows, which then looks for other programs on the PATH only. */
+export async function startScript(program: string, args: string[]): Promise<number> {
+  const path = program === "omp" || program === "claude" ? findProgram(program) : null;
+  if (!path) throw new Error(`Cannot start "${program}" here`);
+  // Keys go to the program; Ctrl+C there must not end this one first.
+  process.on("SIGINT", () => {});
+  const env = { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" };
+  return Bun.spawn([path, ...args], { env, stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited;
 }
 
 /** Adds the mesh to the programs here, and says how to add it to the ones that need a person. */

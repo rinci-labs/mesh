@@ -18,6 +18,19 @@
 	overflow: hidden !important;
 }
 
+/* In a low pane the limits below the list must not push it out. */
+[data-surface^='plugin.mesh.'] [data-id$='.split.side'] {
+	overflow-y: auto;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.split.side.list'] {
+	min-height: 120px;
+}
+
+[data-surface^='plugin.mesh.'] [data-id$='.side.limits'] {
+	padding-top: 10px;
+	border-top: 1px solid var(--l1);
+}
+
 /* The pane is the frame already: the list and the chat need no box of their own. */
 [data-surface^='plugin.mesh.'] .sf-split[data-variant='hairline'] > .sf-split-box {
 	background: transparent;
@@ -54,8 +67,8 @@
 		flex: 1 1 100% !important;
 		min-width: 0 !important;
 	}
-	[data-surface^='plugin.mesh.'] .sf-split-box:has([data-id$='.back'], [data-id$='.head.close']) > .sf-split-pane:first-child,
-	[data-surface^='plugin.mesh.'] .sf-split-box:not(:has([data-id$='.back'], [data-id$='.head.close'])) > .sf-split-pane:last-child {
+	[data-surface^='plugin.mesh.'] .sf-split-box:has([data-id$='.back'], [data-id*='.chat.head.'][data-id$='.close']) > .sf-split-pane:first-child,
+	[data-surface^='plugin.mesh.'] .sf-split-box:not(:has([data-id$='.back'], [data-id*='.chat.head.'][data-id$='.close'])) > .sf-split-pane:last-child {
 		display: none;
 	}
 }

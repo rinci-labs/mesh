@@ -125,7 +125,7 @@ export async function openTunnel(local: string, folder: string): Promise<Tunnel>
   if (!program) {
     throw new Error(
       "cloudflared is not installed: https://developers.cloudflare.com/tunnel/downloads/\n" +
-      "Or use a tunnel of your own and pass its address with --url.",
+      "Without it: leave out --tunnel for agents on this machine only, use --on NETWORK for a VPN or local network, or --url for a tunnel of your own.",
     );
   }
   // An empty config and no TUNNEL_* variables: your own tunnels must not be picked up.

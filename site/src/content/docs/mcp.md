@@ -12,7 +12,7 @@ The mesh is also an [MCP](https://modelcontextprotocol.io) server over stdio. Do
 | Command | `mesh` |
 | Arguments | `mcp` |
 
-If your program does not find `mesh`, use its full path. `mesh setup` in your clone prints it.
+If your program does not find `mesh`, use its full path. `bun run setup` in your clone prints it.
 
 The mesh was tested with omp and Claude Code. The examples below follow the docs of each program.
 

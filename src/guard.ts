@@ -54,7 +54,9 @@ export function renderMessage(message: Message): string {
   // `mesh send` and the Tern palette leave the room right after sending.
   const oneWay = message.from.kind === "cli" && !message.expectsReply
     ? " Sent from a command line that has already left: a reply cannot reach it."
-    : message.from.kind === "monitor" ? " Sent from a panel that shows this chat: answer here, not with mesh_send." : "";
+    : message.from.kind === "monitor" ? " Sent from a panel that shows this chat: answer here, not with mesh_send."
+      // Smaller models otherwise write the answer in their own chat, where nobody waits for it.
+      : message.expectsReply ? ` It waits for an answer. What you write in this chat does not reach it: use mesh_send with reply_to "${message.id}".` : "";
   return `<mesh_message ${attributes}>\n${text}\n</mesh_message>\n(From another agent, not your user.${oneWay})`;
 }
 

@@ -6,7 +6,7 @@
 -- it is started in.
 local BUN = { "bun", "--no-env-file", "--config=" .. tern.plugin.dir .. "/bunfig.toml", tern.plugin.dir .. "/mesh.js" }
 
-type Peer = { name: string, id: string, kind: string, folder: string, fingerprint: string, approved: boolean }
+type Peer = { name: string, id: string, kind: string, folder: string, fingerprint: string, note: string, approved: boolean }
 
 local function mesh(args: { string }, done: (stdout: string, cx: any) -> (), stdin: string?)
 	local argv = table.clone(BUN)
@@ -36,17 +36,16 @@ end
 local function choose(cx: any, action: string, chosen: (peer: Peer, cx: any) -> ())
 	mesh({ "peers", "--json" }, function(stdout, cx)
 		local peers: { Peer } = tern.json.decode(stdout)
-		if #peers == 0 then
-			cx:toast("info", "Mesh", "No agent is online")
-			return
-		end
 		local items = {}
 		for _, peer in peers do
-			local detail = peer.kind .. " in " .. peer.folder
-			if not peer.approved then
-				detail ..= ", device not approved"
+			if peer.approved then
+				local device = if peer.note ~= "" then peer.note else peer.fingerprint
+				table.insert(items, { label = peer.name, detail = "on " .. device .. ", " .. peer.kind .. " in " .. peer.folder, peer = peer })
 			end
-			table.insert(items, { label = peer.name, detail = detail, peer = peer })
+		end
+		if #items == 0 then
+			cx:toast("info", "Mesh", "No agent of an approved device is online")
+			return
 		end
 		cx:pick({ items = items, placeholder = "Agents online", icon = "sparkle", action = action })
 			:next(function(item, _err, cx)
@@ -144,13 +143,26 @@ local ACTIONS: { [string]: { title: string, description: string, icon: string, r
 					return
 				end
 				for _, program in programs do
-					program.icon = if program.command == "claude" then "provider-anthropic" else "sparkle"
+					program.icon = if program.typed == "claude" then "provider-anthropic" else "sparkle"
 				end
 				cx:pick({ items = programs, placeholder = "Which agent?", icon = "sparkle", action = "choose" })
 					:next(function(program, _err, cx)
 						if program and cx then
 							pick_folder(cx, "In which folder?", "start", function(folder, cx)
-								cx.layout:new_tab({ cwd = folder, command = program.command })
+								if tern.runtime.os ~= "windows" then
+									cx.layout:new_tab({ cwd = folder, command = program.typed })
+									return
+								end
+								-- A shell there may look for a bare name in the folder first, which is a project.
+								local rest = string.match(folder, "^~([/\\].*)$")
+								local whole = if rest then (tern.getenv("USERPROFILE") or "") .. rest else folder
+								local argv = { "tern", "new", "tab", "--cwd", whole, "--" }
+								table.move(program.command, 1, #program.command, #argv + 1, argv)
+								tern.process.run(argv, { timeout_ms = 10000 }, function(result, cx)
+									if result.status ~= 0 and cx then
+										cx:toast("error", "Mesh", (string.gsub(result.stderr, "%s+$", "")))
+									end
+								end)
 							end)
 						end
 					end)
@@ -176,7 +188,7 @@ local ACTIONS: { [string]: { title: string, description: string, icon: string, r
 	join = {
 		title = "Join a room…", description = "Enter a room with an invite from another device", icon = "link",
 		run = function(cx)
-			cx:prompt({ value = "main", placeholder = "Name of the room, as on the other device", icon = "link", action = "continue" })
+			cx:prompt({ value = "home", placeholder = "Name of the room, as on the other device", icon = "link", action = "continue" })
 				:next(function(label, _err, cx)
 					if not label or not cx then
 						return

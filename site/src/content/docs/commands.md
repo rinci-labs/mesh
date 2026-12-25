@@ -55,7 +55,6 @@ order: 10
 | --- | --- |
 | `mesh guide` | How to use it, step by step |
 | `mesh doctor` | Check the setup and say what to fix |
-| `mesh setup` | Add the mesh to the agent programs here (in your clone) |
 | `mesh mcp` | Run the [MCP server](/docs/mcp/) |
 
 `MESH_ROOM` picks a room by label, `MESH_NAME` names an agent, and `MESH_HOME` moves the folder with the settings.

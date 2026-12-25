@@ -6,7 +6,7 @@ import { renderMessage, WakeBudget } from "./guard";
 import type { Change, Detail } from "./detail";
 import { repoOf } from "./repo";
 import { Shelf } from "./share";
-import { openInvite, readInvite, refuseProjectSettings, Store } from "./store";
+import { fingerprint, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
 import { ShareSync } from "./sync";
 
 export interface SessionOptions {
@@ -202,7 +202,7 @@ export class MeshSession {
     const { shared, trusted } = store.config();
     return {
       tasks: [], models: [], efforts: [], ...this.options.detail?.(), session,
-      sharedWith: session in shared ? (own ? Object.values(trusted) : []) : null,
+      sharedWith: session in shared ? (own ? await Promise.all(Object.entries(trusted).map(([pub, note]) => note || fingerprint(pub))) : []) : null,
     };
   }
 

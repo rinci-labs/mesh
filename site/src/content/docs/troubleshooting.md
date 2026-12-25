@@ -25,7 +25,7 @@ mesh doctor
 
 ## The room is offline
 
-- The relay on your machine stopped. Start it again: `mesh relay home --tunnel`.
+- The relay on your machine stopped. Start it again with the option you used before, such as `mesh relay home --tunnel`.
 - After a restart, a quick tunnel has a new address. Run `mesh join home` on the other machines, with the new invite. For an address that stays, [choose another relay](/docs/relay/).
 - On a VPN, allow port 7480 in the firewall of the machine that runs the relay.
 

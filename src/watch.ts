@@ -12,7 +12,7 @@ import { hasAgent, KEEPER, MeshClient, MONITOR, type Peer } from "./client";
 import { cleanDetail, type Change } from "./detail";
 import { cleanText } from "./guard";
 import { fingerprint, openInvite, type Store } from "./store";
-import { cleanTurns, Shelf } from "./share";
+import { cleanTurns, Shelf, type Turn } from "./share";
 import { cleanUsage, type Usage } from "./usage";
 
 const EVERY_MS = 1_000;
@@ -35,7 +35,22 @@ export async function watch(store: Store, invite: string): Promise<never> {
   const shelf = new Shelf(store, device);
   const doing = new Map<string, { state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null; repo: string; branch: string }>();
   const asked = new Map<string, number>();
-  const print = (value: object) => console.log(JSON.stringify(value));
+  // Text cut in the middle of an emoji is no valid text, and the panel would drop the whole line.
+  const print = (value: object) =>
+    console.log(JSON.stringify(value, (_, part: unknown) => (typeof part === "string" ? part.toWellFormed() : part)));
+  const noteOf = async (pub: string) =>
+    pub === device.pub ? "this device" : store.config().trusted[pub] || (await fingerprint(pub));
+  /** Says from which device each message came: a name alone could be anybody's. */
+  const placed = (turns: Turn[], here: boolean) =>
+    Promise.all(turns.map(async (turn) => {
+      if (turn.peer) return { ...turn, device: await noteOf(turn.peer.split(".")[0]!) };
+      // An agent here from before 0.7.1 does not say. It is most likely the user's own.
+      return here && turn.from?.startsWith("panel-") ? { ...turn, device: "this device" } : turn;
+    }));
+  // One after the other, or an older state of a chat could be printed last.
+  let chats = Promise.resolve();
+  const printChat = <T extends { turns: Turn[] }>(kind: "chat" | "read", chat: T, here: boolean) =>
+    void (chats = chats.then(async () => print({ [kind]: { ...chat, turns: await placed(chat.turns, here) } })).catch(() => {}));
 
   const client = new MeshClient({
     room, device, name: "panel", kind: MONITOR, folder: "panel",
@@ -43,7 +58,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
     onMessage: () => {},
     onShare(from, data) {
       const { t, state, task, usage, doing: now, progress, repo, ok, text, turns, private: hidden } = (data ?? {}) as Record<string, unknown>;
-      if (t === "chat" && from.id === open) return print({ chat: { id: from.id, private: hidden === true, turns: cleanTurns(turns) } });
+      if (t === "chat" && from.id === open) return printChat("chat", { id: from.id, private: hidden === true, turns: cleanTurns(turns) }, from.device === device.pub);
       if (t === "detail" && from.id === open) return print({ detail: { id: from.id, ...cleanDetail(data) } });
       if (t === "changed") return print({ changed: { id: from.id, ok: ok === true, text: line(text, 200) } });
       if (t !== "activity" || (state !== "working" && state !== "idle" && state !== "online")) return;
@@ -136,7 +151,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
     }
     if (read) {
       try {
-        print({ read: shelf.recent(read) });
+        printChat("read", shelf.recent(read), false);
       } catch {
         // It is gone, which the list shows too.
       }

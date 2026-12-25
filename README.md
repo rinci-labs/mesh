@@ -30,6 +30,8 @@ bun run setup
 mesh relay home --tunnel
 ```
 
+For agents on this machine only, leave out `--tunnel`. Then nothing else has to be installed.
+
 **3. Talk.** Open two new agent sessions and tell one: "Ask the other agent on the mesh what it is working on."
 
 **4. Add a machine.** Do step 1 there. In Tern, the **…** menu of the panel has *Invite a device*, *Join another room* and *Approve devices*. In a terminal: show the invite here and paste it there. With an agent open on both machines, run `mesh trust` on each and compare the fingerprints.
@@ -51,7 +53,7 @@ An agent on another machine, or in another program, can read a session you share
 
 The other devices get the conversation, and one line for each thing the agent did, such as a command or the path of a file. What tools answered, file contents and the agent's thinking stay out, and known credential formats are removed. Copies follow the session as it goes on, about once a minute while it is busy.
 
-Copies go to the devices you have approved, and to no others. They live there in `~/.rinci-mesh/sessions`, so they can be read while your laptop is off. A device gets them while an agent is open on it, or all the time with this, which suits a server:
+Copies go to the devices you have approved, and to no others. They live there in `~/.rinci-mesh/sessions`, so they can be read while your laptop is off. A device gets them while an agent is open on it. On Linux with systemd it can get them all the time, which suits a server:
 
 ```sh
 mesh keep --install
@@ -120,7 +122,7 @@ Channels are a [research preview](https://code.claude.com/docs/en/channels), whi
 
 **omp** installs plugins per profile. For another profile: `omp --profile NAME plugin link /path/to/mesh`.
 
-**Other MCP clients** need a stdio server with the command `mesh` and the argument `mcp`. `mesh setup`, run by the panel or in your clone, prints its full path. [Examples](https://mesh.rin.ci/docs/mcp/) for Codex, Cursor and VS Code.
+**Other MCP clients** need a stdio server with the command `mesh` and the argument `mcp`. `bun run setup` in your clone prints its full path. [Examples](https://mesh.rin.ci/docs/mcp/) for Codex, Cursor and VS Code.
 
 **Keep projects out.** Every new session on the machine joins. To keep some out, such as client work, exclude their folder and everything below it:
 
@@ -186,3 +188,7 @@ bun run build    # plugin/mesh.js; commit it with the change, CI compares it
 | `site/` | mesh.rin.ci: a home page, and the docs in `site/src/content/docs`. They restate this file, so change this first. `llms.txt` and the Markdown version of each page are made from the docs |
 
 The site has its own `package.json`. In `site/`: `bun install`, `bun run dev`, `bun run check`, and `bun run deploy` to publish it. A push does not publish it. While building, it asks GitHub whether this repository is public and words the pages to match, so deploy again after changing that.
+
+## License
+
+[MIT](LICENSE)

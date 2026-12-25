@@ -6,7 +6,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { $ } from "bun";
 import { restartKeeper } from "../src/keeper";
-import { installPlugins } from "../src/setup";
+import { connectPrograms } from "../src/setup";
 import { Store } from "../src/store";
 
 const root = join(import.meta.dir, "..");
@@ -21,7 +21,7 @@ const build = await $`${process.execPath} build src/cli.ts --compile --minify --
   .cwd(root).quiet().nothrow();
 if (build.exitCode !== 0) {
   console.error(build.stderr.toString().trim());
-  console.error(`Could not write ${command}. If "mesh relay" is running, stop it and try again.`);
+  console.error(`Could not write ${command}. Something may be running it: "mesh relay", "mesh keep", or a program with the mesh as its MCP server. Close it and try again.`);
   process.exit(1);
 }
 console.log(`mesh: ready, at ${command}`);
@@ -29,8 +29,8 @@ if (!Bun.which("mesh")) console.log(`Add ${folder} to your PATH to run it by nam
 
 if (restartKeeper()) console.log("mesh keep: restarted");
 
-const ok = await installPlugins(root, console.log);
+const ok = await connectPrograms(console.log);
 if (!new Store().currentLabel()) {
-  console.log('\nNext, a room. To make one with its relay on this machine: mesh relay home --tunnel\nTo join one from another machine: mesh join home');
+  console.log('\nNext, a room. To make one with its relay on this machine: mesh relay home --tunnel\n(Without --tunnel only this machine can reach it, and nothing else has to be installed.)\nTo join one from another machine: mesh join home');
 }
 process.exit(ok ? 0 : 1);

@@ -7,7 +7,7 @@ import { ActivityFeed, claudeActivity, ClaudeTasks } from "../src/activity";
 import type { MeshClient, Peer } from "../src/client";
 import { serveRoom, type LocalRelay } from "../src/serve";
 import { MeshSession } from "../src/session";
-import { readTranscript, Shelf, shortId, type ShareRecord } from "../src/share";
+import { cleanTurns, readTranscript, Shelf, shortId, type ShareRecord } from "../src/share";
 import { folderKey, newInvite, openInvite, Store } from "../src/store";
 import { ShareSync } from "../src/sync";
 import { remoteName, repoOf } from "../src/repo";
@@ -107,6 +107,21 @@ test("a Claude Code session reads the same, across a compaction and without suba
     { role: "other", text: "hi", from: "omp-x-1a2b" },
     { role: "agent", text: "Fixed.", actions: [] },
   ]);
+});
+
+test("a message keeps the peer it came from, since any agent can take any name", async () => {
+  const file = join(temporary(), "s.jsonl");
+  const peer = `${"A".repeat(43)}.${"0".repeat(16)}`;
+  const message = (id: string, parentId: string | null, from: string) => ({
+    type: "custom_message", customType: "mesh", id, parentId,
+    content: `<mesh_message from="panel-ab12" peer="${from}" device="d" id="1" reply_expected="no">\nhi\n</mesh_message>`,
+  });
+  await Bun.write(file, lines({ type: "session", id: "s", cwd: "/work" }, message("a", null, peer), message("b", "a", "made up"),
+    { type: "message", id: "c", parentId: "b", message: { role: "user", content: text("Go on") } }));
+  const { turns } = (await readTranscript(file))!.transcript;
+  expect(turns.map((turn) => turn.peer)).toEqual([peer, undefined, undefined]);
+  expect(cleanTurns([{ role: "other", text: "hi", from: "panel", peer }, { role: "other", text: "hi", peer: "<b>" }]).map((turn) => turn.peer))
+    .toEqual([peer, undefined]);
 });
 
 test("no part of a credential gets through in a command, however it is cut", async () => {

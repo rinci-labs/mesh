@@ -33,6 +33,8 @@ Someone with the invite can see who is online, but cannot read messages or reach
 mesh delete home
 ```
 
+On your other devices, run `mesh leave home` before they join a new room with the same name.
+
 ## A device was lost
 
 Delete the room and make a new one, and withdraw the approval on your other devices:

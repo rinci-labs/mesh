@@ -7,7 +7,7 @@ import { cleanName, cleanText } from "./guard";
 import { GUIDE, guideText } from "./guide";
 import { installKeeper, keep } from "./keeper";
 import { serveMcp } from "./mcp";
-import { checkPrograms, connectPrograms, startable } from "./setup";
+import { checkPrograms, connectPrograms, startable, startScript } from "./setup";
 import { claudeSessionFile, sharedText, Shelf, shortId } from "./share";
 import { findNetwork, openTunnel, reachable, serveRoom, type Tunnel } from "./serve";
 import { fingerprint, folderKey, newInvite, normalizeRelay, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
@@ -45,7 +45,6 @@ Agents
   mesh trust                      review and approve devices
   mesh untrust FINGERPRINT        withdraw an approval
   mesh send NAME [TEXT] [--wait S]  message an agent yourself; text may come on stdin
-  mesh setup                      add the mesh to the agent programs here (in your clone)
   mesh mcp [--channel]            MCP server on stdio, for any other program;
                                   --channel pushes into Claude Code
 
@@ -222,7 +221,7 @@ async function doctor(): Promise<boolean> {
       report(true, `Agents online: ${client.peers().length}`);
       if (waiting > 0) report(false, `${waiting} device(s) wait for approval: mesh trust`);
     }).catch((error: unknown) => {
-      const hint = store.config().hosted.includes(label) ? ` Is it running? Start it: mesh relay ${label} --tunnel` : "";
+      const hint = store.config().hosted.includes(label) ? ` Is it running? Start it with the option you used before: mesh relay ${label} --tunnel, --on or --url` : "";
       report(false, `Room "${label}": ${error instanceof Error ? error.message : error}.${hint}`);
     });
   }
@@ -251,8 +250,9 @@ async function trust(): Promise<void> {
     console.log(`\nUnapproved device ${peers[0]!.fingerprint}\n${peers.map((peer) => `  ${describe(peer)}`).join("\n")}`);
     console.log("Compare the fingerprint with `mesh trust` or `mesh rooms` on that machine.");
     if (!confirm("Let its agents message agents on this machine?")) continue;
-    const note = cleanName(prompt("Note for this device:", peers[0]!.kind) ?? "");
-    store.update((config) => void (config.trusted[device] = note));
+    // No default: whatever the other device calls itself is its own choice.
+    const note = prompt("Your name for this device, such as laptop:")?.trim();
+    store.update((config) => void (config.trusted[device] = note ? cleanName(note) : ""));
     console.log("Approved.");
   }
 }
@@ -303,11 +303,11 @@ async function main(): Promise<void> {
       return console.log(`Created "${label}". Run "mesh invite ${label}" to add another machine.`);
     }
     case "join": {
-      const typed = args[0] ?? (process.stdin.isTTY ? prompt("Name of the room, as on the other device:", "main")?.trim() : undefined);
+      const typed = args[0] ?? (process.stdin.isTTY ? prompt("Name of the room, as on the other device:", "home")?.trim() : undefined);
       const label = need(typed, "a label");
       const { rooms, hosted } = store.config();
       const existing = rooms[label];
-      if (hosted.includes(label)) throw new Error(`"${label}" has its relay on this machine. Start it with: mesh relay ${label}`);
+      if (hosted.includes(label)) throw new Error(`"${label}" has its relay on this machine. Start it with the option you used before: mesh relay ${label} --tunnel, --on or --url`);
       const invite = await ask("Invite:");
       const { relay: address, secret } = readInvite(invite);
       if (existing && readInvite(existing).secret !== secret) {
@@ -315,7 +315,9 @@ async function main(): Promise<void> {
       }
       store.update((config) => void (config.rooms[label] = invite));
       if (existing) return console.log(`"${label}" is now at ${address}. Running agents follow by themselves.`);
-      return console.log(`Joined "${label}". This device: ${await fingerprint((await store.device()).pub)}`);
+      console.log(`Joined "${label}". This device: ${await fingerprint((await store.device()).pub)}`);
+      if (store.currentLabel() !== label) console.log(`New agents here still join "${store.currentLabel()}". To change that: mesh use ${label}`);
+      return;
     }
     case "invite": {
       requirePerson("Showing an invite");
@@ -324,7 +326,7 @@ async function main(): Promise<void> {
       console.error(`Add a device to "${label}"
 
   1. Install the mesh there: https://mesh.rin.ci
-  2. Choose "Join a room" in its Agents panel, or run: mesh join ${label}
+  2. Choose "Join with an invite" in its Agents panel, or run: mesh join ${label}
      Paste this invite when asked. Treat it like a password.
 `);
       console.log(invite);
@@ -353,10 +355,13 @@ async function main(): Promise<void> {
       return withClient(async (client) => {
         const peers = client.peers().filter((peer) => !values.json || hasAgent(peer));
         if (values.json) {
-          return console.log(JSON.stringify(peers.map((peer) => ({ ...peer, approved: client.isTrusted(peer) }))));
+          return console.log(JSON.stringify(peers.map((peer) => (client.isTrusted(peer)
+            ? { ...peer, note: store.config().trusted[peer.device] ?? "", approved: true }
+            : { id: peer.id, fingerprint: peer.fingerprint, approved: false }))));
         }
+        // An agent may read this, and a stranger chose its own name.
         console.log(peers.length === 0 ? "No agent is online." : peers
-          .map((peer) => describe(peer) + (client.isTrusted(peer) ? "" : "  (unapproved)")).join("\n"));
+          .map((peer) => (client.isTrusted(peer) ? describe(peer) : `(unapproved device)  ${peer.fingerprint}`)).join("\n"));
       });
     case "exclude": {
       if (!args[0]) return console.log(store.config().excluded.join("\n") || "No folder is excluded.");
@@ -435,6 +440,9 @@ async function main(): Promise<void> {
       return;
     case "agents":
       return console.log(JSON.stringify(startable()));
+    case "start": // Made by "agents".
+      process.exitCode = await startScript(need(args[0], "a program"), args.slice(1));
+      return;
     case "mcp":
       return serveMcp({ channel: values.channel });
     case undefined:
