@@ -48,14 +48,20 @@ type Sent = { to: string, n: number, text: string, status: string?, before: numb
 -- `cursor` counts bytes before the caret; `typing` joins letters into one step to undo.
 type Draft = { text: string, cursor: number, past: { { text: string, cursor: number } }, typing: boolean }
 type Topic = { id: string, title: string, text: string, acts: { string } }
+type Places = {
+	device: string, there: boolean, allowed: boolean, programs: { { id: string, label: string, detail: string } },
+	folders: { { folder: string, repo: string, branch: string } }, git: string, github: { string },
+}
 type Program = { label: string, detail: string, command: { string }, program: string, args: { string } }
 -- Asks for a folder, in place of a chat: to start an agent in it, or to keep it out.
 -- `session`: the new agent goes on with this shared one.
 -- With `look` it asks for the look of an agent, and `path` is its name.
 type Page = {
 	act: string, folders: { string }, path: Draft, programs: { Program }?, session: Session?,
-	-- The device to name, for the page that does it.
+	-- The device to name or to start on, for the pages that do it.
 	device: string?,
+	-- What is on that device, once it said so, and what of it the agent gets: folders, and repositories to clone.
+	places: Places?, picked: { { text: string, clone: boolean } }?, busy: boolean?,
 	look: { to: string, animal: string, color: string, opacity: number, blur: number, speed: string, box: number }?,
 }
 type Typing = { turn: number, shown: number, rate: number, ticking: boolean }
@@ -78,7 +84,7 @@ type State = {
 	gone: number, typing: Typing?,
 	open: string?, chat: Chat?, detail: Detail?, away: boolean,
 	-- When it was opened, and how to draw again once its chat should be there.
-	asked: number, redraw: () -> (), add: () -> (), start: (id: string) -> (),
+	asked: number, redraw: () -> (), add: () -> (), start: (id: string) -> (), launch: (command: { string }, folder: string) -> (),
 	-- The user chose it, not the panel.
 	chosen: boolean,
 	-- The open agent as last seen: it stays open when it goes offline.
@@ -576,6 +582,25 @@ local function connect(state: State, cx: any)
 				elseif data.detail and data.detail.id == state.open then
 					state.detail = data.detail
 					state.add()
+				elseif data.places and state.page and state.page.device == data.places.device then
+					state.page.places = data.places
+				elseif data.begun then
+					local page = state.page
+					if not data.begun.ok then
+						cx:toast("error", "Mesh", data.begun.text)
+						if page then
+							page.busy = false
+						end
+					else
+						if data.begun.command then
+							state.launch(data.begun.command, data.begun.folder)
+						else
+							cx:toast("success", if page and page.device then "Starting on " .. page.device else "Starting", "It shows in the list once it is ready")
+						end
+						if page and page.act == "new" then
+							state.page, state.away = nil, true
+						end
+					end
 				elseif data.changed and data.changed.spawn and state.starting and state.starting.id == data.changed.spawn then
 					if data.changed.ok then
 						state.start(data.changed.spawn)
@@ -1665,54 +1690,146 @@ local function name_page(page: Page, devices: { string }): any
 	})
 end
 
+-- A folder to keep out of the mesh.
 local function folder_page(page: Page): any
-	local starts = page.act == "new"
-	local function buttons(row: string): any
-		local found: { any } = {}
-		if starts then
-			for i, program in page.programs or {} do
-				table.insert(found, ui.node("button", {
-					key = "start" .. i .. "-" .. row, size = "sm", actions = { click = "start" },
-					text = if program.detail ~= "" then program.label .. ", " .. program.detail else program.label,
-				}))
-			end
-		else
-			table.insert(found, ui.node("button", { key = "out-" .. row, text = "Keep out", size = "sm", actions = { click = "out" } }))
-		end
-		return ui.node("row", { key = "acts", gap = "xs", wrap = true }, found)
+	local children: { any } = {}
+	for i, folder in page.folders do
+		table.insert(children, box("folder" .. i, ui.node("icon", { name = "folder" }), { span(string.match(folder, "([^/\\]+)[/\\]*$") or folder, "strong") }, folder, {
+			ui.node("button", { key = "out-" .. i, text = "Keep out", size = "sm", actions = { click = "out" } }),
+		}))
 	end
-	local children: { any }
-	if starts and not page.programs then
-		children = { ui.node("skeleton", { key = "wait", rows = 4 }) }
-	elseif page.programs and #page.programs == 0 then
-		children = { nothing("plug", "No agent program is connected", "Add the mesh to omp or Claude Code on this computer first.", {
-			ui.node("button", { key = "setup", text = "Connect programs", variant = "primary", actions = { click = "setup" } }),
-		}) }
-	else
-		children = {}
-		for i, folder in page.folders do
-			table.insert(children, ui.node("row", { key = "folder" .. i, justify = "between", align = "center", gap = "sm", wrap = true }, {
-				ui.text({ span(folder) }), buttons(tostring(i)),
+	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, {
+		ui.node("row", { key = "head", justify = "between", align = "center" }, {
+			ui.lines({ ui.text({ span("Keep a folder out", "title") }), ui.text({ span("Agents started in it do not join the mesh", "muted") }) }),
+			ui.node("button", { key = "close", icon = "x", title = "Close", variant = "quiet", actions = { click = "unguide" } }),
+		}),
+		ui.node("row", { key = "acts", gap = "sm", align = "center" }, {
+			ui.node("input", {
+				key = "path", icon = "folder", grow = 1, text = page.path.text, cursor = units(string.sub(page.path.text, 1, page.path.cursor)), placeholder = "~/code/app",
+			}),
+			ui.node("button", { key = "out-path", text = "Keep out", actions = { click = "out" } }),
+		}),
+		ui.node("scroll", { key = "log", grow = 1, basis = 0, gap = "sm" }, children),
+	})
+end
+
+local function picked(page: Page, text: string): number?
+	for i, one in page.picked or {} do
+		if one.text == text then
+			return i
+		end
+	end
+	return nil
+end
+
+-- What of the lists matches what is typed. Keys carry the place in the whole list.
+local function choices(page: Page): { { key: string, text: string, clone: boolean, title: string, about: string } }
+	local found: { { key: string, text: string, clone: boolean, title: string, about: string } } = {}
+	local wanted = string.lower(string.match(page.path.text, "^%s*(.-)%s*$") or "")
+	local function add(key: string, text: string, clone: boolean, title: string, about: string)
+		if wanted == "" or picked(page, text) or string.find(string.lower(title .. " " .. text), wanted, 1, true) then
+			table.insert(found, { key = key, text = text, clone = clone, title = title, about = about })
+		end
+	end
+	for _, one in page.picked or {} do
+		-- Typed in, so in no list.
+		local listed = false
+		for _, place in if page.places then page.places.folders else {} do
+			listed = listed or place.folder == one.text
+		end
+		listed = listed or (page.places ~= nil and table.find(page.places.github, one.text) ~= nil)
+		if not listed then
+			add("own" .. #found, one.text, one.clone, one.text, if one.clone then "To clone" else "A folder")
+		end
+	end
+	for i, place in if page.places then page.places.folders else {} do
+		add("repo" .. i, place.folder, false, place.repo .. (if place.branch ~= "" then "  " .. place.branch else ""), place.folder)
+	end
+	-- Folders open in Tern, which can be anywhere on this device.
+	for i, folder in if page.device == "this device" then page.folders else {} do
+		local listed = false
+		for _, one in found do
+			listed = listed or one.text == folder
+		end
+		if not listed then
+			add("pane" .. i, folder, false, string.match(folder, "([^/\\]+)[/\\]*$") or folder, folder)
+		end
+	end
+	for i, name in if page.places then page.places.github else {} do
+		add("hub" .. i, name, true, name, "")
+	end
+	return found
+end
+
+-- Where a new agent runs, and with which repositories.
+local function start_page(page: Page, devices: { string }): any
+	local places = page.places
+	local children: { any } = {}
+	local where: { any } = {}
+	if #devices > 0 then
+		for i, name in table.move(devices, 1, #devices, 2, { "this device" }) do
+			table.insert(where, ui.node("button", {
+				key = "where-" .. i, text = if i == 1 then "This device" else name, icon = "monitor", on = name == page.device, actions = { click = "where" },
 			}))
 		end
-		table.insert(children, ui.node("col", { key = "other", gap = "sm" }, {
-			ui.text({ span("Another folder", "muted") }),
-			ui.node("input", {
-				key = "path", icon = "folder", text = page.path.text, cursor = units(string.sub(page.path.text, 1, page.path.cursor)), placeholder = "~/code/app",
-			}),
-			buttons("path"),
+	end
+	if not places then
+		table.insert(children, ui.node("skeleton", { key = "wait", rows = 5 }))
+	elseif not places.there then
+		table.insert(children, nothing("monitor", page.device .. " does not answer", "Something of the mesh has to run there: “mesh keep”, or an open Agents panel. It needs version 0.10 or later."))
+	elseif not places.allowed then
+		table.insert(children, nothing("lock", page.device .. " does not let others start agents", "Allow it once, in a terminal on that device: mesh starts on"))
+	elseif #places.programs == 0 then
+		table.insert(children, nothing("plug", "No agent program is connected there", "Add the mesh to omp or Claude Code on that device first: rinci-mesh"))
+	else
+		local all = choices(page)
+		local section = ""
+		for i, one in all do
+			if i > 60 then
+				break
+			end
+			local title = if one.clone then "On GitHub, cloned to ~/code when you start" else "On " .. page.device
+			if title ~= section then
+				section = title
+				table.insert(children, ui.text({ span(string.upper(string.sub(title, 1, 1)) .. string.sub(title, 2), "muted") }))
+			end
+			local at = picked(page, one.text)
+			table.insert(children, ui.node("row", { key = (if at then "chosen-" else "choice-") .. one.key, align = "center", gap = "md", actions = { click = "toggle" } }, {
+				ui.node("icon", { name = if at then "check" elseif one.clone then "download" else "folder", tone = if at then "accent" else "muted" }),
+				ui.node("col", { key = "about", grow = 1, shrink = 1, gap = "none" }, if one.about ~= "" then { one_line({ span(one.title, "strong") }, true), one_line({ span(one.about, "muted") }, true) } else { one_line({ span(one.title, "strong") }, true) }),
+				if at == 1 and #(page.picked or {}) > 1 then ui.badge("Works here", "accent") else nil,
+			}))
+		end
+		if #all == 0 then
+			table.insert(children, ui.text({ span("Nothing here by that name. Press Enter to use it as a folder or as a repository to clone.", "muted") }))
+		end
+		if places.git == "" then
+			table.insert(children, ui.text({ span("git is not signed in there, so only public repositories can be cloned. To sign in, run there: gh auth login", "dim") }))
+		end
+	end
+	local ready = places ~= nil and places.there and places.allowed and #places.programs > 0
+	local bar: { any } = {}
+	for i, program in if places and ready then places.programs else {} do
+		table.insert(bar, ui.node("button", {
+			key = "program-" .. i, text = if program.detail ~= "" then program.label .. ", " .. program.detail else program.label, variant = if i == 1 then "primary" else "default",
+			busy = page.busy == true, disabled = if #(page.picked or {}) == 0 then "Pick a repository first" else nil, actions = { click = "begin" },
 		}))
 	end
 	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, {
 		ui.node("row", { key = "head", justify = "between", align = "center" }, {
 			ui.lines({
-				ui.text({ span(if page.session then "Continue “" .. page.session.title .. "”" elseif starts then "New agent" else "Keep a folder out", "title") }),
-				ui.text({ span(if page.session then "Pick the folder to work in. A new agent there reads it and goes on."
-					elseif starts then "It opens in a new tab of this computer" else "Agents started in it do not join the mesh", "muted") }),
+				ui.text({ span(if page.session then "Continue “" .. page.session.title .. "”" else "New agent", "title") }),
+				ui.text({ span("Pick one or more repositories, then the program", "muted") }),
 			}),
 			ui.node("button", { key = "close", icon = "x", title = "Close", variant = "quiet", actions = { click = "unguide" } }),
 		}),
-		ui.node("scroll", { key = "log", grow = 1, basis = 0, gap = "md" }, children),
+		ui.node("row", { key = "where", gap = "xs", wrap = true }, where),
+		if ready then ui.node("input", {
+			key = "path", icon = "search", text = page.path.text, cursor = units(string.sub(page.path.text, 1, page.path.cursor)),
+			placeholder = "Search, or owner/name, an address" .. (if page.device == "this device" then ", a folder" else ""),
+		}) else ui.node("row", { key = "none" }, {}),
+		ui.node("scroll", { key = "log", grow = 1, basis = 0, gap = "sm" }, children),
+		ui.node("row", { key = "acts", gap = "sm", wrap = true }, bar),
 	})
 end
 
@@ -1748,6 +1865,8 @@ local function pane(state: State, mesh: Mesh): any
 		return look_page(state.page, if state.last then state.last.kind else nil, state.last ~= nil and state.last.dressable == true)
 	elseif state.page and state.page.act == "me" then
 		return name_page(state.page, mesh.devices)
+	elseif state.page and state.page.act == "new" then
+		return start_page(state.page, mesh.devices)
 	elseif state.page then
 		return folder_page(state.page)
 	elseif state.guide then
@@ -1901,6 +2020,48 @@ local function start_asked(state: State, cx: any, id: string)
 	end)
 end
 
+-- Asks a device what an agent can start in there.
+local function look_at(state: State, page: Page, device: string)
+	page.device, page.places, page.picked, page.busy = device, nil, {}, false
+	tell(state, { places = device })
+	tern.timer(12000, function()
+		if state.page == page and page.device == device and not page.places then
+			page.places = { device = device, there = false, allowed = false, programs = {}, folders = {}, git = "", github = {} }
+			state.redraw()
+		end
+	end)
+end
+
+-- Picks what is typed: a folder on this device, or a repository to clone.
+local function pick_typed(page: Page)
+	local text = string.match(page.path.text, "^%s*(.-)%s*$") or ""
+	local rest = string.match(text, "^~(.*)$")
+	if page.device == "this device" and rest and (rest == "" or string.match(rest, "^[/\\]")) then
+		text = HOME .. rest
+	end
+	local folder = string.match(text, "^/") or string.match(text, "^%a:[/\\]")
+	if text ~= "" and page.picked and not picked(page, text) then
+		table.insert(page.picked, { text = text, clone = folder == nil })
+	end
+	page.path.text, page.path.cursor = "", 0
+end
+
+local function begin(state: State, page: Page, id: string)
+	local program = if page.places then page.places.programs[tonumber(string.match(id, "program%-(%d+)$")) or 0] else nil
+	if not program or page.busy or #(page.picked or {}) == 0 then
+		return
+	end
+	local repos = {}
+	for i, one in page.picked or {} do
+		repos[i] = if one.clone then { clone = one.text } else { folder = one.text }
+	end
+	page.busy = true
+	tell(state, { begin = {
+		device = page.device, program = program.id, session = if page.session then page.session.id else nil,
+		repos = repos,
+	} })
+end
+
 local function open_page(state: State, cx: any, act: string, session: Session?)
 	local folders, seen = {}, {}
 	for _, info in tern.pane.list() do
@@ -1914,13 +2075,7 @@ local function open_page(state: State, cx: any, act: string, session: Session?)
 	local page: Page = { act = act, session = session, folders = folders, path = { text = "", cursor = 0, past = {}, typing = false } }
 	state.page, state.guide, state.away = page, false, false
 	if act == "new" then
-		local argv = table.clone(BUN)
-		table.insert(argv, "agents")
-		tern.process.run(argv, { timeout_ms = 10000 }, function(result)
-			local good, programs = pcall(tern.json.decode, result.stdout)
-			page.programs = if good then programs else {}
-			cx:render()
-		end)
+		look_at(state, page, "this device")
 	end
 end
 
@@ -1943,7 +2098,7 @@ local function add(state: State, cx: any)
 	end
 end
 
--- A button of the page: "start2-3" is the second program in the third folder.
+-- A button of the page: "out-3" is the third folder.
 local function use_folder(state: State, page: Page, cx: any, id: string)
 	local row = string.match(id, "%-(%w+)$")
 	local folder = if row == "path" then string.match(page.path.text, "^%s*(.-)%s*$") else page.folders[tonumber(row) or 0]
@@ -1959,25 +2114,12 @@ local function use_folder(state: State, page: Page, cx: any, id: string)
 		cx:toast("error", "Mesh", "No such folder on this computer: " .. folder)
 		return
 	end
-	if page.act == "new" then
-		local program = if page.programs then page.programs[tonumber(string.match(id, "start(%d+)%-")) or 0] else nil
-		if not program then
-			return
-		end
-		-- Not table.clone: what comes from JSON does not allow it.
-		local command = table.move(program.command, 1, #program.command, 1, {})
-		if page.session then
-			table.insert(command, prompt_of(page.session))
-		end
-		new_tab(cx, "new", command, folder)
-	else
 		local argv = table.clone(BUN)
 		table.move({ "exclude", "--", folder }, 1, 3, #argv + 1, argv)
 		tern.process.run(argv, { timeout_ms = 10000 }, function(result)
 			local ok = result.status == 0
 			cx:toast(if ok then "success" else "error", "Mesh", (string.gsub(if ok then result.stdout else result.stderr, "%s+$", "")))
 		end)
-	end
 	state.page, state.away = nil, true
 end
 
@@ -1993,7 +2135,10 @@ tern.block.define("panel", {
 				if running(cx.pane) then
 					cx:render()
 				end
-			end, add = function() end, start = function() end }
+			end, add = function() end, start = function() end, launch = function() end }
+		state.launch = function(command, folder)
+			new_tab(cx, "new", command, folder)
+		end
 		state.start = function(id)
 			start_asked(state, cx, id)
 		end
@@ -2039,6 +2184,9 @@ tern.block.define("panel", {
 				return true
 			elseif key.name == "enter" and (state.page.look or state.page.act == "me") then
 				dress(state)
+				return true
+			elseif key.name == "enter" and state.page.act == "new" then
+				pick_typed(state.page)
 				return true
 			end
 			return key.name ~= "enter" and edit(state.page.path, key)
@@ -2139,6 +2287,28 @@ tern.block.define("panel", {
 				(state.page.look :: any)[what] = ev.value
 			end
 			return
+		elseif state.page and state.page.act == "new" and (ev.act == "where" or ev.act == "toggle" or ev.act == "begin") then
+			local page = state.page
+			if ev.act == "where" and state.mesh then
+				local i = tonumber(string.match(ev.id, "where%-(%d+)$")) or 1
+				look_at(state, page, if i == 1 then "this device" else state.mesh.devices[i - 1] or "this device")
+			elseif ev.act == "begin" then
+				begin(state, page, ev.id)
+			else
+				local key = string.match(ev.id, "cho%l+%-(%w+)")
+				for _, one in choices(page) do
+					if one.key == key and page.picked then
+						local at = picked(page, one.text)
+						if at then
+							table.remove(page.picked, at)
+						else
+							table.insert(page.picked, { text = one.text, clone = one.clone })
+						end
+						break
+					end
+				end
+			end
+			return
 		elseif ev.act == "pick" and state.page and state.page.look then
 			local what, value = string.match(ev.id, "(%l+)%-(%l+)$")
 			if what == "animal" then
@@ -2193,7 +2363,7 @@ tern.block.define("panel", {
 			end)
 			state.away = true
 			return
-		elseif ev.act == "start" or ev.act == "out" then
+		elseif ev.act == "out" then
 			if state.page then
 				use_folder(state, state.page, cx, ev.id)
 			end

@@ -27,8 +27,8 @@ export const hero = {
 } as const
 
 export const steps = [
-  { title: "Install", text: "Adds the mesh to omp, Claude Code and Tern, where it finds them." },
-  { title: "Create a room", text: "Your agents meet in it. It runs on your machine, and other machines can reach it." },
+  { title: "Install", text: "Adds the mesh to omp, Claude Code and Tern, then asks which room to use." },
+  { title: "Create a room", text: "The installer offers this too. It runs on your machine, and your other machines can reach it." },
   { title: "Ask", text: "Open two agent sessions and tell one of them, in your own words:" },
 ] as const
 
@@ -37,6 +37,7 @@ export const features = [
   { title: "See every agent", text: "One panel with all of them, by repository: what each does now, its tasks, chat, usage and limits.", href: "/docs/panel/" },
   { title: "Bring in help", text: "An agent can ask for another one. You see the whole task, and it starts only when you allow it.", href: "/docs/panel/" },
   { title: "Tell them apart", text: "Give each agent a name, a pixel animal and a landscape. Other agents call it by that name.", href: "/docs/panel/#make-it-yours" },
+  { title: "Start one anywhere", text: "Pick a device, one or more repositories, and the program. What is missing there is cloned first.", href: "/docs/devices/#start-agents-there" },
   { title: "Go on elsewhere", text: "Share a session, and any agent on another device can read it and continue the work.", href: "/docs/sessions/" },
   { title: "Run it your way", text: "On your machine, through a tunnel, on your VPN, or always on in your Cloudflare account.", href: "/docs/relay/" },
 ] as const

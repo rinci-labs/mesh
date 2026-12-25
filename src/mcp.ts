@@ -5,6 +5,7 @@
  * (https://code.claude.com/docs/en/channels-reference). Other clients cannot
  * be pushed to: their agent reads mesh_inbox, or waits with wait_seconds.
  */
+import { version } from "../package.json";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -83,7 +84,7 @@ function sendArguments(input: Record<string, unknown>): SendArguments {
 
 export async function serveMcp(options: { channel: boolean }): Promise<void> {
   const server = new Server(
-    { name: "mesh", version: "0.9.3" },
+    { name: "mesh", version },
     {
       capabilities: { tools: {}, ...(options.channel ? { experimental: { "claude/channel": {} } } : {}) },
       instructions: options.channel ? INSTRUCTIONS : `${INSTRUCTIONS} Messages are not pushed to you: check mesh_inbox.`,

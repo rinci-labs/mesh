@@ -7,6 +7,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { MeshClient, type ClientOptions, type Message } from "../src/client";
 import { assertSendable, cleanName, cleanText, cleanUser, renderMessage, WakeBudget } from "../src/guard";
 import { cleanLook, lookOf } from "../src/look";
+import { cloneAddress, StartHost } from "../src/places";
 import { RoomCore } from "../relay/room";
 import { accessProof, AUTH_HEADER, fromBase64Url, LIMITS, messageStatement, sha256, sign, toBase64Url, utf8 } from "../src/protocol";
 import { findNetwork, privateNetworks, serveRoom, type LocalRelay } from "../src/serve";
@@ -830,6 +831,33 @@ describe.each(RELAYS)("hostile peers and relay %s", (_name, newRoom) => {
 });
 
 describe("agent safety", () => {
+  test("another device starts agents only once it may, and only from the lists of this one", async () => {
+    const store = new Store(mkdtempSync(join(tmpdir(), "mesh-starts-")));
+    const said: { ok?: boolean; allowed?: boolean; text?: string; folders?: unknown[] }[] = [];
+    const host = new StartHost(store, async (_to, data) => void said.push(data));
+    const from = { id: "p", device: "d", fingerprint: "f", name: "panel-1a2b", kind: "monitor", folder: "panel" };
+    const ask = async (data: object, sentAt = Date.now()) => {
+      const before = said.length;
+      expect(host.receive(from, data, sentAt)).toBe(true);
+      await until(() => said.length > before);
+      return said.at(-1)!;
+    };
+    expect(await ask({ t: "places" })).toMatchObject({ allowed: false, folders: [] });
+    expect(await ask({ t: "begin", program: "omp", repos: [{ folder: "/" }] })).toMatchObject({ ok: false, text: expect.stringContaining("mesh starts on") });
+    store.update((config) => void (config.starts = true));
+    expect(await ask({ t: "begin", program: "omp", repos: [] }, Date.now() - 3_600_000)).toMatchObject({ ok: false, text: expect.stringContaining("too late") });
+    expect(await ask({ t: "begin", program: "rm -rf /", repos: [] })).toMatchObject({ ok: false });
+    expect(host.receive(from, { t: "chat" }, Date.now())).toBe(false);
+  }, 20_000);
+
+  test("what is cloned is an address, never an option or a command", () => {
+    expect(cloneAddress("rinci-labs/mesh")).toBe("https://github.com/rinci-labs/mesh.git");
+    expect(cloneAddress("git@github.com:a/b.git")).toBe("git@github.com:a/b.git");
+    for (const bad of ["--upload-pack=x", "ext::sh -c x", "file:///etc", "https://user:token@host/a/b", "http://host/a", "a/b;c", "../x", "git@-oProxyCommand=x:a", "/etc"]) {
+      expect(cloneAddress(bad)).toBeNull();
+    }
+  });
+
   test("an agent cannot start another one: a panel on its device has to say yes, once", async () => {
     const store = new Store(mkdtempSync(join(tmpdir(), "mesh-spawn-")));
     const { secret } = readInvite(newInvite("http://127.0.0.1"));

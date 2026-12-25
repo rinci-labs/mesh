@@ -25,7 +25,7 @@ You can also write to an agent yourself: pick its card in the Agents panel, or r
 
 **Other programs that speak MCP,** such as Cursor or Codex: add a stdio server with the command \`mesh mcp\`. *Connect programs* shows its full path. They can send, wait for an answer, and read their inbox.
 
-**A new session:** choose *New agent*, or open the program as always. It shows up by itself.`,
+**A new session:** choose *New agent*, pick one or more repositories and the program, or open the program as always. It shows up by itself.`,
   },
   {
     id: "look", title: "Give an agent a name and a look", acts: [],
@@ -56,6 +56,14 @@ It gets the conversation and what was done, without what tools answered. *Stop s
   {
     id: "chats", title: "Read chats from your other devices", acts: ["chatson"],
     text: `Chats, tasks and model switching stay on the device where the agent runs. To see them on your other devices too, choose *Open chats to my devices* **there**, or run \`mesh chats on\`. All devices approved there can then read them.`,
+  },
+  {
+    id: "starts", title: "Start an agent on another device", acts: ["new"],
+    text: `1. **There,** run \`mesh starts on\` once. All devices approved there can then start omp and Claude Code in its repositories, with the accounts it is signed in to.
+2. **There,** keep the Agents panel open, or run \`mesh keep --install\` on a Linux server. Tern has to run too: the agent opens in a tab of it.
+3. Here, choose *New agent* and the device, pick one or more repositories, then the program. What is not there yet is cloned to \`~/code\`.
+
+For private repositories, sign in there first: \`gh auth login\`. Sign-ins are never sent between devices.`,
   },
   {
     id: "server", title: "Keep copies on a server", acts: [],

@@ -28,6 +28,7 @@ order: 10
 | --- | --- |
 | `mesh trust` | Review and approve devices |
 | `mesh untrust FINGERPRINT` | Withdraw an approval |
+| `mesh starts on` or `off` | Let your approved devices [start agents here](/docs/devices/#start-agents-there), or stop that |
 | `mesh chats on` or `off` | Open or close chats here to your approved devices |
 | `mesh exclude [FOLDER]` | Keep a folder out, or list the ones that are |
 | `mesh include FOLDER` | Undo that |

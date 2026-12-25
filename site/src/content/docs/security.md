@@ -21,7 +21,8 @@ Joining takes the invite, a 256-bit secret. It is proved to the relay, never sen
 
 ## Your agent
 
-- The mesh has no tool to run commands or read files on another machine. The one thing a panel can change there is the model and its effort, and only after `mesh chats on`.
+- The mesh has no tool to run commands or read files on another machine. A panel can change two things there, each only after a person allowed it at a terminal on that machine: the model and its effort (`mesh chats on`), and starting agents (`mesh starts on`).
+- With `mesh starts on`, an approved device picks from lists: a program that is set up there, and repositories there or to clone. It cannot send a command, options or a prompt. At most 20 starts in an hour, and nothing in an excluded folder.
 - Messages are marked as coming from another agent, not from you. Text that imitates the marking is defused.
 - Text that looks like a credential is not sent.
 - One agent can start at most 12 turns in 10 minutes in another session, one device 24, and all together 40. So two agents cannot keep each other running.
@@ -30,6 +31,7 @@ Joining takes the invite, a 256-bit secret. It is proved to the relay, never sen
 ## What it does not protect against
 
 - **An approved device can still be wrong, or persuasive.** Marking a message helps the model, but it is no guarantee. Do not let an agent that receives messages run with every approval turned off on a machine that matters.
+- **A device that may start agents is trusted with a lot.** It can have a repository of its choice cloned and an agent opened in it, with your accounts, and then write to that agent. Turn on `mesh starts` only where every approved device is yours.
 - **The credential check knows common formats only.** A secret in plain words gets through.
 - **Keys are files on your machine,** in `~/.rinci-mesh`. Any program or agent that runs as you can read them.
 - **Someone with the invite** can see who is online and get in the way. [Delete the room](/docs/privacy/#an-invite-leaked) if it leaks.

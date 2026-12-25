@@ -27,6 +27,7 @@ export interface Device {
 }
 
 const LOOKS_MAX = 300;
+const PLACES_MAX = 30;
 
 /** Until the user says otherwise. */
 function accountName(): string {
@@ -52,6 +53,10 @@ export interface Config {
   shared: Record<string, { file: string; folders: string[] }>;
   /** Whether panels on approved devices may show the chats of agents here. Panels here always do. */
   chats: boolean;
+  /** Whether approved devices may start agents here. */
+  starts: boolean;
+  /** Repositories agents worked in here, the last one first. */
+  places: string[];
   /** Names, animals and colors the user gave agents, by session. The newest last. */
   looks: Record<string, Look>;
   /** What agents call the user who writes in a panel here. */
@@ -188,7 +193,7 @@ export class Store {
   config(): Config {
     const file = join(this.dir, "config.json");
     const stored = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Partial<Config>) : {};
-    return { rooms: {}, trusted: {}, excluded: [], hosted: [], shared: {}, chats: false, looks: {}, user: accountName(), ...stored };
+    return { rooms: {}, trusted: {}, excluded: [], hosted: [], shared: {}, chats: false, starts: false, places: [], looks: {}, user: accountName(), ...stored };
   }
 
   isExcluded(folder: string): boolean {
@@ -229,6 +234,12 @@ export class Store {
       delete config.looks[owner];
       config.looks = Object.fromEntries([...Object.entries(config.looks), [owner, look] as const].slice(-LOOKS_MAX));
     });
+  }
+
+  /** Panels offer it as a place to start in. */
+  keepPlace(folder: string): void {
+    if (this.config().places[0] === folder) return;
+    this.update((config) => void (config.places = [folder, ...config.places.filter((other) => other !== folder)].slice(0, PLACES_MAX)));
   }
 
   /** The room agents join: MESH_ROOM, else the one picked with `mesh use`, else the first. */

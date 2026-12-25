@@ -33,7 +33,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 
 | To | Do this |
 | --- | --- |
-| Start an agent | **New**, then pick the program and the folder |
+| Start an agent | **New**, then pick the device, one or more repositories, and the program. [On another device](/docs/devices/#start-agents-there) it has to be allowed there first |
 | Write to an agent | Pick its card and type. Enter sends, Shift+Enter makes a new line |
 | Go to the next agent | Up and Down in an empty field, or Alt+Up and Alt+Down |
 | Switch model or effort | The menus under the field (omp only) |

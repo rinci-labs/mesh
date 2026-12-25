@@ -31,7 +31,34 @@ if (!Bun.which("mesh")) console.log(`Add ${folder} to your PATH to run it by nam
 if (restartKeeper()) console.log("mesh keep: restarted");
 
 const ok = await connectPrograms(console.log);
-if (!new Store().currentLabel()) {
-  console.log('\nNext, a room. To make one with its relay on this machine: mesh relay home --tunnel\n(Without --tunnel only this machine can reach it, and nothing else has to be installed.)\nTo join one from another machine: mesh join home');
-}
+if (!new Store().currentLabel()) await firstRoom();
 process.exit(ok ? 0 : 1);
+
+/** Agents need a room to meet in. At a terminal it asks for one thing and does the rest. */
+async function firstRoom(): Promise<void> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    return console.log("\nNext, a room. To make one: mesh relay home --tunnel, or without --tunnel for this machine only.\nTo join one from another machine: mesh join home");
+  }
+  console.log(`
+Last step: a room, where your agents meet.
+
+  1  Make one, for all my machines
+  2  Make one, for this machine only
+  3  Join one, with the invite from another machine
+`);
+  const answer = prompt("1, 2 or 3 (Enter: later):")?.trim();
+  const run = (...args: string[]) => Bun.spawn([command, ...args], { stdio: ["inherit", "inherit", "inherit"] }).exited;
+  if (answer === "3") {
+    if ((await run("join", "home")) !== 0) return console.log("To try again: mesh join home");
+    return console.log(`
+Now approve each other. Open an agent on both machines, then run on both: mesh trust
+To see and start agents here from your other machines: mesh chats on, and mesh starts on
+On a server, to keep it reachable with no agent open: mesh keep --install`);
+  }
+  if (answer !== "1" && answer !== "2") return console.log("Later: mesh relay home --tunnel, or mesh join home");
+  if (answer === "1" && !Bun.which("cloudflared")) {
+    return console.log("This needs cloudflared, for the tunnel. No account.\nInstall it: https://developers.cloudflare.com/tunnel/downloads/\nThen run: mesh relay home --tunnel");
+  }
+  console.log("\nThe room runs in this window, so keep it open. Now start two agents, and tell one to ask the other what it is working on.\n");
+  await run("relay", "home", ...(answer === "1" ? ["--tunnel"] : []));
+}

@@ -6,6 +6,7 @@ import { hasAgent, MeshClient, type Peer } from "./client";
 import { cleanName, cleanText } from "./guard";
 import { GUIDE, guideText } from "./guide";
 import { installKeeper, keep } from "./keeper";
+import { signedIn } from "./places";
 import { serveMcp } from "./mcp";
 import { checkPrograms, connectPrograms, startable, startScript } from "./setup";
 import { claudeSessionFile, sharedText, Shelf, shortId } from "./share";
@@ -37,6 +38,7 @@ Agents
   mesh exclude [FOLDER]           keep agents in a folder out; without FOLDER, list them
   mesh include FOLDER             undo that
   mesh peers [--json]             agents online now
+  mesh starts on|off              whether your approved devices may start agents here
   mesh chats on|off               whether panels on your approved devices may show the chats and
                                   tasks of agents on this machine, and switch their model;
                                   panels here always may
@@ -229,6 +231,11 @@ async function doctor(): Promise<boolean> {
   for (const { name, state } of await checkPrograms()) {
     if (state === "missing") console.log(`-    ${name}: not on this machine`);
     else report(state === "ready", state === "ready" ? `${name}: plugin installed` : `${name}: plugin missing. Run "rinci-mesh", or "bun run setup" in a clone of the mesh`);
+  }
+  if (store.config().starts) {
+    const { how } = await signedIn();
+    report(true, "Approved devices can start agents here");
+    report(how !== "", how ? `git: signed in with ${how}` : "git: not signed in, so agents started from other devices get public repositories only. Run: gh auth login");
   }
   return healthy;
 }
@@ -430,6 +437,15 @@ async function main(): Promise<void> {
     case "keep":
       savedInvite();
       return values.install ? console.log(installKeeper()) : keep();
+    case "starts": {
+      if (args[0] !== "on" && args[0] !== "off") return console.log(`Approved devices ${store.config().starts ? "can" : "cannot"} start agents here.`);
+      // An agent here must not open this machine to others.
+      requirePerson("Changing who can start agents here");
+      if (values.pause && args[0] === "on" && !confirm("Let all devices you approved start omp and Claude Code here, in your repositories, with your accounts?")) return;
+      store.update((config) => void (config.starts = args[0] === "on"));
+      return console.log(args[0] === "on"
+        ? "Panels on your approved devices can now start agents here, and clone repositories for them. This needs `mesh keep` or an open panel on this machine." : "Only this machine starts agents here.");
+    }
     case "chats": {
       if (args[0] !== "on" && args[0] !== "off") return console.log(`Chats of agents here are ${store.config().chats ? "open to approved devices" : "shown on this machine only"}.`);
       // It opens every chat here to other devices, so an agent must not do it.

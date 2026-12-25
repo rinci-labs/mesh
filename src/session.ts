@@ -1,8 +1,8 @@
 /** What every kind of agent gets from the mesh, whichever program hosts it. */
-import { statSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { ActivityFeed, type Activity, type SpawnRequest, type Watched } from "./activity";
-import { KEEPER, MeshClient, MONITOR, type Message } from "./client";
+import { KEEPER, MeshClient, MONITOR, type Message, type Peer } from "./client";
 import { cleanName, cleanText, renderMessage, SHORT_ID, WakeBudget } from "./guard";
 import type { Change, Detail } from "./detail";
 import { cleanLook, lookOf, type Look } from "./look";
@@ -41,6 +41,8 @@ export interface SessionOptions {
   /** Switches the model or the effort, and says what came of it. */
   change?(change: Change): Promise<string>;
   store?: Store;
+  /** Starts agents for approved devices. True when the data was about that. */
+  starts?(from: Peer, data: unknown, sentAt: number): boolean;
 }
 
 export interface SendArguments {
@@ -154,7 +156,7 @@ export class MeshSession {
           const { t, chat } = (data ?? {}) as { t?: unknown; chat?: unknown };
           if (t === "watch") self.feed.watchedBy(from, chat === true);
           else if (t === "set") void self.feed.change(from, data, sentAt);
-          else self.sync.receive(from, data);
+          else if (!options.starts?.(from, data, sentAt)) self.sync.receive(from, data);
         },
         onHeld: (from) => {
           if (self.announced.has(from.device)) return;
@@ -169,6 +171,7 @@ export class MeshSession {
     );
     // Before it joins, so that a resumed session has its name from the start.
     await session.recall().catch(() => {});
+    if (options.kind !== KEEPER && existsSync(join(options.cwd, ".git"))) store.keepPlace(options.cwd);
     session.client.start();
     return session;
   }

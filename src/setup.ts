@@ -48,7 +48,9 @@ function programs(root: string): Program[] {
  * the clone has omp there, for its types; that one does not count.
  */
 export function findProgram(command: string, path = process.env.PATH ?? ""): string | null {
-  const folders = path.split(delimiter).filter((folder) => !/node_modules[\\/]\.bin[\\/]?$/.test(folder));
+  // A service has a short PATH, without the folders where these programs put themselves.
+  const own = path === process.env.PATH ? [join(homedir(), ".bun", "bin"), join(homedir(), ".local", "bin")] : [];
+  const folders = [...path.split(delimiter), ...own].filter((folder) => !/node_modules[\\/]\.bin[\\/]?$/.test(folder));
   return Bun.which(command, { PATH: folders.join(delimiter) });
 }
 
@@ -95,6 +97,12 @@ interface Startable {
   args: string[];
 }
 
+/** Runs this same mesh again. */
+export function selfCommand(): string[] {
+  return basename(process.execPath, ".exe") === "bun"
+    ? [process.execPath, "--no-env-file", `--config=${join(import.meta.dir, "bunfig.toml")}`, Bun.main] : [process.execPath];
+}
+
 /**
  * What starts an agent that joins the mesh: omp in each profile that has it, and
  * Claude Code. By full path: Windows looks for a bare name in the current folder
@@ -107,10 +115,8 @@ export function startable(home = homedir()): Startable[] {
     const path = findProgram(program);
     if (!path) return [];
     // A script, and the launcher Bun installs, start more programs by name, so they need `mesh start` around them.
-    const self = basename(process.execPath, ".exe") === "bun"
-      ? [process.execPath, "--no-env-file", `--config=${join(import.meta.dir, "bunfig.toml")}`, Bun.main] : [process.execPath];
     const launcher = /\.(?:cmd|bat)$/i.test(path) || existsSync(path.replace(/\.exe$/i, ".bunx"));
-    const command = process.platform === "win32" && launcher ? [...self, "start", "--", program, ...args] : [path, ...args];
+    const command = process.platform === "win32" && launcher ? [...selfCommand(), "start", "--", program, ...args] : [path, ...args];
     return [{ label, detail, typed: [program, ...args].join(" "), command, program, args }];
   });
 }

@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { KEEPER } from "./client";
+import { StartHost } from "./places";
 import { MeshSession, NOT_JOINED } from "./session";
+import { Store } from "./store";
 
 const UNIT = "mesh-keep.service";
 const unitFile = () => join(homedir(), ".config/systemd/user", UNIT);
@@ -11,8 +13,11 @@ const unitFile = () => join(homedir(), ".config/systemd/user", UNIT);
 const GIVE_UP_MS = 10 * 60_000;
 
 export async function keep(): Promise<never> {
+  const store = new Store();
+  const host = new StartHost(store, async (to, data) => session?.client.share(to.id, data));
   const session = await MeshSession.open({
-    kind: KEEPER, cwd: homedir(), deliver: () => true, notify: (text) => console.error(text),
+    kind: KEEPER, cwd: homedir(), deliver: () => true, notify: (text) => console.error(text), store,
+    starts: (from, data, sentAt) => host.receive(from, data, sentAt),
   });
   if (!session) throw new Error(NOT_JOINED);
   for (const signal of ["SIGINT", "SIGTERM"] as const) {

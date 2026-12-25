@@ -4,6 +4,8 @@
  *   {"send": {"to": ID, "text": TEXT}}   to an agent; the answer repeats an "n" given with it
  *   {"chat": ID}                          follow an agent's chat; null to stop
  *   {"read": ID}                          a shared session
+ *   {"places": DEVICE}                     where agents can start on another device;
+ *   {"begin": {"device": DEVICE, "program": ID, "repos": [{"folder": FOLDER}, {"clone": REPOSITORY}]}};
  *   {"rename": {"from": NAME, "to": NAME}} what this device calls another one;
  *   {"user": NAME}                        what agents call the user;
  *   {"set": {"to": ID, "model": MODEL}}   or "effort", or "share": true or false;
@@ -14,6 +16,7 @@ import { hasAgent, KEEPER, MeshClient, MONITOR, type Peer } from "./client";
 import { cleanDetail, type Change } from "./detail";
 import { cleanName, cleanText, cleanUser } from "./guard";
 import { fingerprint, openInvite, type Store } from "./store";
+import { cleanPlaces, StartHost, type Wish } from "./places";
 import { cleanLook, lookOf, type Look } from "./look";
 import { cleanTurns, Shelf, type Turn } from "./share";
 import { cleanUsage, type Usage } from "./usage";
@@ -61,11 +64,13 @@ export async function watch(store: Store, invite: string): Promise<never> {
   const printChat = <T extends { turns: Turn[] }>(kind: "chat" | "read", chat: T, here: boolean) =>
     void (chats = chats.then(async () => print({ [kind]: { ...chat, turns: await placed(chat.turns, here) } })).catch(() => {}));
 
+  const host = new StartHost(store, async (to, data) => client.share(to.id, data));
   const client = new MeshClient({
     room, device, name: "panel", kind: MONITOR, folder: "panel", user: cleanUser(store.config().user),
     isTrusted: (pub) => pub in store.config().trusted,
     onMessage: () => {},
-    onShare(from, data) {
+    onShare(from, data, sentAt) {
+      if (host.receive(from, data, sentAt)) return;
       const { t, state, task, usage, doing: now, progress, repo, look, spawn, ok, text, turns, writing, private: hidden } = (data ?? {}) as Record<string, unknown>;
       if ((t === "chat" || t === "writing") && from.id === open) {
         if (t === "chat") said = { of: from.id, private: hidden === true, turns: cleanTurns(turns) };
@@ -77,6 +82,8 @@ export async function watch(store: Store, invite: string): Promise<never> {
         return printChat("chat", { id: from.id, private: said.private, turns: withAnswer(said.turns, written[0]) }, from.device === device.pub);
       }
       if (t === "detail" && from.id === open) return print({ detail: { id: from.id, ...cleanDetail(data) } });
+      if (t === "here") return void noteOf(from.device).then((name) => print({ places: { device: name, there: true, ...cleanPlaces(data) } }));
+      if (t === "begun") return print({ begun: { ok: ok === true, text: line(text, 300) } });
       if (t === "changed") return print({ changed: { id: from.id, ok: ok === true, text: line(text, 200), ...(typeof spawn === "string" ? { spawn } : {}) } });
       if (t !== "activity" || (state !== "working" && state !== "idle" && state !== "online")) return;
       const known = doing.get(from.id);
@@ -154,13 +161,31 @@ export async function watch(store: Store, invite: string): Promise<never> {
   };
 
   const run = async (input: string) => {
-    const { send, chat, read, set, user, rename } = JSON.parse(input) as {
+    const { send, chat, read, set, user, rename, places, begin } = JSON.parse(input) as {
       send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string }; user?: string; rename?: { from: string; to: string };
+      places?: string; begin?: Wish & { device: string };
     };
     if (chat !== undefined && chat !== open) {
       const before = open;
       open = chat;
       for (const id of [before, open]) if (id) ask(id);
+    }
+    const other = places ?? begin?.device;
+    if (other === "this device") {
+      // The panel opens the tab itself: it knows in which window.
+      if (!begin) print({ places: { device: other, there: true, ...(await host.places()) } });
+      else await host.prepare({ ...begin }, true).then((launch) => print({ begun: { ok: true, text: "", ...launch } }),
+        (error: unknown) => print({ begun: { ok: false, text: error instanceof Error ? error.message : String(error) } }));
+    } else if (other !== undefined) {
+      // What is always on answers first, else an open panel there.
+      const found: Peer[] = [];
+      for (const peer of client.peers()) {
+        if (!hasAgent(peer) && client.isTrusted(peer) && (await noteOf(peer.device)) === other) found.push(peer);
+      }
+      const runner = found.find(({ kind }) => kind === KEEPER) ?? found[0];
+      const { device: _, ...what } = begin ?? { device: "" };
+      if (!runner) print(begin ? { begun: { ok: false, text: `${other} is not online` } } : { places: { device: other, there: false, ...cleanPlaces(null) } });
+      else await client.share(runner.id, begin ? { t: "begin", ...what } : { t: "places" });
     }
     if (rename) {
       const names = new Map<string, string>();
