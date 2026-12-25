@@ -5,7 +5,7 @@ group: Use
 order: 7
 ---
 
-`bun run setup` does this for the programs it finds. In the [Agents panel](/docs/panel/), choose **Connect programs** in the **…** menu. Nothing is patched: everything goes through each program's own plugin system.
+`rinci-mesh` does this for the programs it finds. In the [Agents panel](/docs/panel/), choose **Connect programs** in the **…** menu. Nothing is patched: everything goes through each program's own plugin system.
 
 ## omp
 

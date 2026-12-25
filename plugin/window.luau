@@ -139,7 +139,7 @@ local ACTIONS: { [string]: { title: string, description: string, icon: string, r
 			mesh({ "agents" }, function(stdout, cx)
 				local programs = tern.json.decode(stdout)
 				if #programs == 0 then
-					cx:toast("error", "Mesh", "No omp or Claude Code with the mesh here. Run `bun run setup` in your clone.")
+					cx:toast("error", "Mesh", "No omp or Claude Code with the mesh here. Run `rinci-mesh` in a terminal.")
 					return
 				end
 				for _, program in programs do

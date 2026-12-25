@@ -1,0 +1,43 @@
+name: Publish
+
+# Publishes @rinci/mesh to npm when a release is made on GitHub. npm trusts this
+# workflow by its name (Trusted Publishing), so there is no token to keep. Set up once:
+#   npm trust github @rinci/mesh --file publish.yml --repo rinci-labs/mesh --allow-publish
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    name: npm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Signs in to npm, and says where the package was built.
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: The release is of this version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: test "v$(jq -r .version package.json)" = "$TAG"
+      - run: bun run check
+      - run: bun test
+      - name: The committed plugin bundle matches the source
+        run: bun run build && git diff --exit-code --stat plugin/mesh.js
+      # Trusted Publishing needs Node 22.14 and npm 11.5.1 or later.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm publish

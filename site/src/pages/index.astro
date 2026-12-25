@@ -3,13 +3,13 @@ import Command from "../components/Command.astro"
 import Footer from "../components/Footer.astro"
 import Header from "../components/Header.astro"
 import Private from "../components/Private.astro"
-import { features, hero, programs, security, site, steps } from "../content/site"
+import { features, hero, programs, security, steps } from "../content/site"
 import Base from "../layouts/Base.astro"
 
 const heading = "text-[26px] leading-tight font-medium tracking-tight md:text-[34px]"
 const band = "border-t border-line"
 const commands = [
-  { code: `git clone https://github.com/${site.repo}\ncd mesh\nbun run setup`, label: "the install commands" },
+  { code: "bun add -g @rinci/mesh\nrinci-mesh", label: "the install commands" },
   { code: "mesh relay home --tunnel", label: "the command that creates a room" },
 ]
 ---
@@ -66,7 +66,7 @@ const commands = [
         ))}
       </ol>
       <p class="mt-10 text-[15px] text-dim">
-        You need <a href="https://bun.sh" class="inline-link">Bun</a>, git and <a
+        You need <a href="https://bun.sh" class="inline-link">Bun</a> and <a
           href="https://developers.cloudflare.com/tunnel/downloads/" class="inline-link">cloudflared</a>. The{" "}
         <a href="/docs/" class="inline-link">quick start</a> explains each step, and how to do it with buttons in Tern.
       </p>

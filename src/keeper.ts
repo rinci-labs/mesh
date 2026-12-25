@@ -38,7 +38,7 @@ export function installKeeper(): string {
   if (process.platform !== "linux" || !Bun.which("systemctl")) {
     throw new Error("--install needs Linux with systemd. Elsewhere, have your system run `mesh keep` when you sign in.");
   }
-  if (basename(process.execPath) !== "mesh") throw new Error("Run `bun run setup` first, then this with the installed `mesh`.");
+  if (basename(process.execPath) !== "mesh") throw new Error("Run `rinci-mesh` first, or `bun run setup` in a clone, then this with the installed `mesh`.");
   const settings = ["MESH_HOME", "MESH_ROOM"].filter((name) => process.env[name])
     .map((name) => `Environment=${JSON.stringify(`${name}=${process.env[name]!.replaceAll("%", "%%")}`)}\n`).join("");
   mkdirSync(dirname(unitFile()), { recursive: true });

@@ -54,6 +54,8 @@ type Program = { label: string, detail: string, command: { string }, program: st
 -- With `look` it asks for the look of an agent, and `path` is its name.
 type Page = {
 	act: string, folders: { string }, path: Draft, programs: { Program }?, session: Session?,
+	-- The device to name, for the page that does it.
+	device: string?,
 	look: { to: string, animal: string, color: string, opacity: number, blur: number, speed: string, box: number }?,
 }
 type Typing = { turn: number, shown: number, rate: number, ticking: boolean }
@@ -1056,6 +1058,30 @@ local function session_row(session: Session): any
 	})
 end
 
+-- Which devices are there, and how many agents run on each. A click puts the agents in groups by device.
+local function device_row(state: State, mesh: Mesh): any
+	local names = table.move(mesh.devices, 1, #mesh.devices, 2, { "this device" })
+	local chips: { any } = {}
+	for i, name in names do
+		local count, there = 0, i == 1
+		for _, agent in mesh.agents do
+			count += if agent.approved and agent.device == name then 1 else 0
+		end
+		for _, keeper in mesh.keepers do
+			there = there or keeper.device == name
+		end
+		there = there or count > 0
+		table.insert(chips, ui.node("button", {
+			key = (if there then "on" else "off") .. "-device" .. i, size = "sm", variant = "quiet",
+			text = (if i == 1 then "This device" else name) .. "  " .. (if count > 0 then tostring(count) elseif there then "online" else "offline"),
+			title = (if count == 1 then "1 agent online" elseif count > 0 then count .. " agents online" elseif there then "Online, with no agent open" else "No agent or mesh keep runs there now")
+				.. ". Click to group by device",
+			actions = { click = "by-device" },
+		}))
+	end
+	return ui.node("row", { key = "devices", gap = "xs", align = "center", wrap = true }, chips)
+end
+
 -- The folded list: a face for each agent, in the order of the list.
 local function rail(state: State, mesh: Mesh): any
 	local faces: { any } = {}
@@ -1091,6 +1117,7 @@ local function side(state: State, mesh: Mesh): any
 					{ id = "invite", label = "Invite a device…", icon = "link" },
 					{ id = "trust", label = "Approve devices…", icon = "check" },
 					{ id = "join", label = "Join another room…", icon = "globe" },
+					if #mesh.devices > 0 then { id = "names", label = "Rename a device…", icon = "edit" } else nil,
 					"-",
 					{ header = "This device" },
 					{ id = "me", label = "Your name…", icon = "user" },
@@ -1111,7 +1138,9 @@ local function side(state: State, mesh: Mesh): any
 			}),
 		}),
 	}
-	if not online then
+	if online then
+		table.insert(top, device_row(state, mesh))
+	else
 		table.insert(top, ui.node("text", { key = "problem", spans = { span(state.problem or mesh.reason, "warning") } }))
 	end
 	local strangers, waiting = {}, 0
@@ -1609,13 +1638,26 @@ local function look_page(page: Page, kind: string?, spreads: boolean): any
 	})
 end
 
-local function name_page(page: Page): any
+-- The name of the user, or of another device.
+local function name_page(page: Page, devices: { string }): any
+	local others: { any } = {}
+	if page.device and #devices > 1 then
+		for i, name in devices do
+			table.insert(others, ui.node("button", { key = "which-" .. i, text = name, size = "sm", on = name == page.device, actions = { click = "names" } }))
+		end
+	end
 	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, {
 		ui.node("row", { key = "head", justify = "between", align = "center" }, {
-			ui.lines({ ui.text({ span("Your name", "title") }), ui.text({ span("What agents call you when you write to them from this device", "muted") }) }),
+			ui.lines({
+				ui.text({ span(if page.device then "Rename " .. page.device else "Your name", "title") }),
+				ui.text({ span(if page.device then "Only this device calls it that. Its agents keep their names." else "What agents call you when you write to them from this device", "muted") }),
+			}),
 			ui.node("button", { key = "close", icon = "x", title = "Close", variant = "quiet", actions = { click = "unguide" } }),
 		}),
-		ui.node("input", { key = "path", text = page.path.text, cursor = units(string.sub(page.path.text, 1, page.path.cursor)), placeholder = "Your name" }),
+		ui.node("row", { key = "others", gap = "xs", wrap = true }, others),
+		ui.node("input", {
+			key = "path", text = page.path.text, cursor = units(string.sub(page.path.text, 1, page.path.cursor)), placeholder = if page.device then "server" else "Your name",
+		}),
 		ui.node("row", { key = "acts", gap = "sm" }, {
 			ui.node("button", { key = "save", text = "Save", variant = "primary", actions = { click = "dress" } }),
 			ui.node("button", { key = "cancel", text = "Cancel", variant = "quiet", actions = { click = "unguide" } }),
@@ -1705,7 +1747,7 @@ local function pane(state: State, mesh: Mesh): any
 	if state.page and state.page.look then
 		return look_page(state.page, if state.last then state.last.kind else nil, state.last ~= nil and state.last.dressable == true)
 	elseif state.page and state.page.act == "me" then
-		return name_page(state.page)
+		return name_page(state.page, mesh.devices)
 	elseif state.page then
 		return folder_page(state.page)
 	elseif state.guide then
@@ -1767,7 +1809,11 @@ end
 local function dress(state: State)
 	local page = state.page
 	if page and page.act == "me" then
-		tell(state, { user = page.path.text })
+		if not page.device then
+			tell(state, { user = page.path.text })
+		elseif string.find(page.path.text, "%w") then
+			tell(state, { rename = { from = page.device, to = page.path.text } })
+		end
 		leave(state)
 	elseif page and page.look then
 		local look = page.look
@@ -2082,9 +2128,10 @@ tern.block.define("panel", {
 				state.away, state.chosen = false, true
 			end
 			return
-		elseif ev.act == "me" and state.mesh then
-			local name = state.mesh.user
-			state.page, state.guide, state.away = { act = "me", folders = {}, path = { text = name, cursor = #name, past = {}, typing = false } }, false, false
+		elseif (ev.act == "me" or ev.act == "names") and state.mesh then
+			local device = if ev.act == "names" then state.mesh.devices[tonumber(string.match(ev.id, "which%-(%d+)$")) or 1] else nil
+			local name = device or state.mesh.user
+			state.page, state.guide, state.away = { act = "me", device = device, folders = {}, path = { text = name, cursor = #name, past = {}, typing = false } }, false, false
 			return
 		elseif ev.ev == "change" and state.page and state.page.look then
 			local what = string.match(ev.id, "%.slide%-(%l+)$")
@@ -2108,7 +2155,8 @@ tern.block.define("panel", {
 			cx:open("https://mesh.rin.ci/docs/")
 			return
 		elseif ev.act and string.match(ev.act, "^by%-%l+$") then
-			state.by = string.sub(ev.act, 4)
+			-- A device among the devices also leads back.
+			state.by = if ev.act == "by-device" and state.by == "device" and string.find(ev.id, "%-device%d+$") then "repo" else string.sub(ev.act, 4)
 		elseif ev.act == "new" or ev.act == "exclude" then
 			open_page(state, cx, ev.act)
 			return

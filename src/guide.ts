@@ -19,7 +19,7 @@ You can also write to an agent yourself: pick its card in the Agents panel, or r
   },
   {
     id: "programs", title: "Connect more agents", acts: ["new", "setup"],
-    text: `**omp and Claude Code:** choose *Connect programs*, or run \`bun run setup\` in your clone of the mesh. It adds the mesh to each program it finds. Sessions that were open already join after a restart.
+    text: `**omp and Claude Code:** choose *Connect programs*, or run \`rinci-mesh\` (in a clone of the mesh: \`bun run setup\`). It adds the mesh to each program it finds. Sessions that were open already join after a restart.
 
 **omp with several profiles:** the mesh is added to one profile at a time. *Connect programs* lists the others with the command for each.
 

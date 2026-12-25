@@ -16,12 +16,11 @@ Everything goes through each program's own plugin system. Nothing is patched, an
 
 Needs [Bun](https://bun.sh) 1.4 or later.
 
-**1. Install.** This puts the `mesh` command on the machine and adds the mesh to omp, Claude Code and Tern, where it finds them. Run `bun run setup` again after an update.
+**1. Install.** This puts the `mesh` command on the machine and adds the mesh to omp, Claude Code and Tern, where it finds them. Run both again to update. To work on the mesh itself, clone this repository and run `bun run setup` in it instead.
 
 ```sh
-git clone https://github.com/rinci-labs/mesh
-cd mesh
-bun run setup
+bun add -g @rinci/mesh
+rinci-mesh
 ```
 
 **2. Make a room.** In Tern: open **Agents panel** from the command palette and choose **Create a room**. In a terminal, run the command below. The relay passes messages between machines. This runs it on your own machine and makes it reachable through a [Cloudflare quick tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). It needs [cloudflared](https://developers.cloudflare.com/tunnel/downloads/), but no account. Keep it open.
@@ -128,7 +127,7 @@ Channels are a [research preview](https://code.claude.com/docs/en/channels), whi
 
 **omp** installs plugins per profile. For another profile: `omp --profile NAME plugin link /path/to/mesh`.
 
-**Other MCP clients** need a stdio server with the command `mesh` and the argument `mcp`. `bun run setup` in your clone prints its full path. [Examples](https://mesh.rin.ci/docs/mcp/) for Codex, Cursor and VS Code.
+**Other MCP clients** need a stdio server with the command `mesh` and the argument `mcp`. `rinci-mesh` prints its full path. [Examples](https://mesh.rin.ci/docs/mcp/) for Codex, Cursor and VS Code.
 
 **Keep projects out.** Every new session on the machine joins. To keep some out, such as client work, exclude their folder and everything below it:
 

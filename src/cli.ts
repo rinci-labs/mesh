@@ -228,7 +228,7 @@ async function doctor(): Promise<boolean> {
   if (store.isExcluded(process.cwd())) report(true, "This folder is excluded: agents started here do not join");
   for (const { name, state } of await checkPrograms()) {
     if (state === "missing") console.log(`-    ${name}: not on this machine`);
-    else report(state === "ready", state === "ready" ? `${name}: plugin installed` : `${name}: plugin missing. Run "bun run setup" in your clone of the mesh`);
+    else report(state === "ready", state === "ready" ? `${name}: plugin installed` : `${name}: plugin missing. Run "rinci-mesh", or "bun run setup" in a clone of the mesh`);
   }
   return healthy;
 }
@@ -257,25 +257,35 @@ async function trust(): Promise<void> {
   }
 }
 
-const { positionals, values } = parseArgs({
-  allowPositionals: true,
-  options: {
-    relay: { type: "string" },
-    tunnel: { type: "boolean", default: false },
-    url: { type: "string" },
-    on: { type: "string" },
-    port: { type: "string", default: "7480" },
-    wait: { type: "string" },
-    channel: { type: "boolean", default: false },
-    json: { type: "boolean", default: false },
-    as: { type: "string" },
-    install: { type: "boolean", default: false },
-    page: { type: "string" },
-    /** Keeps a tab opened just for this command readable. */
-    pause: { type: "boolean", default: false },
-  },
-});
-const [command, ...args] = positionals;
+const options = {
+  relay: { type: "string" },
+  tunnel: { type: "boolean", default: false },
+  url: { type: "string" },
+  on: { type: "string" },
+  port: { type: "string", default: "7480" },
+  wait: { type: "string" },
+  channel: { type: "boolean", default: false },
+  json: { type: "boolean", default: false },
+  as: { type: "string" },
+  install: { type: "boolean", default: false },
+  page: { type: "string" },
+  /** Keeps a tab opened just for this command readable. */
+  pause: { type: "boolean", default: false },
+  help: { type: "boolean", short: "h", default: false },
+} as const;
+
+/** An option it does not know is a mistake to point out, not to crash on. */
+function readOptions() {
+  try {
+    return parseArgs({ allowPositionals: true, options });
+  } catch (error) {
+    console.error(`${error instanceof Error ? error.message.split(". ")[0] : error}. See: mesh help`);
+    process.exit(1);
+  }
+}
+
+const { positionals, values } = readOptions();
+const [command, ...args] = values.help ? ["help"] : positionals;
 
 async function main(): Promise<void> {
   switch (command) {

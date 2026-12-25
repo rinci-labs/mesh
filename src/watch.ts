@@ -4,6 +4,7 @@
  *   {"send": {"to": ID, "text": TEXT}}   to an agent; the answer repeats an "n" given with it
  *   {"chat": ID}                          follow an agent's chat; null to stop
  *   {"read": ID}                          a shared session
+ *   {"rename": {"from": NAME, "to": NAME}} what this device calls another one;
  *   {"user": NAME}                        what agents call the user;
  *   {"set": {"to": ID, "model": MODEL}}   or "effort", or "share": true or false;
  *                                         with the "session" that the detail named
@@ -153,13 +154,22 @@ export async function watch(store: Store, invite: string): Promise<never> {
   };
 
   const run = async (input: string) => {
-    const { send, chat, read, set, user } = JSON.parse(input) as {
-      send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string }; user?: string;
+    const { send, chat, read, set, user, rename } = JSON.parse(input) as {
+      send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string }; user?: string; rename?: { from: string; to: string };
     };
     if (chat !== undefined && chat !== open) {
       const before = open;
       open = chat;
       for (const id of [before, open]) if (id) ask(id);
+    }
+    if (rename) {
+      const names = new Map<string, string>();
+      for (const pub of Object.keys(store.config().trusted)) names.set(await noteOf(pub), pub);
+      const pub = names.get(rename.from);
+      const name = cleanName(rename.to, 24);
+      // Two devices with one name could not be told apart.
+      if (pub && !names.has(name)) store.update((config) => void (config.trusted[pub] = name));
+      await show();
     }
     if (user !== undefined) {
       store.update((config) => void (config.user = cleanUser(user)));

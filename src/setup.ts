@@ -12,7 +12,7 @@ interface Program {
   check: string[];
 }
 
-/** `root` is a clone of the repository. */
+/** `root` is where the package is, or a clone of the repository. */
 function programs(root: string): Program[] {
   return [
     {
@@ -25,7 +25,7 @@ function programs(root: string): Program[] {
       name: "Claude Code",
       command: "claude",
       steps: [
-        // From the clone, so that every program runs the same version.
+        // From there, so that every program runs the same version.
         // Fails when it was added before; the update then brings it up to date.
         { args: ["plugin", "marketplace", "add", root], mayFail: true },
         { args: ["plugin", "marketplace", "update", "rinci"] },
@@ -129,7 +129,7 @@ export async function startScript(program: string, args: string[], name?: string
 export async function connectPrograms(log: (line: string) => void): Promise<boolean> {
   // Of the bundle in plugin/, or of this file in src/.
   const root = join(import.meta.dir, "..");
-  if (!existsSync(join(root, "scripts", "setup.ts"))) throw new Error("Run this in your clone of the mesh: bun run setup");
+  if (!existsSync(join(root, "scripts", "setup.ts"))) throw new Error("Run rinci-mesh instead, or bun run setup in a clone of the mesh");
   const ok = await installPlugins(root, log);
   const missing = ompProfiles(homedir()).filter(({ ready }) => !ready);
   if (missing.length > 0) {

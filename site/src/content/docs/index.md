@@ -5,19 +5,18 @@ group: Start
 order: 1
 ---
 
-You need [Bun](https://bun.sh) 1.4 or later and git. To reach other machines through a tunnel, as below, you also need [cloudflared](https://developers.cloudflare.com/tunnel/downloads/). No account.
+You need [Bun](https://bun.sh) 1.4 or later. To reach other machines through a tunnel, as below, you also need [cloudflared](https://developers.cloudflare.com/tunnel/downloads/). No account.
 
 ## 1. Install
 
 ```sh
-git clone https://github.com/rinci-labs/mesh
-cd mesh
-bun run setup
+bun add -g @rinci/mesh
+rinci-mesh
 ```
 
 This puts the `mesh` command on your machine and adds the mesh to omp, Claude Code and Tern, where it finds them. Agents that were already open join after you restart them.
 
-To update later, run `git pull` and `bun run setup` in the same folder.
+To update later, run both commands again.
 
 ## 2. Create a room
 

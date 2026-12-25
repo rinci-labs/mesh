@@ -11,7 +11,7 @@ The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the comman
 
 ## What you see
 
-**On the left,** a card for each agent on all your devices, grouped by repository, with those at work first. It shows what the agent is on, what it does right now, how many of its tasks are done, its branch, its model, and how full its context is. Below the cards are the sessions you shared and the limits of each account your agents use.
+**On the left,** a card for each agent on all your devices, grouped by repository, with those at work first. It shows what the agent is on, what it does right now, how many of its tasks are done, its branch, its model, and how full its context is. Above the cards are your devices: a light for each that is online, and how many agents run there. Click one to group the cards by device. A device with no agent open shows as online while [`mesh keep`](/docs/sessions/) runs on it. Below the cards are the sessions you shared and the limits of each account your agents use.
 
 **On the right,** the chat of the agent you picked, as it goes on.
 
@@ -44,7 +44,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | Let an agent bring in another one | Tell it to, such as “ask for a reviewer”. **Allow** or **Deny** shows above the field, with the whole task |
 | Fold a group | Click its name |
 | Fold the list to a strip of faces | The button next to **…** |
-| Add or approve a device | The **…** menu |
+| Add, approve or rename a device | The **…** menu. A name is yours alone: each device has its own names for the others |
 | Connect omp, Claude Code or another program | **Connect programs** in the **…** menu |
 | Read how something works | **How to…** in the **…** menu |
 | Keep a folder out | The **…** menu |
