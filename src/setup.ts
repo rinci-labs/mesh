@@ -114,6 +114,8 @@ export async function checkPrograms(): Promise<{ name: string; state: SetupState
     programs("").map(async ({ name, command, check }) => {
       const path = findProgram(command);
       if (!path) return { name, state: "missing" as const };
+      // omp lists the plugins of one profile, and a tab does not say which one is used.
+      if (command === "omp" && ompProfiles(homedir()).some(({ ready }) => ready)) return { name, state: "ready" as const };
       const { ok, output } = await run(path, check);
       return { name, state: ok && /\bmesh\b/.test(output) ? ("ready" as const) : ("not installed" as const) };
     }),

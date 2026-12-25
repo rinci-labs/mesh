@@ -303,7 +303,8 @@ async function main(): Promise<void> {
       return console.log(`Created "${label}". Run "mesh invite ${label}" to add another machine.`);
     }
     case "join": {
-      const label = need(args[0], "a label");
+      const typed = args[0] ?? (process.stdin.isTTY ? prompt("Name of the room, as on the other device:", "main")?.trim() : undefined);
+      const label = need(typed, "a label");
       const { rooms, hosted } = store.config();
       const existing = rooms[label];
       if (hosted.includes(label)) throw new Error(`"${label}" has its relay on this machine. Start it with: mesh relay ${label}`);

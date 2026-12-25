@@ -4,16 +4,11 @@
 -- show; this draws it and passes on what the user does.
 local ui = tern.ui
 
--- A Tern that runs as a service has a PATH without the folder Bun installs to.
-local HOME_BUN = (tern.getenv("HOME") or "") .. "/.bun/bin/bun"
-local BUN = {
-	if tern.fs.exists(HOME_BUN) then HOME_BUN else "bun",
-	"--no-env-file",
-	"--config=" .. tern.plugin.dir .. "/bunfig.toml",
-	tern.plugin.dir .. "/mesh.js",
-}
+local BUN = { "bun", "--no-env-file", "--config=" .. tern.plugin.dir .. "/bunfig.toml", tern.plugin.dir .. "/mesh.js" }
 local RETRY_MS = 5000
 local SETTLE_S = 10
+-- A chat comes within a second or two, or its program does not send it.
+local CHAT_S = 6
 local STALE_S = 60
 -- Below this many columns the list and the chat take turns.
 local NARROW = 90
@@ -42,16 +37,22 @@ type Sent = { to: string, n: number, text: string, status: string?, before: numb
 -- `cursor` counts bytes before the caret; `typing` joins letters into one step to undo.
 type Draft = { text: string, cursor: number, past: { { text: string, cursor: number } }, typing: boolean }
 type Topic = { id: string, title: string, text: string, acts: { string } }
+type Program = { label: string, detail: string, command: string }
+-- Asks for a folder, in place of a chat: to start an agent in it, or to keep it out.
+type Page = { act: string, folders: { string }, path: Draft, programs: { Program }? }
 type State = {
 	-- No room on this machine yet.
 	setup: boolean,
 	-- The guide shows in place of a chat, once it is read.
 	guide: boolean, topics: { Topic }?,
+	page: Page?,
 	-- How the list is grouped, and the groups that are folded. Kept with the pane.
 	by: string, folded: { [string]: boolean },
 	mesh: Mesh?, problem: string?, child: Child?,
 	-- The chosen row: an agent or a shared session.
 	open: string?, chat: Chat?, detail: Detail?, away: boolean,
+	-- When it was opened, and how to draw again once its chat should be there.
+	asked: number, redraw: () -> (),
 	-- The user chose it, not the panel.
 	chosen: boolean,
 	-- The open agent as last seen: it stays open when it goes offline.
@@ -190,6 +191,8 @@ local function choose(state: State, id: string?)
 		return
 	end
 	state.open, state.chat, state.detail, state.note, state.last = id, nil, nil, nil, nil
+	state.asked = os.time()
+	tern.timer((CHAT_S + 1) * 1000, state.redraw)
 	state.last = agent_of(state)
 	local agent = agent_of(state)
 	tell(state, { chat = if agent then agent.id else tern.json.null })
@@ -715,7 +718,7 @@ local function agent_row(agent: Agent, group: string?): any
 	local task, doing = agent.task or "", agent.doing or ""
 	local usage, progress = agent.usage, agent.progress
 	local short, tone = shortage(agent)
-	local now = if working then (if doing ~= "" then doing else "Working…") elseif agent.state == "idle" then "Ready for you" else "Online, reads its mesh inbox"
+	local now = if working then (if doing ~= "" then doing else "Working…") elseif agent.state == "idle" then "Ready for you" elseif has_chat(agent.kind) then "Online" else "Online, reads its mesh inbox"
 	local second: { any } = { one_line({ span(now, if working then "accent" else "muted") }, true) }
 	if progress then
 		table.insert(second, ui.node("meter", { style = "ring", value = progress.done / progress.total, tone = "success" }))
@@ -891,7 +894,12 @@ end
 
 local function log(state: State, program: string, working: boolean, account: string?, prefix: string): any
 	local chat = state.chat
-	if not chat then
+	if not chat and not session_of(state) and not agent_of(state) then
+		return nothing("sparkle", "This agent went offline", "Its chat shows again when it is back.")
+	elseif not chat and os.time() - state.asked >= CHAT_S then
+		return nothing("refresh", "This chat did not load",
+			"The session was probably opened before the mesh was updated. Close it and open it again to see its chat. You can write to it either way.")
+	elseif not chat then
 		return ui.node("col", { key = "log", grow = 1 }, { ui.node("skeleton", { rows = 5 }) })
 	elseif chat.private then
 		return nothing("lock", "This chat stays on its device",
@@ -1035,8 +1043,60 @@ local function guide(state: State): any
 	})
 end
 
+local function folder_page(page: Page): any
+	local starts = page.act == "new"
+	local function buttons(row: string): any
+		local found: { any } = {}
+		if starts then
+			for i, program in page.programs or {} do
+				table.insert(found, ui.node("button", {
+					key = "start" .. i .. "-" .. row, size = "sm", actions = { click = "start" },
+					text = if program.detail ~= "" then program.label .. ", " .. program.detail else program.label,
+				}))
+			end
+		else
+			table.insert(found, ui.node("button", { key = "out-" .. row, text = "Keep out", size = "sm", actions = { click = "out" } }))
+		end
+		return ui.node("row", { key = "acts", gap = "xs", wrap = true }, found)
+	end
+	local children: { any }
+	if starts and not page.programs then
+		children = { ui.node("skeleton", { key = "wait", rows = 4 }) }
+	elseif page.programs and #page.programs == 0 then
+		children = { nothing("plug", "No agent program is connected", "Add the mesh to omp or Claude Code on this computer first.", {
+			ui.node("button", { key = "setup", text = "Connect programs", variant = "primary", actions = { click = "setup" } }),
+		}) }
+	else
+		children = {}
+		for i, folder in page.folders do
+			table.insert(children, ui.node("row", { key = "folder" .. i, justify = "between", align = "center", gap = "sm", wrap = true }, {
+				ui.text({ span(folder) }), buttons(tostring(i)),
+			}))
+		end
+		table.insert(children, ui.node("col", { key = "other", gap = "sm" }, {
+			ui.text({ span("Another folder", "muted") }),
+			ui.node("input", {
+				key = "path", icon = "folder", text = page.path.text, cursor = units(string.sub(page.path.text, 1, page.path.cursor)), placeholder = "~/code/app",
+			}),
+			buttons("path"),
+		}))
+	end
+	return ui.node("col", { key = "chat", grow = 1, gap = "md" }, {
+		ui.node("row", { key = "head", justify = "between", align = "center" }, {
+			ui.lines({
+				ui.text({ span(if starts then "New agent" else "Keep a folder out", "title") }),
+				ui.text({ span(if starts then "It opens in a new tab of this computer" else "Agents started in it do not join the mesh", "muted") }),
+			}),
+			ui.node("button", { key = "close", icon = "x", title = "Close", variant = "quiet", actions = { click = "unguide" } }),
+		}),
+		ui.node("scroll", { key = "log", grow = 1, basis = 0, gap = "md" }, children),
+	})
+end
+
 local function pane(state: State, mesh: Mesh, narrow: boolean): any
-	if state.guide then
+	if state.page then
+		return folder_page(state.page)
+	elseif state.guide then
 		return guide(state)
 	end
 	local session = session_of(state)
@@ -1080,15 +1140,100 @@ end
 
 local function focus(state: State, cx: any)
 	local agent = agent_of(state)
-	if agent and not state.guide then
+	if agent and not state.guide and not state.page then
 		cx:frame({ { "focus", (if cx.cols < NARROW then "main.chat" else "main.split.chat") .. ".composer.draft-" .. key_of(agent.id) } })
 	end
 end
 
--- Done by the plugin's half in the window (window.luau): it opens tabs and asks.
-local WINDOW_ACTS = {
-	new = true, invite = true, trust = true, create = true, join = true, exclude = true, chatson = true, chatsoff = true, doctor = true, setup = true,
+-- What needs a person at a terminal, or shows a secret, runs in a tab of its own.
+local TAB_ACTS: { [string]: { string } } = {
+	invite = { "invite" }, trust = { "trust" }, create = { "relay", "home", "--tunnel" }, join = { "join" },
+	chatson = { "chats", "on" }, chatsoff = { "chats", "off" }, doctor = { "doctor" }, setup = { "setup" },
 }
+
+-- Opens a tab on this computer. The window's half of a plugin could too, but it
+-- does not run on every phone, nor in a browser.
+local function new_tab(cx: any, act: string, command: { string }, folder: string)
+	local argv = { "tern", "new", "tab", "--cwd", folder, "--" }
+	table.move(command, 1, #command, #argv + 1, argv)
+	-- The pane says which window: that of the panel.
+	local ok = pcall(function()
+		tern.process.run(argv, { timeout_ms = 10000, env = { TERN_PANE = tostring(cx.pane) } }, function(result)
+			if result.status == 0 then
+				cx:toast("success", "Opened in a new tab")
+			else
+				cx:toast("error", "Mesh", (string.gsub(result.stderr, "%s+$", "")))
+			end
+		end)
+	end)
+	if not ok then
+		-- No `tern` command here, as on a Mac: window.luau does it.
+		cx:open("rinci-mesh:" .. act)
+	end
+end
+
+local HOME = tern.getenv("HOME") or tern.getenv("USERPROFILE") or tern.plugin.dir
+
+local function open_page(state: State, cx: any, act: string)
+	local folders, seen = {}, {}
+	for _, info in tern.pane.list() do
+		local folder = info.cwd
+		if folder and folder ~= "" and not seen[folder] then
+			seen[folder] = true
+			table.insert(folders, folder)
+		end
+	end
+	table.sort(folders)
+	local page: Page = { act = act, folders = folders, path = { text = "", cursor = 0, past = {}, typing = false } }
+	state.page, state.guide, state.away = page, false, false
+	if act == "new" then
+		local argv = table.clone(BUN)
+		table.insert(argv, "agents")
+		tern.process.run(argv, { timeout_ms = 10000 }, function(result)
+			local good, programs = pcall(tern.json.decode, result.stdout)
+			page.programs = if good then programs else {}
+			cx:render()
+		end)
+	end
+end
+
+-- A button of the page: "start2-3" is the second program in the third folder.
+local function use_folder(state: State, page: Page, cx: any, id: string)
+	local row = string.match(id, "%-(%w+)$")
+	local folder = if row == "path" then string.match(page.path.text, "^%s*(.-)%s*$") else page.folders[tonumber(row) or 0]
+	if not folder or folder == "" then
+		cx:toast("info", "Mesh", "Write the path of a folder first")
+		return
+	end
+	local rest = string.match(folder, "^~(.*)$")
+	if rest and (rest == "" or string.match(rest, "^[/\\]")) then
+		folder = HOME .. rest
+	end
+	if not (string.match(folder, "^/") or string.match(folder, "^%a:[/\\]") or string.match(folder, "^\\\\")) or not tern.fs.exists(folder) then
+		cx:toast("error", "Mesh", "No such folder on this computer: " .. folder)
+		return
+	end
+	if page.act == "new" then
+		local program = if page.programs then page.programs[tonumber(string.match(id, "start(%d+)%-")) or 0] else nil
+		if not program then
+			return
+		end
+		-- On Windows a program can be a script, which only a shell starts.
+		local command = if tern.runtime.os == "windows" then { "cmd", "/c" } else {}
+		for word in string.gmatch(program.command, "%S+") do
+			table.insert(command, word)
+		end
+		new_tab(cx, "new", command, folder)
+	else
+		local argv = table.clone(BUN)
+		table.move({ "exclude", "--", folder }, 1, 3, #argv + 1, argv)
+		tern.process.run(argv, { timeout_ms = 10000 }, function(result)
+			local ok = result.status == 0
+			cx:toast(if ok then "success" else "error", "Mesh", (string.gsub(if ok then result.stdout else result.stderr, "%s+$", "")))
+		end)
+	end
+	state.page, state.away = nil, true
+end
 
 tern.block.define("panel", {
 	font = "sans",
@@ -1096,7 +1241,12 @@ tern.block.define("panel", {
 	init = function(cx, _args, saved): State
 		local state: State = {
 			setup = false, guide = false, by = if saved and saved.by then saved.by else "repo", folded = if saved and saved.folded then saved.folded else {},
-			 sent = {}, count = 0, drafts = {}, away = true, chosen = false, opened = os.time() }
+			 sent = {}, count = 0, drafts = {}, away = true, chosen = false, opened = os.time(), asked = os.time(),
+			redraw = function()
+				if running(cx.pane) then
+					cx:render()
+				end
+			end }
 		connect(state, cx)
 		-- "2 min" grows also when nothing else changes.
 		local function tick()
@@ -1116,6 +1266,13 @@ tern.block.define("panel", {
 		return if working > 0 then "Agents · " .. working .. " working" else "Agents"
 	end,
 	key = function(state: State, key, cx: any): boolean
+		if state.page then
+			if key.name == "escape" then
+				state.page, state.away = nil, true
+				return true
+			end
+			return key.name ~= "enter" and edit(state.page.path, key)
+		end
 		local agent = agent_of(state)
 		local draft = if agent then draft_of(state, agent.id) else nil
 		if key.name == "up" or key.name == "down" then
@@ -1143,10 +1300,14 @@ tern.block.define("panel", {
 	event = function(state: State, ev: any, cx: any)
 		local agent = agent_of(state)
 		if ev.ev == "edit" or ev.ev == "undo" then
-			if not agent or string.match(ev.id, "%.draft%-([^%.]+)$") ~= key_of(agent.id) then
+			local draft: Draft
+			if state.page and string.match(ev.id, "%.path$") then
+				draft = state.page.path
+			elseif agent and string.match(ev.id, "%.draft%-([^%.]+)$") == key_of(agent.id) then
+				draft = draft_of(state, agent.id)
+			else
 				return -- Meant for the one that was open before.
 			end
-			local draft = draft_of(state, agent.id)
 			if ev.ev == "undo" then
 				undo(draft)
 			elseif ev.len == units(draft.text) then -- Else keys came in between.
@@ -1161,7 +1322,7 @@ tern.block.define("panel", {
 			end
 			return
 		elseif ev.act == "guide" then
-			state.guide, state.away = true, false
+			state.guide, state.away, state.page = true, false, nil
 			if not state.topics then
 				local argv = table.clone(BUN)
 				table.insert(argv, "guide")
@@ -1176,21 +1337,32 @@ tern.block.define("panel", {
 			end
 			return
 		elseif ev.act == "unguide" then
-			state.guide, state.away = false, true
+			state.guide, state.away, state.page = false, true, nil
 		elseif ev.act == "docs" then
 			cx:open("https://mesh.rin.ci/docs/")
 			return
 		elseif ev.act and string.match(ev.act, "^by%-%l+$") then
 			state.by = string.sub(ev.act, 4)
-		elseif ev.act and WINDOW_ACTS[ev.act] then
-			cx:open("rinci-mesh:" .. ev.act)
+		elseif ev.act == "new" or ev.act == "exclude" then
+			open_page(state, cx, ev.act)
+			return
+		elseif ev.act == "start" or ev.act == "out" then
+			if state.page then
+				use_folder(state, state.page, cx, ev.id)
+			end
+			return
+		elseif ev.act and TAB_ACTS[ev.act] then
+			local argv = table.clone(BUN)
+			table.move(TAB_ACTS[ev.act], 1, #TAB_ACTS[ev.act], #argv + 1, argv)
+			table.insert(argv, "--pause")
+			new_tab(cx, ev.act, argv, HOME)
 			return
 		elseif ev.ev == "select" or ev.ev == "activate" then
 			-- Other nodes send these too, such as the tasks when they open.
 			local id = id_of(ev.item)
 			if state.mesh and table.find(row_ids(state, state.mesh, true), id) then
 				choose(state, id)
-				state.away, state.chosen, state.guide = false, true, false
+				state.away, state.chosen, state.guide, state.page = false, true, false, nil
 			end
 		elseif ev.act == "send" then
 			send(state)
@@ -1218,7 +1390,9 @@ tern.block.define("panel", {
 	end,
 	view = function(state: State, cx: any)
 		local mesh = state.mesh
-		if state.guide and not mesh then
+		if state.page and not mesh then
+			return { main = ui.col({ folder_page(state.page) }) }
+		elseif state.guide and not mesh then
 			return { main = ui.col({ guide(state) }) }
 		elseif state.setup then
 			return { main = ui.col({ nothing("sparkle", "Set up the mesh",

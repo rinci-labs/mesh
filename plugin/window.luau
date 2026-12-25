@@ -221,8 +221,8 @@ for id, action in ACTIONS do
 	tern.command({ id = id, title = action.title, description = action.description, icon = action.icon, run = action.run })
 end
 
--- The buttons of the panel, whose own half cannot open tabs or ask. Any link in a
--- terminal could name one too, so each of them asks before it does anything.
+-- The buttons of the panel where there is no `tern` command to open a tab with.
+-- Any link in a terminal could name one too, so each asks before it does anything.
 tern.route.link(function(link, cx)
 	local action = ACTIONS[string.match(link.url, "^rinci%-mesh:(%l+)$") or ""]
 	if not action then
