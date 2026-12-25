@@ -1,7 +1,7 @@
 {
   "name": "mesh",
   "displayName": "Rinci Mesh",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Message other AI agents, on this and other machines, from the running session.",
   "author": { "name": "Rinci", "url": "https://rin.ci" },
   "repository": "https://github.com/rinci-labs/mesh",

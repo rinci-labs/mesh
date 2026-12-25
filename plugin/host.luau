@@ -1676,18 +1676,28 @@ end
 
 -- What the agent asks for, in full: the user allows exactly this.
 local function spawn_box(agent: Agent, spawn: Spawn, starting: boolean): any
-	return ui.node("col", { key = "spawn", gap = "sm" }, {
-		ui.node("row", { key = "top", align = "center", justify = "between", gap = "sm", wrap = true }, {
-			ui.lines({
-				ui.text({ span("Start another agent: " .. spawn.name .. "?", "strong") }),
-				ui.text({ span(speaker(agent, agent.kind or "") .. " asks. It works in " .. spawn.folder .. (if spawn.model ~= "" then " with " .. (string.match(spawn.model, "([^/]+)$") or spawn.model) else "") .. " and uses your account.", "muted") }),
-			}),
-			ui.node("row", { key = "acts", gap = "xs" }, {
-				ui.node("button", { key = "deny", text = "Deny", size = "sm", variant = "quiet", actions = { click = "deny" } }),
-				ui.node("button", { key = "allow", text = "Allow", size = "sm", variant = "primary", busy = starting, actions = { click = "allow" } }),
+	local function fact(key: string, icon: string, text: string): any
+		return ui.node("row", { key = key, align = "center", gap = "xs" }, { ui.node("icon", { name = icon, tone = "muted" }), ui.text({ span(text, "muted") }) })
+	end
+	return ui.node("col", { key = "spawn", gap = "md" }, {
+		ui.node("row", { key = "top", align = "center", gap = "md" }, {
+			framed(agent.kind, agent.look, { key = "face", size = "md" }),
+			ui.node("col", { key = "about", grow = 1, shrink = 1, gap = "none" }, {
+				one_line({ span("Start " .. spawn.name .. "?", "strong") }, true),
+				one_line({ span(speaker(agent, agent.kind or "") .. " wants help with this task", "muted") }, true),
 			}),
 		}),
 		ui.node("scroll", { key = "task", max = { h = "9lines" } }, { ui.text({ span(spawn.task) }) }),
+		ui.node("row", { key = "end", align = "center", justify = "between", gap = "md", wrap = true }, {
+			ui.node("row", { key = "facts", align = "center", gap = "md", wrap = true }, {
+				fact("folder", "folder", spawn.folder),
+				if spawn.model ~= "" then fact("model", "sparkle", string.match(spawn.model, "([^/]+)$") or spawn.model) else nil,
+			}),
+			ui.node("row", { key = "acts", gap = "sm" }, {
+				ui.node("button", { key = "deny", text = "Deny", actions = { click = "deny" } }),
+				ui.node("button", { key = "allow", text = "Allow", variant = "primary", busy = starting, actions = { click = "allow" } }),
+			}),
+		}),
 	})
 end
 

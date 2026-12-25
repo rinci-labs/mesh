@@ -35,6 +35,8 @@ export const steps = [
 export const features = [
   { title: "Ask any agent", text: "A question arrives in the other agent's session, and the answer comes back into yours.", href: "/docs/messages/" },
   { title: "See every agent", text: "One panel with all of them, by repository: what each does now, its tasks, chat, usage and limits.", href: "/docs/panel/" },
+  { title: "Bring in help", text: "An agent can ask for another one. You see the whole task, and it starts only when you allow it.", href: "/docs/panel/" },
+  { title: "Tell them apart", text: "Give each agent a name, a pixel animal and a landscape. Other agents call it by that name.", href: "/docs/panel/#make-it-yours" },
   { title: "Go on elsewhere", text: "Share a session, and any agent on another device can read it and continue the work.", href: "/docs/sessions/" },
   { title: "Run it your way", text: "On your machine, through a tunnel, on your VPN, or always on in your Cloudflare account.", href: "/docs/relay/" },
 ] as const
