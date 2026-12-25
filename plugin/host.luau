@@ -1434,6 +1434,13 @@ local function side(state: State, mesh: Mesh): any
 	if state.slim then
 		table.insert(top, rail(state, mesh))
 	end
+	-- A window that attaches later, such as a phone, asks for the pictures it lacks, but Tern
+	-- looks for those in image nodes only, not in avatars. These name them and are not shown.
+	local pictures: { any } = {}
+	for _, animal in animals.order do
+		table.insert(pictures, ui.node("image", { key = "picture-" .. animal, blob = PICTURES[animal], alt = "", w = 1, h = 1 }))
+	end
+	table.insert(top, ui.node("row", { key = "pictures" }, pictures))
 	return ui.node("col", { key = "side", grow = 1, gap = "md" }, top)
 end
 

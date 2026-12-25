@@ -36,6 +36,11 @@
 	margin-left: 8px !important;
 }
 
+/* Only there to name the pictures: see side() in host.luau. */
+[data-surface^='plugin.mesh.'] [data-id$='.side.pictures'] {
+	display: none !important;
+}
+
 /* Scrolling works without a bar, which only takes the eye. */
 [data-surface^='plugin.mesh.'] .sf-scroll-bar {
 	display: none;
