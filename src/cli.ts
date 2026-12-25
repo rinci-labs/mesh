@@ -5,6 +5,8 @@ import { parseArgs } from "node:util";
 import { hasAgent, MeshClient, type Peer } from "./client";
 import { cleanName, cleanText } from "./guard";
 import { GUIDE, guideText } from "./guide";
+import { attach } from "./attach";
+import { PEER_PATTERN } from "./protocol";
 import { installKeeper, keep } from "./keeper";
 import { signedIn } from "./places";
 import { setUpServer } from "./server";
@@ -436,6 +438,11 @@ async function main(): Promise<void> {
       if (page !== undefined && !Number.isInteger(page)) throw new Error("--page takes a number");
       return console.log(args[0] ? await shelf.show(args[0], page) : await shelf.list());
     }
+    case "attach":
+      // Opened by the panel, for a message to that agent.
+      requirePerson("Adding an image");
+      if (!PEER_PATTERN.test(args[0] ?? "")) throw new Error("The panel opens this, for an agent it has open");
+      return attach(store, args[0]!);
     case "server":
       requirePerson("Setting up a server");
       if (!store.currentLabel()) throw new Error("Join a room first. On a device that is in one: mesh invite. Then here: mesh join home");

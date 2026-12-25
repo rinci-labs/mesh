@@ -286,7 +286,7 @@ export class ActivityFeed {
     const learned = others ? await this.learn() : source;
     if (learned?.file !== source?.file) return; // Another session by now: the next round.
     const last = source ? this.last : null;
-    const writing = this.writing(last?.turns.findLast(({ role }) => role === "agent"));
+    const writing = this.writing(last?.turns.findLast(({ role, to }) => role === "agent" && !to));
     const turns = `${source?.file} ${last?.stamp}`;
     for (const [id, watcher] of open) {
       if (!this.mayRead(watcher.device, source)) {

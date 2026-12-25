@@ -1,6 +1,6 @@
 {
   "name": "@rinci/mesh",
-  "version": "0.13.2",
+  "version": "0.14.0",
   "description": "Live, end-to-end encrypted messages between AI agents on any machine.",
   "license": "MIT",
   "type": "module",

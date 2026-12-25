@@ -32,6 +32,7 @@ Joining takes the invite, a 256-bit secret. It is proved to the relay, never sen
 ## What it does not protect against
 
 - **An approved device can still be wrong, or persuasive.** Marking a message helps the model, but it is no guarantee. Do not let an agent that receives messages run with every approval turned off on a machine that matters.
+- **A message from the panel counts as yours.** Agents act on it as on your own request. Only approved devices can send one, but any program that runs as you on such a device could write one, too.
 - **A device that may start agents is trusted with a lot.** It can have a repository of its choice cloned and an agent opened in it, with your accounts, and then write to that agent. Turn on `mesh starts` only where every approved device is yours.
 - **The credential check knows common formats only.** A secret in plain words gets through.
 - **Keys are files on your machine,** in `~/.rinci-mesh`. Any program or agent that runs as you can read them.

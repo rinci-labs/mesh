@@ -6,7 +6,8 @@
  *   {"read": ID}                          a shared session
  *   {"paste": ID}                          keeps the image on the clipboard, for a message to that agent that
  *                                          names it, as in [image:NAME];
- *   {"attach": {"to": ID, "files": [PATH]}}  the same for files; without "files" the user picks them;
+ *   {"attach": {"to": ID, "files": [PATH]}}  the same for files; without "files" the user picks them,
+ *                                          with "page" in a tab that runs `mesh attach ID`;
  *   {"places": DEVICE}                     where agents can start on another device;
  *   {"begin": {"device": DEVICE, "program": ID, "repos": [{"folder": FOLDER}, {"clone": REPOSITORY}]}};
  *   {"rename": {"from": NAME, "to": NAME}} what this device calls another one;
@@ -20,12 +21,14 @@ import { cleanDetail, type Change } from "./detail";
 import { cleanName, cleanText, cleanUser } from "./guard";
 import { fingerprint, openInvite, type Store } from "./store";
 import { clipboardImage, fileImage, Images, imagesIn, IMAGES_MAX, pickFiles } from "./images";
+import { takeAttached } from "./attach";
 import { cleanPlaces, StartHost, type Wish } from "./places";
 import { cleanLook, lookOf, type Look } from "./look";
 import { cleanTurns, Shelf, type Turn } from "./share";
 import { cleanUsage, type Usage } from "./usage";
 
 const EVERY_MS = 1_000;
+const ATTACH_MS = 15 * 60_000;
 
 function cleanProgress(value: unknown): { done: number; total: number } | null {
   const { done, total } = (value ?? {}) as { done?: unknown; total?: unknown };
@@ -165,6 +168,8 @@ export async function watch(store: Store, invite: string): Promise<never> {
     last = text;
   };
 
+  /** The agent whose message gets what `mesh attach` takes in. */
+  const awaited = { to: "", until: 0 };
   /** Keeps an image for a message to that agent, and tells the panel its name. */
   const take = async (to: string, from: () => Promise<Uint8Array | null>) => {
     try {
@@ -179,7 +184,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
   const run = async (input: string) => {
     const { send, chat, read, set, user, rename, places, begin, paste, attach } = JSON.parse(input) as {
       send?: { to: string; text: string; n?: number }; chat?: string | null; read?: string; set?: Change & { to: string }; user?: string; rename?: { from: string; to: string };
-      places?: string; begin?: Wish & { device: string }; paste?: string; attach?: { to: string; files?: string[] };
+      places?: string; begin?: Wish & { device: string }; paste?: string; attach?: { to: string; files?: string[]; page?: boolean };
     };
     if (chat !== undefined && chat !== open) {
       const before = open;
@@ -221,7 +226,13 @@ export async function watch(store: Store, invite: string): Promise<never> {
     }
     if (attach) {
       // Without files, the user picks them.
-      const files = attach.files ?? await pickFiles().catch((error: Error) => (print({ pasted: { to: attach.to, error: error.message } }), []));
+      const files = attach.files ?? (attach.page ? null : await pickFiles());
+      if (!files) {
+        // No window for files here, or the user is at a phone: a page in a tab takes them.
+        takeAttached(store.dir, attach.to); // Left from one that nobody waited for.
+        Object.assign(awaited, { to: attach.to, until: Date.now() + ATTACH_MS });
+        return print({ pasted: { to: attach.to, page: true } });
+      }
       for (const file of files.slice(0, IMAGES_MAX)) await take(attach.to, () => fileImage(file));
     }
     if (send) {
@@ -268,14 +279,20 @@ export async function watch(store: Store, invite: string): Promise<never> {
     client.stop();
     process.exit(0);
   })();
-  for (;; await Bun.sleep(EVERY_MS)) await show();
+  for (;; await Bun.sleep(EVERY_MS)) {
+    if (Date.now() < awaited.until) {
+      const { to } = awaited;
+      for (const name of takeAttached(store.dir, to)) await take(to, async () => new Uint8Array(await Bun.file(images.path(name) ?? "").arrayBuffer()));
+    }
+    await show();
+  }
 }
 
 /** The answer being written goes on in the turn it will be part of, so nothing moves when it is done. */
 function withAnswer(turns: Turn[], answer: Turn | undefined): Turn[] {
   if (!answer?.text) return turns;
   const last = turns.at(-1);
-  if (last?.role !== "agent") return [...turns, answer];
+  if (last?.role !== "agent" || last.to) return [...turns, answer];
   return [...turns.slice(0, -1), { ...last, text: [last.text, answer.text].filter(Boolean).join("\n\n"), live: true }];
 }
 

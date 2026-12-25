@@ -24,6 +24,10 @@ export interface Turn {
   user?: string;
   /** Its peer id, which names its device. The sender cannot make it up; the device this turn comes from could. */
   peer?: string;
+  /** The agent wrote this to another one: the name it used. */
+  to?: string;
+  /** That did not go out. */
+  failed?: boolean;
   /** What the agent did: a tool and what it was used on, without its output. */
   actions?: string[];
   /** It is being written right now. */
@@ -84,6 +88,30 @@ export function action(name: unknown, input: unknown): string {
   return oneLine(`${String(name ?? "tool")}${subject ? `: ${redact(cleanText(String(subject)))}` : ""}`, 200);
 }
 
+/** What an agent said and did in one step, with what it wrote to other agents as turns of their own. */
+function agentTurns(text: string, calls: { id: unknown; name: unknown; input: unknown }[], sent: Map<unknown, Turn>): Turn[] {
+  const actions: string[] = [];
+  const messages: Turn[] = [];
+  for (const { id, name, input } of calls) {
+    const { to, text: said } = (isObject(input) ? input : {}) as { to?: unknown; text?: unknown };
+    if (!/(?:^|_)mesh_send$/.test(String(name)) || typeof to !== "string" || typeof said !== "string") actions.push(action(name, input));
+    else {
+      const turn: Turn = { role: "agent", to: cleanName(to, 80), text: said };
+      sent.set(id, turn);
+      messages.push(turn);
+    }
+  }
+  return [{ role: "agent", text, actions }, ...messages];
+}
+
+/** An answer the agent waited for comes with the result of sending. */
+function answered(turn: Turn, result: string, failed: boolean): Turn[] {
+  if (failed) turn.failed = true;
+  const at = result.indexOf("<mesh_message ");
+  const message = at < 0 ? null : meshMessage(result.slice(at));
+  return message?.from === undefined ? [] : [{ role: "other", ...message }];
+}
+
 /** The entries of the branch the session is on, oldest first. */
 function branch(entries: Json[], id: string, parents: string[], leaf: unknown): Json[] {
   const byId = new Map(entries.map((entry) => [entry[id], entry]));
@@ -122,6 +150,7 @@ function readOmp(entries: Json[]): Read {
     if ((entry.type === "title_change" || entry.type === "title") && entry.title) title = String(entry.title);
   }
   let turns: Turn[] = [];
+  const sent = new Map<unknown, Turn>();
   for (const entry of branch(entries, "id", ["parentId"], leaf)) {
     if (entry.type === "reset_boundary") turns = [];
     if (entry.type === "compaction") turns.push({ role: "summary", text: String(entry.summary ?? "") });
@@ -134,9 +163,11 @@ function readOmp(entries: Json[]): Read {
     const message = entry.type === "message" && isObject(entry.message) ? entry.message : {};
     if (message.role === "user") turns.push({ role: "user", text: textOf(message.content) });
     if (message.role === "assistant") {
-      const actions = blocks(message.content).filter(({ type }) => type === "toolCall").map((call) => action(call.name, call.arguments));
-      turns.push({ role: "agent", text: textOf(message.content), actions });
+      const calls = blocks(message.content).filter(({ type }) => type === "toolCall").map((call) => ({ id: call.id, name: call.name, input: call.arguments }));
+      turns.push(...agentTurns(textOf(message.content), calls, sent));
     }
+    const asked = message.role === "toolResult" ? sent.get(message.toolCallId) : undefined;
+    if (asked) turns.push(...answered(asked, textOf(message.content), message.isError === true));
   }
   const more = Array.isArray(header.additionalDirectories) ? header.additionalDirectories : [];
   const moves = entries.filter(({ customType }) => customType === FOLDER_ENTRY).map(({ data }) => (isObject(data) ? data.cwd : undefined));
@@ -152,12 +183,17 @@ function readClaude(entries: Json[]): Read {
     title = String(entry.customTitle ?? entry.aiTitle ?? title);
   }
   const turns: Turn[] = [];
+  const sent = new Map<unknown, Turn>();
   for (const entry of branch(entries, "uuid", ["parentUuid", "logicalParentUuid"], entries.findLast(isTurn)?.uuid)) {
     if (!isTurn(entry) || entry.isMeta === true || !isObject(entry.message)) continue;
     const text = textOf(entry.message.content);
+    for (const result of blocks(entry.message.content)) {
+      const asked = result.type === "tool_result" ? sent.get(result.tool_use_id) : undefined;
+      if (asked) turns.push(...answered(asked, textOf(result.content), result.is_error === true));
+    }
     if (entry.type === "assistant") {
-      const actions = blocks(entry.message.content).filter(({ type }) => type === "tool_use").map((call) => action(call.name, call.input));
-      turns.push({ role: "agent", text, actions });
+      const calls = blocks(entry.message.content).filter(({ type }) => type === "tool_use").map(({ id, name, input }) => ({ id, name, input }));
+      turns.push(...agentTurns(text, calls, sent));
     } else if (entry.isCompactSummary === true) {
       turns.push({ role: "summary", text });
     } else if (/^<channel\b/.test(text)) {
@@ -174,14 +210,14 @@ function readClaude(entries: Json[]): Read {
 /** Clean text, without credentials, and one turn for all the steps an agent took in a row. */
 function tidy(raw: Turn[]): Turn[] {
   const turns: Turn[] = [];
-  for (const { role, text, from, peer, actions = [] } of raw) {
+  for (const { role, text, from, user, peer, to, failed, actions = [] } of raw) {
     const clean = redact(cleanText(text));
     const last = turns.at(-1);
-    if (role === "agent" && last?.role === "agent") {
+    if (role === "agent" && last?.role === "agent" && !to && !last.to) {
       last.text = [last.text, clean].filter(Boolean).join("\n\n");
       last.actions!.push(...actions);
     } else if (clean || actions.length > 0) {
-      turns.push({ role, text: clean, ...(from ? { from } : {}), ...(peer ? { peer } : {}), ...(role === "agent" ? { actions: [...actions] } : {}) });
+      turns.push({ role, text: clean, ...(from ? { from } : {}), ...(user ? { user } : {}), ...(peer ? { peer } : {}), ...(to ? { to } : {}), ...(failed ? { failed } : {}), ...(role === "agent" ? { actions: [...actions] } : {}) });
     }
   }
   for (const turn of turns) {
@@ -326,6 +362,8 @@ export function cleanTurns(value: unknown): Turn[] {
     role: turn.role === "user" || turn.role === "other" || turn.role === "summary" ? turn.role : "agent",
     text: cleanText(String(turn.text ?? "")),
     ...(turn.live === true ? { live: true } : {}),
+    ...(typeof turn.to === "string" ? { to: cleanName(turn.to, 80) } : {}),
+    ...(turn.failed === true ? { failed: true } : {}),
     ...(typeof turn.from === "string" ? { from: cleanName(turn.from) } : {}),
     ...(typeof turn.user === "string" && cleanUser(turn.user) ? { user: cleanUser(turn.user) } : {}),
     ...(typeof turn.peer === "string" && PEER_PATTERN.test(turn.peer) ? { peer: turn.peer } : {}),
@@ -585,8 +623,8 @@ export class Shelf {
     if (!transcript) throw new Error("That session cannot be read");
     const { title, program, folder, turns, dropped } = transcript;
     const names = { user: "User", agent: "Agent", other: "Another agent", summary: "Summary of what came before" };
-    const text = turns.map(({ role, text, actions = [] }) =>
-      [`## ${names[role]}`, text, ...actions.map((entry) => `- did ${entry}`)].filter(Boolean).join("\n")).join("\n\n");
+    const text = turns.map(({ role, text, to, actions = [] }) =>
+      [`## ${names[role]}${to ? `, to ${to}` : ""}`, text, ...actions.map((entry) => `- did ${entry}`)].filter(Boolean).join("\n")).join("\n\n");
     const pages = Math.max(1, Math.ceil(text.length / PAGE));
     const page = Math.min(pages, Math.max(1, Math.trunc(wanted ?? pages)));
     const opening = turns.find(({ role }) => role === "user" || role === "other")?.text ?? "";

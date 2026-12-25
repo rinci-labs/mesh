@@ -76,14 +76,14 @@ $pick.Multiselect = $true
 $top = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
 if ($pick.ShowDialog($top) -eq 'OK') { $pick.FileNames }`;
 
-/** Opens the system's window for files. Empty when the user closed it. */
-export async function pickFiles(): Promise<string[]> {
+/** Opens the system's window for files. Empty when the user closed it, null when there is none here. */
+export async function pickFiles(): Promise<string[] | null> {
   const command = process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-STA", "-Command", WINDOWS_PICKER]
     : process.platform === "darwin" ? ["osascript", "-e", 'set picked to choose file of type {"public.image"} with multiple selections allowed',
       "-e", 'set out to ""', "-e", "repeat with one in picked", "-e", "set out to out & POSIX path of one & linefeed", "-e", "end repeat", "-e", "return out"]
       : (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) && Bun.which("zenity") ? ["zenity", "--file-selection", "--multiple", "--separator=\n"]
         : null;
-  if (!command) throw new Error("This panel runs on a device without a window to pick files in. Paste the path of an image there, or send it from a panel on your computer.");
+  if (!command) return null;
   const child = Bun.spawn(command, { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
   return (await child.stdout.text()).split(/\r?\n/).filter((line) => line.trim());
 }

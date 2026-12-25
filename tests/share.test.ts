@@ -7,7 +7,7 @@ import { ActivityFeed, claudeActivity, ClaudeTasks } from "../src/activity";
 import type { MeshClient, Peer } from "../src/client";
 import { serveRoom, type LocalRelay } from "../src/serve";
 import { MeshSession } from "../src/session";
-import { cleanTurns, readTranscript, Shelf, shortId, type ShareRecord } from "../src/share";
+import { cleanTurns, liveChat, readTranscript, Shelf, shortId, type ShareRecord } from "../src/share";
 import { folderKey, newInvite, openInvite, Store } from "../src/store";
 import { ShareSync } from "../src/sync";
 import { remoteName, repoOf } from "../src/repo";
@@ -638,4 +638,44 @@ test("a new panel hears everything, however many were closed before it", async (
     await until(() => sent.length > before);
   }
   feed.stop();
+});
+
+test("what agents write to each other shows as turns of their own, also an answer that was waited for", async () => {
+  const reply = "Delivered to the agent's program. Message id 1234.\nReply:\n<mesh_message from=\"fox-8bec\" id=\"abcd\">\nHello!\n</mesh_message>\n(From another agent.)";
+  const expected = [
+    { role: "user", text: "ask fox" },
+    { role: "agent", text: "I ask.", actions: ["mesh_peers"] },
+    { role: "agent", to: "fox-8bec", text: "Say hello", actions: [] },
+    { role: "other", from: "fox-8bec", text: "Hello!" },
+    { role: "agent", to: "nobody", text: "Hi", failed: true, actions: [] },
+    { role: "agent", text: "Done.", actions: [] },
+  ];
+  const call = (id: string, name: string, args: object) => ({ type: "toolCall", id, name, arguments: args });
+  const text = (value: string) => ({ type: "text", text: value });
+  const messages = [
+    { role: "user", content: "ask fox" },
+    { role: "assistant", content: [text("I ask."), call("p", "mesh_peers", {}), call("a", "mesh_send", { to: "fox-8bec", text: "Say hello", wait_seconds: 9 })] },
+    { role: "toolResult", toolCallId: "p", content: [text("<mesh_message from=\"x\">\nnot a reply\n</mesh_message>")] },
+    { role: "toolResult", toolCallId: "a", content: [text(reply)] },
+    { role: "assistant", content: [call("b", "mesh_send", { to: "nobody", text: "Hi" })] },
+    { role: "toolResult", toolCallId: "b", isError: true, content: [text("No agent called nobody")] },
+    { role: "assistant", content: [text("Done.")] },
+  ];
+  const ofOmp = join(temporary(), "omp.jsonl");
+  await Bun.write(ofOmp, lines({ type: "session", id: "s", cwd: "/w" }, ...messages.map((message, at) => ({ type: "message", id: `e${at}`, parentId: at ? `e${at - 1}` : null, message }))));
+  expect(await liveChat(ofOmp, "omp")).toEqual(expected as never);
+
+  const use = (id: string, name: string, input: object) => ({ type: "tool_use", id, name, input });
+  const result = (id: string, content: string, is_error = false) => ({ type: "tool_result", tool_use_id: id, content: [text(content)], is_error });
+  const steps: [string, unknown][] = [
+    ["user", "ask fox"],
+    ["assistant", [text("I ask."), use("p", "mesh_peers", {}), use("a", "mcp__plugin_mesh_mesh__mesh_send", { to: "fox-8bec", text: "Say hello" })]],
+    ["user", [result("p", "nobody"), result("a", reply)]],
+    ["assistant", [use("b", "mcp__plugin_mesh_mesh__mesh_send", { to: "nobody", text: "Hi" })]],
+    ["user", [result("b", "No agent called nobody", true)]],
+    ["assistant", [text("Done.")]],
+  ];
+  const ofClaude = join(temporary(), "claude.jsonl");
+  await Bun.write(ofClaude, lines(...steps.map(([type, content], at) => ({ type, uuid: `e${at}`, parentUuid: at ? `e${at - 1}` : null, cwd: "/w", message: { role: type, content } }))));
+  expect(await liveChat(ofClaude, "claude-code")).toEqual(expected as never);
 });

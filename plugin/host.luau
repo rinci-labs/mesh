@@ -41,7 +41,7 @@ type Detail = {
 	model: string?, efforts: { string }, effort: string?, sharedWith: { string }?,
 }
 -- `device` is where a message came from: "this device", the user's name for it, or its fingerprint.
-type Turn = { role: string, text: string, from: string?, user: string?, peer: string?, device: string?, actions: { string }?, live: boolean? }
+type Turn = { role: string, text: string, from: string?, user: string?, to: string?, failed: boolean?, peer: string?, device: string?, actions: { string }?, live: boolean? }
 type Chat = { id: string, turns: { Turn }, private: boolean?, earlier: number?, at: number? }
 -- `adds`: it asks an agent to join in on the open chat, from the page for sharing.
 type Sent = { to: string, n: number, text: string, status: string?, before: number, at: number, queued: boolean, adds: boolean? }
@@ -747,6 +747,8 @@ local function connect(state: State, cx: any)
 				elseif data.pasted then
 					if data.pasted.error then
 						cx:toast("error", "Image", data.pasted.error)
+					elseif data.pasted.page then
+						state.launch({ BUN[1], BUN[2], BUN[3], BUN[4], "attach", data.pasted.to }, "")
 					elseif data.pasted.name ~= "" then
 						if not attach(draft_of(state, data.pasted.to), { name = data.pasted.name, width = data.pasted.width, height = data.pasted.height }) then
 							cx:toast("error", "Image", "A message takes " .. IMAGES_MAX .. " images")
@@ -1132,12 +1134,12 @@ local function who(mesh: Mesh?, name: string, peer: string?, device: string?): (
 		local folder = if found then found.folder or "" else string.sub(plain, #kind + 2)
 		text = program_name(kind) .. (if folder ~= "" then " in " .. folder else "")
 	end
-	text = named(found) or text
+	text = if found and found.look then speaker(found, found.kind or "") else text
 	local place = if found then found.device else device
 	if place and place ~= "this device" then
 		text ..= " on " .. place
 	end
-	if mesh and found then
+	if mesh and found and not named(found) then
 		text ..= digits_of(mesh, found)
 	end
 	return text, kind, if found then found.look else nil
@@ -1496,7 +1498,7 @@ local function bubble(state: State, mesh: Mesh?, turn: Turn, index: number, befo
 	if is_panel(turn) then
 		other = "From a panel on " .. (turn.device or "another device")
 	elseif turn.role == "other" and turn.from then
-		other, kind, look = who(mesh, turn.from, turn.peer, turn.device or "another device")
+		other, kind, look = who(mesh, turn.from, turn.peer, if turn.peer then turn.device or "another device" else nil)
 	end
 	local body: { any } = {}
 	if turn.role == "agent" then
@@ -1521,14 +1523,21 @@ local function bubble(state: State, mesh: Mesh?, turn: Turn, index: number, befo
 	end
 	local actions = turn.actions or {}
 	if #actions > 0 then
+		-- Steps without a word need no bubble of their own.
+		key = if turn.text == "" then key .. "-steps" else key
 		table.insert(body, steps(mesh, actions, live))
 	end
+	-- What it writes to another agent, and what that one answers, reads as a conversation.
+	if turn.to then
+		key ..= "-to"
+	end
+	local author = if panel then "From a panel" elseif mine then "You" elseif turn.role == "other" then other else speaker(agent, program)
 	return ui.node("message", {
 		key = key, side = if mine then "end" else "start",
-		author = if panel then "From a panel" elseif mine then "You" elseif turn.role == "other" then other else speaker(agent, program),
+		author = if turn.to then author .. " → " .. (who(mesh, turn.to)) else author,
 		avatar = if not mine then key else nil,
-		status = if away then (if turn.user then turn.user .. " on " else "From ") .. (turn.device or "") else nil,
-		continued = before ~= nil and before.role == turn.role and before.from == turn.from and before.peer == turn.peer and before.device == turn.device,
+		status = if away then (if turn.user then turn.user .. " on " else "From ") .. (turn.device or "") elseif turn.failed then "Not sent" else nil,
+		continued = before ~= nil and before.role == turn.role and before.to == turn.to and before.from == turn.from and before.peer == turn.peer and before.device == turn.device,
 		actions = if turn.text ~= "" and not mine then { { act = "copy" } } else nil,
 	}, body)
 end
@@ -1575,7 +1584,7 @@ local function log(state: State, program: string, working: boolean, agent: Agent
 		table.insert(children, ui.text({ span(chat.earlier .. " earlier turns are not shown", "dim") }))
 	end
 	local last = chat.turns[#chat.turns]
-	local live = working and last ~= nil and last.role == "agent" and #(last.actions or {}) > 0
+	local live = working and last ~= nil and last.role == "agent" and not last.to and #(last.actions or {}) > 0
 	-- A message on its way stands where the chat will have it: before the answer to
 	-- it, which can come first, and after an answer that was being written already.
 	local function on_the_way(queued: boolean)
@@ -1608,7 +1617,7 @@ local function log(state: State, program: string, working: boolean, agent: Agent
 		local number = state.gone + index
 		local node = bubble(state, state.mesh, turn, number, chat.turns[index - 1], program, agent, live and turn == last, if state.typing and state.typing.turn == number then state.typing else nil)
 		if node.p.avatar then
-			node.p.avatar = prefix .. "." .. name .. ".t" .. number .. ".face"
+			node.p.avatar = prefix .. "." .. name .. "." .. node.p.key .. ".face"
 		end
 		table.insert(children, node)
 	end
@@ -1918,7 +1927,7 @@ local function look_page(page: Page, kind: string?, spreads: boolean): any
 			part("animals", "Animal", ui.node("row", { key = "row", gap = "sm", wrap = true }, faces)),
 			part("tints", "Background", ui.node("row", { key = "row", gap = "sm", wrap = true }, tints)),
 			if look.color ~= "" then ui.node("col", { key = "shows", gap = "sm" }, {
-				slider("opacity", "Opacity", 10, 100, 10, "%"), slider("blur", "Blur", 0, 10, 2, "px"), slider("box", "Text box", 0, 100, 10, "%"),
+				slider("opacity", "Opacity", 10, 100, 10, "%"), slider("blur", "Blur", 0, 10, 2, "px"), slider("box", "Bubbles", 0, 100, 10, "%"),
 				ui.node("row", { key = "speeds", gap = "xs", align = "center", wrap = true }, { ui.text({ span("Motion", "muted") }), table.unpack(speeds) }),
 			}) else ui.node("row", { key = "none" }, {}),
 			ui.node("row", { key = "acts", gap = "sm" }, {
@@ -2470,7 +2479,7 @@ tern.block.define("panel", {
 			return PICTURES[name]
 		end
 		state.launch = function(command, folder)
-			new_tab(cx, "new", command, folder)
+			new_tab(cx, "new", command, if folder ~= "" then folder else HOME)
 		end
 		state.start = function(id)
 			start_asked(state, cx, id)
@@ -2696,7 +2705,8 @@ tern.block.define("panel", {
 				cx:toast("info", "Image", "Open the chat of an agent first")
 			end
 		elseif ev.act == "add-image" and agent then
-			tell(state, { attach = { to = agent.id } })
+			-- As narrow as a phone: its photos are not in a window of this computer.
+			tell(state, { attach = { to = agent.id, page = cx.cols < 60 } })
 		elseif ev.act == "remove" and agent and string.find(ev.id, "%.shot%-%d+$") then
 			local draft = draft_of(state, agent.id)
 			for _, one in shots_of(draft) do

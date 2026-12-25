@@ -104,8 +104,16 @@
 
 /* A phone: larger text, and buttons a finger can hit. */
 @media (max-width: 720px) {
-	[data-surface^='plugin.mesh.'] .sf-split {
+	/* All but the fields: Tern scales the place of a caret twice inside of a zoom. */
+	[data-surface^='plugin.mesh.'] [data-id$='.split.side'],
+	[data-surface^='plugin.mesh.'] [data-id$='.split.chat'] > :not([data-id$='.composer'], [data-id$='.path'], [data-id*='.scene-'], :has([data-id$='.path'])),
+	[data-surface^='plugin.mesh.'] [data-id$='.split.chat'] > :has([data-id$='.path']) > .sf-scroll-view > :not(:has([data-id$='.path'])),
+	[data-surface^='plugin.mesh.'] [data-id$='.composer'] > :is([data-id$='.bar'], [data-id$='.shots']) {
 		zoom: 1.15;
+	}
+	[data-surface^='plugin.mesh.'] .sf-split :is(.sf-editor, .sf-input) {
+		font-size: 15px;
+		line-height: 22px;
 	}
 	[data-surface^='plugin.mesh.'] .sf-button,
 	[data-surface^='plugin.mesh.'] .sf-select,
@@ -312,20 +320,45 @@
 [data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-b6-'] > .sf-img-svg { filter: blur(6px); }
 [data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-b8-'] > .sf-img-svg { filter: blur(8px); }
 [data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id*='-b10-'] > .sf-img-svg { filter: blur(10px); }
-[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x10-']) { --box: 10%; }
-[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x20-']) { --box: 20%; }
-[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x30-']) { --box: 30%; }
-[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x40-']) { --box: 40%; }
-[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x50-']) { --box: 50%; }
-[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x60-']) { --box: 60%; }
-[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x70-']) { --box: 70%; }
-[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x80-']) { --box: 80%; }
-[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x90-']) { --box: 90%; }
+/* How dense the bubbles are over it: readable at 0, solid at 100. */
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x0-']) { --box: 60%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x10-']) { --box: 64%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x20-']) { --box: 68%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x30-']) { --box: 72%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x40-']) { --box: 76%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x50-']) { --box: 80%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x60-']) { --box: 84%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x70-']) { --box: 88%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x80-']) { --box: 92%; }
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x90-']) { --box: 96%; }
 [data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-'][data-id*='-x100-']) { --box: 100%; }
-[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-']):not(:has([data-id*='-x0-'])) .sf-message[data-side='start'] > .sf-msg-body {
+/* Each answer is a bubble under the name of who gave it. The setting "Bubbles" makes it denser over a landscape. */
+[data-surface^='plugin.mesh.'] .sf-split .sf-message[data-side='start'] > .sf-msg-body {
+	justify-self: start;
+	max-width: 100%;
+	box-sizing: border-box;
+	margin-top: 4px;
 	padding: 10px 14px;
 	border-radius: var(--r-panel);
+	background: var(--fill-1);
+	box-shadow: inset 0 0 0 1px var(--l1);
+}
+[data-surface^='plugin.mesh.'] .sf-split-pane:has([data-id*='.scene-']) .sf-message[data-side='start'] > .sf-msg-body {
 	background: color-mix(in srgb, var(--bg-3) var(--box), transparent);
+	backdrop-filter: blur(6px);
+}
+/* To another agent, or from one. */
+[data-surface^='plugin.mesh.'] .sf-split .sf-message[data-side='start'][data-id$='-to'] > .sf-msg-body {
+	background: color-mix(in srgb, var(--accent) 10%, var(--bg-3));
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+/* Only steps, or that it is at work: no words, so no bubble. */
+[data-surface^='plugin.mesh.'] .sf-split .sf-message[data-side='start']:is([data-id$='-steps'], [data-id$='.busy']) > .sf-msg-body {
+	margin-top: 0;
+	padding: 2px 0;
+	background: none;
+	backdrop-filter: none;
+	box-shadow: none;
 }
 [data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id$='-slow'] { --pace: 2; }
 [data-surface^='plugin.mesh.'] [data-id*='.scene-'][data-id$='-fast'] { --pace: 0.45; }
