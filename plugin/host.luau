@@ -439,14 +439,15 @@ local function is_own(turn: Turn): boolean
 	return is_panel(turn) and turn.device == "this device"
 end
 
--- How often a chat holds this text from a panel.
+-- How often a chat holds this text from a panel. An answer to a question of omp arrives as if
+-- typed in its tab: a turn of the user, which counts too.
 local function times_said(chat: Chat?, text: string): number
 	local function plain(value: string): string
 		return (string.gsub(value, "%s+", ""))
 	end
 	local wanted, count = plain(text), 0
 	for _, turn in if chat then chat.turns else {} do
-		if is_own(turn) and plain(turn.text) == wanted then
+		if (is_own(turn) or turn.role == "user") and plain(turn.text) == wanted then
 			count += 1
 		end
 	end
