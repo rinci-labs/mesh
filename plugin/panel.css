@@ -958,3 +958,22 @@
 	justify-content: center;
 	box-sizing: border-box;
 }
+
+/* The accounts of a provider: the heading that opens them is a line of the card, and they sit under it without a rule. */
+[data-surface^='plugin.mesh.'] [data-id*='.side.limits.'] .sf-section-head {
+	min-height: 0;
+	margin: 0 !important;
+	padding: 2px 4px;
+	margin-inline: -4px !important;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.side.limits.'] .sf-section-head > .sf-head {
+	flex: 1;
+	min-width: 0;
+}
+[data-surface^='plugin.mesh.'] [data-id*='.side.limits.'] .sf-section-body {
+	margin-left: 0;
+	padding-left: 0;
+	padding-top: 6px;
+	gap: 10px;
+	box-shadow: none;
+}

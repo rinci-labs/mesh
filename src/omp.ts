@@ -18,6 +18,8 @@ export default function mesh(pi: ExtensionAPI) {
   let session: MeshSession | null = null;
   let working = false;
   const limits = new OmpLimits();
+  /** The stored login that the last request went through. */
+  let credential: number | undefined;
   let doing = "";
   let current: ExtensionContext | null = null;
   /** The last one, also when it is done: until the file has it, only this does. */
@@ -139,7 +141,7 @@ export default function mesh(pi: ExtensionAPI) {
     const model = current?.model;
     if (!current || !model) return undefined;
     const context = current.getContextUsage();
-    const { limits: least, accounts } = limits.get(model.provider, model.id);
+    const { limits: least, accounts } = limits.get(model.provider, model.id, credential);
     return {
       model: model.name || model.id,
       // Rounded: a panel is told only when something it shows changes.
@@ -316,6 +318,10 @@ export default function mesh(pi: ExtensionAPI) {
 
   pi.on("turn_end", (_event, ctx) => {
     if (ctx.agent.kind !== "main") subagents.replied(ctx);
+  });
+  // With several accounts at a provider, omp moves between them: the panel shows which one is in use.
+  pi.on("after_provider_response", (event, ctx) => {
+    if (ctx.agent.kind === "main" && typeof event.credentialId === "number") credential = event.credentialId;
   });
 
   pi.on("agent_end", (event, ctx) => {

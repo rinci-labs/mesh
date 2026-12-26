@@ -68,7 +68,7 @@ In Tern, open the command palette and choose **Agents panel**. On the left each 
 
 **New** starts omp or Claude Code with one or more repositories, here or [on another device](https://mesh.rin.ci/docs/devices/#start-agents-there) after `mesh starts on` there. It clones what is missing, and offers the omp profiles that have the mesh. The **…** menu has the rest: devices, rooms, folders to keep out, *Connect programs* and *How to…*. What shows a secret or needs your approval opens in a tab of its own, so that an agent cannot do it by itself.
 
-Under the field are the model, how full the context is, and what the session cost at list price. Below the list are the limits of each account your agents use, with the time they reset, one card per account when omp has several. A card shows a warning when its agent is past 80% of one.
+Under the field are the model, how full the context is, and what the session cost at list price. Below the list are the limits of each account your agents use, with the time they reset. When omp has several accounts at one provider, their card shows all of them together and names the ones in use. Open it for each account's own limits and the agents using it. An agent's card and its chat name the account its last request went through. A card shows a warning when its agent is past 80% of one.
 
 | | Context | Cost | Account limits | Tasks, model |
 | --- | --- | --- | --- | --- |

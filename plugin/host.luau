@@ -19,7 +19,7 @@ type Limit = { label: string, used: number, resetsAt: number? }
 -- `accounts`: each of several accounts at the provider of `account`, with its own limits. `limits` are of the one with most room.
 type Usage = {
 	model: string, tokens: number?, window: number?, cost: number?, account: string?, limits: { Limit },
-	accounts: { { name: string, plan: string, limits: { Limit } } }?,
+	accounts: { { name: string, plan: string, limits: { Limit }, using: boolean? } }?,
 }
 -- `name` is "" until the user gives one. Animals and colors: src/look.ts.
 type Look = { name: string, animal: string, color: string, opacity: number?, blur: number?, speed: string?, box: number? }
@@ -998,6 +998,16 @@ local function one_line(spans: { any }, grow: boolean?): any
 	return ui.node("text", { spans = spans, wrap = "none", lines = 1, grow = if grow then 1 else 0, shrink = if grow then 1 else 0 })
 end
 
+-- Of several accounts at its provider, the one the agent's last request went through.
+local function in_use(usage: Usage?): string?
+	for _, one in if usage and usage.accounts then usage.accounts else {} do
+		if one.using then
+			return one.name
+		end
+	end
+	return nil
+end
+
 -- The field, and in the same box what the next message runs on: the model, the
 -- effort, how full the context is, the cost.
 local function bytes_text(size: number): string
@@ -1017,6 +1027,7 @@ end
 local function composer(state: State, agent: Agent, online: boolean): any
 	local usage, detail = agent.usage, if online then state.detail else nil
 	local draft = draft_of(state, agent.id)
+	local account = in_use(usage)
 	local left: { any } = {}
 	if state.note then
 		left = { one_line({ span(state.note.text, if state.note.ok then "muted" else "error") }, true) }
@@ -1033,8 +1044,11 @@ local function composer(state: State, agent: Agent, online: boolean): any
 			end
 			table.insert(left, ui.node("select", { key = "effort-" .. control(detail), variant = "quiet", label = "Effort", value = detail.effort, options = efforts }))
 		end
+		if account then
+			table.insert(left, ui.node("text", { key = "account", spans = { span(account, "muted") }, wrap = "none", lines = 1, title = "The account in use. omp moves on to the one with most room." }))
+		end
 	elseif usage then
-		left = { ui.text({ span(usage.model, "muted") }) }
+		left = { ui.text({ span(usage.model .. (if account then " · " .. account else ""), "muted") }) }
 	end
 	if #left == 0 then
 		left = { ui.text("") } -- It holds the button at the other end.
@@ -1287,9 +1301,10 @@ local PROVIDERS = { anthropic = "Claude", ["openai-codex"] = "Codex", openai = "
 
 -- Limits belong to an account, not to a chat: each account once, for all its
 -- agents, which report at different moments.
-local function limits(mesh: Mesh): { any }
+local function limits(state: State, mesh: Mesh): { any }
 	-- `key`: an account that the agent named, which is the same for all agents that use it.
-	type Account = { name: string, limits: { Limit }, users: { string }, key: string?, label: string? }
+	-- `title` and `plan`: of such an account. `using`: the agents whose last request went through it.
+	type Account = { name: string, limits: { Limit }, users: { string }, key: string?, title: string?, plan: string?, using: { string }? }
 	local accounts: { Account } = {}
 	local now = os.time() * 1000
 	local function merge(found: Account, given: { Limit })
@@ -1334,11 +1349,14 @@ local function limits(mesh: Mesh): { any }
 					found = found or (if other.key == key then other else nil)
 				end
 				if not found then
-					found = { name = name, limits = {}, users = {}, key = key, label = one.name .. (if one.plan ~= "" then " · " .. one.plan else "") }
+					found = { name = name, limits = {}, users = {}, key = key, title = one.name, plan = one.plan, using = {} }
 					table.insert(accounts, found :: Account)
 				end
 				local account = found :: Account
 				table.insert(account.users, who)
+				if one.using then
+					table.insert(account.using :: { string }, who)
+				end
 				merge(account, one.limits)
 			end
 		elseif agent.approved and usage and #usage.limits > 0 then
@@ -1378,33 +1396,112 @@ local function limits(mesh: Mesh): { any }
 	if #accounts == 0 then
 		return {}
 	end
-	-- A card for each account. When a limit starts over shows once it runs low, and before that in its tooltip.
-	local rows: { any } = {}
-	for i, account in accounts do
-		local about = if account.label then account.label elseif #accounts > 1 then table.concat(account.users, ", ") else ""
-		local lines: { any } = { ui.node("row", { key = "whose", align = "center", gap = "sm" }, {
-			ui.node("icon", { name = "provider:" .. account.name }),
-			ui.node("text", {
-				spans = { span(PROVIDERS[account.name] or capital(account.name), "strong"), span(if about ~= "" then "  " .. about else "", "muted") },
-				wrap = "none", lines = 1, shrink = 1,
-				title = if account.label then account.label .. ", for " .. table.concat(account.users, ", ") .. ". omp moves on to the account with most room." else "The account of " .. table.concat(account.users, ", "),
-			}),
-		}) }
-		for n, limit in account.limits do
+	-- A bar for each limit. When it starts over shows once it runs low, and before that in its tooltip.
+	local function bars(lines: { any }, prefix: string, given: { Limit }, about: { [string]: string }?)
+		for n, limit in given do
 			local tone = if limit.used >= BAD then "error" elseif limit.used >= WARN then "warning" else "muted"
 			local again = if limit.resetsAt then until_text(limit.resetsAt) else ""
-			table.insert(lines, ui.node("row", { key = "limit" .. n, align = "center", gap = "sm" }, {
+			local title = if about and about[limit.label] then about[limit.label] else limit.label .. (if again ~= "" then ", " .. again else "")
+			table.insert(lines, ui.node("row", { key = prefix .. n, align = "center", gap = "sm" }, {
 				ui.node("text", { key = "label", spans = { span(limit.label, "muted") }, wrap = "none", lines = 1 }),
-				ui.node("meter", { key = "used", style = "bar", value = math.min(1, limit.used), thresholds = { warn = WARN, bad = BAD }, title = limit.label .. (if again ~= "" then ", " .. again else "") }),
+				ui.node("meter", { key = "used", style = "bar", value = math.min(1, limit.used), thresholds = { warn = WARN, bad = BAD }, title = title }),
 				ui.node("text", { key = "part", spans = { span(math.floor(limit.used * 100 + 0.5) .. "%", tone) }, wrap = "none", lines = 1 }),
 			}))
 			if limit.used >= WARN and again ~= "" then
 				table.insert(lines, ui.text({ span(limit.label .. " " .. again, "warning") }))
 			end
 		end
-		table.insert(rows, ui.node("col", { key = "account" .. i, gap = "xs" }, lines))
 	end
-	return { ui.node("col", { key = "limits", gap = "sm" }, rows) }
+	local cards: { any } = {}
+	local pooled: { [string]: boolean } = {}
+	for i, account in accounts do
+		local provider = PROVIDERS[account.name] or capital(account.name)
+		if not account.key then
+			local lines: { any } = { ui.node("row", { key = "whose", align = "center", gap = "sm" }, {
+				ui.node("icon", { name = "provider:" .. account.name }),
+				ui.node("text", {
+					spans = { span(provider, "strong"), span(if #accounts > 1 then "  " .. table.concat(account.users, ", ") else "", "muted") },
+					wrap = "none", lines = 1, shrink = 1, title = "The account of " .. table.concat(account.users, ", "),
+				}),
+			}) }
+			bars(lines, "limit", account.limits)
+			table.insert(cards, ui.node("col", { key = "account" .. i, gap = "xs" }, lines))
+		elseif not pooled[account.name] then
+			-- The accounts at one provider that omp moves between: one card, of all of them together until it is opened.
+			pooled[account.name] = true
+			local pool: { Account } = {}
+			for _, other in accounts do
+				if other.key and other.name == account.name then
+					table.insert(pool, other)
+				end
+			end
+			local key = "accounts-" .. account.name
+			-- Folded unless the user opened it, which `false` marks.
+			local open = state.folded[key] == false
+			local used: { string }, shares: { [string]: string }, how: { string } = {}, {}, {}
+			for _, one in pool do
+				if #(one.using :: { string }) > 0 then
+					table.insert(used, one.title :: string)
+					table.insert(how, (one.title :: string) .. ": " .. table.concat(one.using :: { string }, ", "))
+				end
+			end
+			local head = ui.node("row", { key = "head", align = "center", gap = "sm" }, {
+				ui.node("icon", { name = "provider:" .. account.name }),
+				ui.node("text", {
+					spans = {
+						span(provider, "strong"),
+						span(if #used > 0 then "  " .. table.concat(used, ", ") .. " in use" else "", "muted"),
+						span((if #used > 0 then " · " else "  ") .. #pool .. " accounts", "dim"),
+					},
+					wrap = "none", lines = 1, shrink = 1,
+					title = "omp moves on to the account with most room." .. (if #how > 0 then " " .. table.concat(how, ". ") .. "." else ""),
+				}),
+			})
+			local body: { any } = { head }
+			if open then
+				for n, one in pool do
+					local lines: { any } = { ui.node("row", { key = "name", align = "center", gap = "sm" }, given(
+						ui.node("text", {
+							spans = { span(one.title :: string), span(if one.plan and one.plan ~= "" then "  " .. one.plan else "", "dim") },
+							wrap = "none", lines = 1, shrink = 1,
+						}),
+						if #(one.using :: { string }) > 0 then ui.node("text", {
+							key = "using", spans = { span("in use by " .. table.concat(one.using :: { string }, ", "), "accent") },
+							wrap = "none", lines = 1, shrink = 1,
+						}) else nil
+					)) }
+					bars(lines, "limit", one.limits)
+					table.insert(body, ui.node("col", { key = "one" .. n, gap = "xs" }, lines))
+				end
+			end
+			local card: { any } = { ui.node("section", { key = key, head = "main.split.side.limits.pool-" .. account.name .. "." .. key .. ".head", collapsible = true, collapsed = not open }, body) }
+			if not open then
+				-- Of all of them together, as much as omp has left to move between.
+				local together: { Limit } = {}
+				for _, one in pool do
+					for _, limit in one.limits do
+						local at = nil
+						for n, known in together do
+							at = if known.label == limit.label then n else at
+						end
+						if at then
+							together[at].used += limit.used
+						else
+							table.insert(together, { label = limit.label, used = limit.used })
+						end
+						shares[limit.label] = (if shares[limit.label] then shares[limit.label] .. ", " else limit.label .. " of all " .. #pool .. " together: ")
+							.. (one.title :: string) .. " " .. math.floor(limit.used * 100 + 0.5) .. "%"
+					end
+				end
+				for _, limit in together do
+					limit.used /= #pool
+				end
+				bars(card, "together", together, shares)
+			end
+			table.insert(cards, ui.node("col", { key = "pool-" .. account.name, gap = "xs" }, card))
+		end
+	end
+	return { ui.node("col", { key = "limits", gap = "sm" }, cards) }
 end
 
 -- One subagent, as omp's own Agent Hub draws it. `compact` leaves out what a card has no room for.
@@ -1505,7 +1602,9 @@ local function agent_row(mesh: Mesh, agent: Agent, group: string?): any
 		table.insert(second, ui.node("meter", { style = "ring", value = progress.done / progress.total, tone = "success" }))
 		table.insert(second, one_line({ span(progress.done .. "/" .. progress.total .. " tasks", "muted") }))
 	end
-	local third: { any } = { one_line({ span(about(agent, group, digits_of(mesh, agent)) .. (if usage and usage.model ~= "" then " · " .. usage.model else ""), "dim") }, true) }
+	local account = in_use(usage)
+	local third: { any } = { one_line({ span(about(agent, group, digits_of(mesh, agent)) .. (if usage and usage.model ~= "" then " · " .. usage.model else "")
+		.. (if account then " · " .. account else ""), "dim") }, true) }
 	if short then
 		table.insert(third, one_line({ span(short, tone) }))
 	elseif usage and usage.tokens and usage.window and usage.window > 0 then
@@ -1657,7 +1756,7 @@ local function side(state: State, mesh: Mesh): any
 		table.insert(children, group(state, "shared", "Shared sessions", "share", 0, rows))
 	end
 	table.insert(top, ui.node("scroll", { key = "list", grow = 1, basis = 0, gap = "md" }, children))
-	for _, node in limits(mesh) do
+	for _, node in limits(state, mesh) do
 		table.insert(top, node)
 	end
 	if state.slim then
@@ -3059,8 +3158,12 @@ tern.block.define("panel", {
 			state.chosen = true
 		elseif ev.ev == "toggle" then
 			local key = string.match(ev.id, "%.list%.([^%.]+)$") or string.match(ev.id, "%.chat%.(subagents)$")
+			local pool = string.match(ev.id, "%.limits%.[^%.]+%.(accounts%-[^%.]+)$")
 			if key then
 				state.folded[key] = if state.folded[key] then nil else true
+			elseif pool then
+				-- The accounts of a provider stay folded unless opened.
+				state.folded[pool] = if state.folded[pool] == false then nil else false
 			elseif state.page then
 				local page = state.page
 				local own = string.match(ev.id, "%.log%.([^%.]+)$")

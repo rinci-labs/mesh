@@ -19,6 +19,8 @@ export interface Account {
   /** Such as "Team 5x", or "". */
   plan: string;
   limits: Limit[];
+  /** The agent's last request went through it. */
+  using?: boolean;
 }
 
 export interface Usage {
@@ -51,7 +53,7 @@ export function cleanUsage(value: unknown): Usage | null {
   });
   const several = (Array.isArray(accounts) ? accounts.slice(0, ACCOUNTS_MAX) : []).flatMap((one: Record<string, unknown> | null) => {
     const name = cleanText(String(one?.name ?? "")).replace(/\s+/g, " ").trim().slice(0, 30);
-    return name ? [{ name, plan: cleanText(String(one!.plan ?? "")).slice(0, 20), limits: cleanLimits(one!.limits) }] : [];
+    return name ? [{ name, plan: cleanText(String(one!.plan ?? "")).slice(0, 20), limits: cleanLimits(one!.limits), ...(one!.using === true ? { using: true } : {}) }] : [];
   });
   return {
     model: cleanText(String(model ?? "")).slice(0, 60),
@@ -93,9 +95,10 @@ function accountName(metadata: Record<string, unknown> | undefined, index: numbe
 
 /**
  * The limits in the output of `omp usage --json` that count for a model. With several
- * accounts, omp moves on to one with room, so the least used one counts; each is there too.
+ * accounts, omp moves on to one with room, so the least used one counts; each is there too,
+ * and `credential` marks the one in use: the id of omp's stored login that its last request went through.
  */
-export function readLimits(output: string, provider: string, model: string): { limits: Limit[]; accounts: Account[] } {
+export function readLimits(output: string, provider: string, model: string, credential?: number): { limits: Limit[]; accounts: Account[] } {
   const parsed = JSON.parse(output) as { reports?: unknown };
   const reports = (Array.isArray(parsed) ? parsed : Array.isArray(parsed.reports) ? parsed.reports : []) as Record<string, any>[];
   const least = new Map<string, Limit>();
@@ -109,7 +112,8 @@ export function readLimits(output: string, provider: string, model: string): { l
       if (!known || limit.used < known.used) least.set(id, limit);
     }
     const plan = typeof report.metadata?.subscriptionPlan === "string" ? cleanText(report.metadata.subscriptionPlan).slice(0, 20) : "";
-    accounts.push({ name: accountName(report.metadata, accounts.length), plan, limits: [...found.values()].slice(0, LIMITS_MAX) });
+    const using = credential !== undefined && report.metadata?.credentialId === credential;
+    accounts.push({ name: accountName(report.metadata, accounts.length), plan, limits: [...found.values()].slice(0, LIMITS_MAX), ...(using ? { using } : {}) });
   }
   return { limits: [...least.values()].slice(0, LIMITS_MAX), accounts: accounts.length > 1 ? accounts.slice(0, ACCOUNTS_MAX) : [] };
 }
@@ -124,7 +128,7 @@ export class OmpLimits {
   private asked = 0;
   private readonly known = new Map<string, { at: number; output: string }>();
 
-  get(provider: string, model: string): { limits: Limit[]; accounts: Account[] } {
+  get(provider: string, model: string, credential?: number): { limits: Limit[]; accounts: Account[] } {
     const known = this.known.get(provider);
     const now = Date.now();
     if (!this.busy && now - this.asked > PAUSE_MS && now - (known?.at ?? 0) > FRESH_MS) {
@@ -136,7 +140,7 @@ export class OmpLimits {
         this.known.set(provider, { at: now, output });
       }).catch(() => {}).finally(() => (this.busy = false)); // The last ones stay.
     }
-    return known?.output ? readLimits(known.output, provider, model) : { limits: [], accounts: [] };
+    return known?.output ? readLimits(known.output, provider, model, credential) : { limits: [], accounts: [] };
   }
 
   private async ask(provider: string): Promise<string> {

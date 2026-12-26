@@ -153,9 +153,9 @@ test("no part of a credential gets through in a command, however it is cut", asy
 test("limits: of the model in use, of the account with most room, and of each account without its address", () => {
   const limit = (id: string, usedFraction: number, scope = {}) => ({ id, label: id, scope, window: { id: id.split(":")[1], resetsAt: 5 }, amount: { usedFraction } });
   const output = JSON.stringify({ reports: [
-    { provider: "anthropic", metadata: { orgName: "Mulfu", subscriptionPlan: "Team 5x", email: "ad@mulfu.id" },
+    { provider: "anthropic", metadata: { orgName: "Mulfu", subscriptionPlan: "Team 5x", email: "ad@mulfu.id", credentialId: 2 },
       limits: [limit("a:5h", 0.9), limit("a:7d", 0.4), limit("a:7d:opus", 1, { tier: "opus" }), limit("a:extra", 0)] },
-    { provider: "anthropic", metadata: { orgName: "me@example.com's Organization", email: "me@example.com" }, limits: [limit("a:5h", 0.2), limit("a:7d", 0.5)] },
+    { provider: "anthropic", metadata: { orgName: "me@example.com's Organization", email: "me@example.com", credentialId: 3 }, limits: [limit("a:5h", 0.2), limit("a:7d", 0.5)] },
     { provider: "openai", limits: [limit("o:5h", 1)] },
   ] });
   const { limits, accounts } = readLimits(output, "anthropic", "claude-sonnet");
@@ -164,6 +164,11 @@ test("limits: of the model in use, of the account with most room, and of each ac
   expect(JSON.stringify(accounts)).not.toContain("@");
   expect(readLimits(output, "anthropic", "claude-opus").limits.map(({ label }) => label)).toContain("7 days, opus");
   expect(readLimits(output, "openai", "gpt").accounts).toEqual([]);
+  // The one the last request went through, and none when that is not known yet.
+  expect(readLimits(output, "anthropic", "claude-sonnet", 3).accounts.map(({ using }) => using === true)).toEqual([false, true]);
+  expect(accounts.some(({ using }) => using)).toBe(false);
+  expect(cleanUsage({ model: "m", limits: [], accounts: [{ name: "A", limits: [], using: "yes" }, { name: "B", limits: [], using: true }] })!.accounts!.map(({ using }) => using))
+    .toEqual([undefined, true]);
   expect(cleanUsage({ model: "m\u001b[2J", tokens: -1, cost: "x", limits: [{ label: "l", used: 0.5 }, null, { used: NaN }] }))
     .toEqual({ model: "m[2J", tokens: undefined, window: undefined, cost: undefined, limits: [{ label: "l", used: 0.5, resetsAt: undefined }] });
 });
