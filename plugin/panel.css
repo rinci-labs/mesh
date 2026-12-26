@@ -916,6 +916,18 @@
 	margin-inline: auto;
 }
 
+/* Room on both sides for what reaches out of a message, such as the shade of the line of what it did,
+   which the edge of the chat would cut. The text stays in line with the field. */
+[data-surface^='plugin.mesh.'] [data-id$='.chat'] > [data-id*='.chat.log-'] {
+	width: calc(100% + 16px);
+	max-width: 876px;
+	margin-inline: 0;
+	align-self: center;
+}
+[data-surface^='plugin.mesh.'] [data-id$='.chat'] > [data-id*='.chat.log-'] > .sf-scroll-view {
+	padding-inline: 8px;
+}
+
 /* The chat reaches behind what stands above the field, and would take the clicks meant for it. */
 [data-surface^='plugin.mesh.'] [data-id$='.chat'] > :is([data-id$='.tasks'], [data-id$='.outdated']) {
 	position: relative;
