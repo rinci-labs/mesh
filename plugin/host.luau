@@ -225,6 +225,12 @@ local function need_text(wait: Wait): string
 	return if wait.text ~= "" then "Asks: " .. wait.text else "Asks you something"
 end
 
+-- What the user writes in the panel answers its question: omp on this device closes its form for it.
+local function answers_here(agent: Agent): boolean
+	local wait = need(agent)
+	return wait ~= nil and wait.kind == "ask" and agent.device == "this device" and agent.kind == "omp"
+end
+
 -- The dot on its face.
 local function dot(agent: Agent): string
 	return if need(agent) then "warning" elseif agent.state == "working" then "pending" elseif agent.state == "idle" then "success" else "muted"
@@ -1140,7 +1146,7 @@ local function composer(state: State, agent: Agent, online: boolean): any
 	local rows = {
 		ui.node("editor", {
 			key = "draft-" .. key_of(agent.id), text = draft.text, cursor = units(string.sub(draft.text, 1, draft.cursor)), maxLines = 10, decor = decor,
-			placeholder = if online then "Write to this agent" else "This agent is offline", readonly = not online,
+			placeholder = if not online then "This agent is offline" elseif answers_here(agent) then "Your answer, then Enter" else "Write to this agent", readonly = not online,
 		}),
 		ui.node("row", { key = "bar", justify = "between", align = "center" }, {
 			ui.node("row", { key = "left", align = "center", gap = "xs", shrink = 1 }, left), ui.node("row", { key = "right", align = "center", gap = "sm" }, right),
@@ -2757,10 +2763,8 @@ local function wait_box(agent: Agent, wait: Wait, more: number): any
 		}))
 	end
 	local where = if agent.device == "this device" then "its tab" else "its tab on " .. agent.device
-	-- omp on this device takes what the user writes here as the answer to its form.
-	local here = agent.device == "this device" and agent.kind == "omp"
 	local about = if approval and wait.answers then "Here, or in " .. where elseif approval then "Allow or deny it in " .. where
-		elseif here then "Write your answer below, or answer in " .. where else "Answer it in " .. where
+		elseif answers_here(agent) then "Type your answer in the field below and press Enter" else "Answer it in " .. where
 	return ui.node("col", { key = "wait", gap = "sm" }, given(
 		ui.node("row", { key = "top", align = "center", gap = "sm" }, {
 			ui.node("icon", { name = if approval then "lock" else "help", tone = "warning" }),
