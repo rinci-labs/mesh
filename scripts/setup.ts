@@ -3,7 +3,7 @@
  * bun run setup, or rinci-mesh when installed as a package: puts the `mesh` command on this machine and adds the mesh to
  * the agent programs it finds. Run it again after an update.
  */
-import { rmSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { $ } from "bun";
 import { restartKeeper } from "../src/keeper";
@@ -18,13 +18,28 @@ const command = join(folder, process.platform === "win32" ? "mesh.exe" : "mesh")
 // the folder it is run in. A standalone program with both switched off does not.
 await $`${process.execPath} unlink`.cwd(root).quiet().nothrow();
 rmSync(join(folder, "mesh.bunx"), { force: true });
-const build = await $`${process.execPath} build src/cli.ts --compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile ${command}`
+// A `mesh` that runs, such as `mesh keep`, an MCP server or the one that updates, cannot be written over
+// on Windows. It can be moved aside, and goes at the next setup once it no longer runs.
+const leave = (file: string) => {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // Still running.
+  }
+};
+for (const name of readdirSync(folder)) if (/^mesh(?:\.exe)?\.\d+\.old$/.test(name)) leave(join(folder, name));
+const aside = `${command}.${Date.now()}.old`;
+if (existsSync(command)) renameSync(command, aside);
+// It is told where the package is: the folder of a compiled program is not on the disk.
+const build = await $`${process.execPath} build src/cli.ts --compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --define ${`MESH_ROOT=${JSON.stringify(root)}`} --outfile ${command}`
   .cwd(root).quiet().nothrow();
 if (build.exitCode !== 0) {
+  if (existsSync(aside) && !existsSync(command)) renameSync(aside, command);
   console.error(build.stderr.toString().trim());
-  console.error(`Could not write ${command}. Something may be running it: "mesh relay", "mesh keep", or a program with the mesh as its MCP server. Close it and try again.`);
+  console.error(`Could not write ${command}.`);
   process.exit(1);
 }
+leave(aside);
 console.log(`mesh: ready, at ${command}`);
 if (!Bun.which("mesh")) console.log(`Add ${folder} to your PATH to run it by name.`);
 

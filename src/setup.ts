@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, join } from "node:path";
+import { packageRoot } from "./update";
 
 interface Program {
   name: string;
@@ -133,8 +134,7 @@ export async function startScript(program: string, args: string[], name?: string
 
 /** Adds the mesh to the programs here, and says how to add it to the ones that need a person. */
 export async function connectPrograms(log: (line: string) => void): Promise<boolean> {
-  // Of the bundle in plugin/, or of this file in src/.
-  const root = join(import.meta.dir, "..");
+  const root = packageRoot();
   if (!existsSync(join(root, "scripts", "setup.ts"))) throw new Error("Run rinci-mesh instead, or bun run setup in a clone of the mesh");
   const ok = await installPlugins(root, log);
   const missing = ompProfiles(homedir()).filter(({ ready }) => !ready);

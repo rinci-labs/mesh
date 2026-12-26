@@ -57,6 +57,7 @@ order: 10
 | --- | --- |
 | `mesh guide` | How to use it, step by step |
 | `mesh doctor` | Check the setup and say what to fix |
+| `mesh update` | Install the newest mesh from npm and connect omp, Claude Code and Tern to it again. A clone of the repository is left alone: pull it, then run `bun run setup` |
 | `mesh mcp` | Run the [MCP server](/docs/mcp/) |
 
 `MESH_ROOM` picks a room by label, `MESH_NAME` names an agent, and `MESH_HOME` moves the folder with the settings.

@@ -30,6 +30,8 @@ import { cleanPlaces, StartHost, type Wish } from "./places";
 import { reopen as openAgain } from "./reopen";
 import { cleanLook, lookOf, type Look } from "./look";
 import { cleanTurns, Shelf, type Turn } from "./share";
+import type { Subagent, SubagentStatus } from "./subagents";
+import { isClone, newerVersion } from "./update";
 import { cleanUsage, type Usage } from "./usage";
 
 const EVERY_MS = 1_000;
@@ -41,16 +43,41 @@ function cleanProgress(value: unknown): { done: number; total: number } | null {
 
 const line = (value: unknown, max: number) => cleanText(String(value ?? "")).replace(/\s+/g, " ").trim().slice(0, max);
 
+const SUBAGENTS_MAX = 16;
+const STATUSES: SubagentStatus[] = ["running", "done", "failed", "aborted"];
+
+/** Exactly what the panel draws of each, and no more of them than it shows. */
+function cleanSubagents(value: unknown): Subagent[] {
+  if (!Array.isArray(value)) return [];
+  const number = (given: unknown, max: number) => (typeof given === "number" && Number.isFinite(given) && given >= 0 ? Math.min(given, max) : undefined);
+  return value.slice(0, SUBAGENTS_MAX).flatMap((item: unknown) => {
+    const { id, agent, task, status, depth, tool, model, tools, context, cost, started, ended } = (item ?? {}) as Record<string, unknown>;
+    const name = line(id, 48);
+    if (!name || !STATUSES.includes(status as SubagentStatus)) return [];
+    const { name: toolName, intent } = (tool ?? {}) as { name?: unknown; intent?: unknown };
+    return [{
+      id: name, agent: line(agent, 32), task: line(task, 160), status: status as SubagentStatus,
+      depth: Math.floor(number(depth, 6) ?? 0), tools: Math.floor(number(tools, 1e6) ?? 0),
+      ...(toolName ? { tool: { name: line(toolName, 32), intent: line(intent, 120) } } : {}),
+      ...(model ? { model: line(model, 60) } : {}),
+      context: number(context, 1), cost: number(cost, 1e6), started: number(started, 1e15) ?? 0, ended: number(ended, 1e15),
+    }];
+  });
+}
+
 function cleanRepo(value: unknown): { repo: string; branch: string } {
   const { name, branch } = (value ?? {}) as { name?: unknown; branch?: unknown };
   return { repo: line(name, 80), branch: line(branch, 80) };
 }
 
+/** How often the panel looks for a newer mesh. */
+const UPDATE_MS = 6 * 60 * 60_000;
+
 export async function watch(store: Store, invite: string): Promise<never> {
   const [room, device] = await Promise.all([openInvite(invite), store.device()]);
   const label = store.currentLabel() ?? "";
   const shelf = new Shelf(store, device);
-  const doing = new Map<string, { state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null; repo: string; branch: string; look: Look; spawn: SpawnRequest | null }>();
+  const doing = new Map<string, { state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null; subagents: Subagent[]; repo: string; branch: string; look: Look; spawn: SpawnRequest | null }>();
   /** When an agent left. One that is soon back, as after a new name, tells only what changed since. */
   const gone = new Map<string, number>();
   /** Those that sent a look. Others run a version that cannot change it. */
@@ -59,6 +86,12 @@ export async function watch(store: Store, invite: string): Promise<never> {
   // Text cut in the middle of an emoji is no valid text, and the panel would drop the whole line.
   const print = (value: object) =>
     console.log(JSON.stringify(value, (_, part: unknown) => (typeof part === "string" ? part.toWellFormed() : part)));
+  // Whether a newer mesh is out, for the panel to offer. A clone is its owner's to update.
+  if (!isClone()) {
+    const check = () => void newerVersion().then((newer) => newer && print({ update: newer }), () => {});
+    check();
+    setInterval(check, UPDATE_MS).unref();
+  }
   const noteOf = async (pub: string) =>
     pub === device.pub ? "this device" : store.config().trusted[pub] || (await fingerprint(pub));
   /** Says from which device each message came: a name alone could be anybody's. */
@@ -84,7 +117,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
     onMessage: () => {},
     onShare(from, data, sentAt) {
       if (host.receive(from, data, sentAt) || answering.receive(from, data, sentAt) || images.receive(from, data)) return;
-      const { t, state, task, usage, doing: now, progress, repo, look, spawn, ok, text, turns, writing, private: hidden } = (data ?? {}) as Record<string, unknown>;
+      const { t, state, task, usage, doing: now, progress, subagents, repo, look, spawn, ok, text, turns, writing, private: hidden } = (data ?? {}) as Record<string, unknown>;
       if ((t === "chat" || t === "writing") && from.id === open) {
         if (t === "chat") said = { of: from.id, private: hidden === true, turns: cleanTurns(turns) };
         // The turns come first, but another chat can have been open in between.
@@ -105,7 +138,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
       const since = !known ? 0 : known.state === state ? known.since : Date.now();
       const shown = cleanLook(look ?? {}, lookOf(from.id))!;
       if (look) dressable.add(from.id);
-      doing.set(from.id, { state, task: line(task, 120), since, usage: cleanUsage(usage), doing: line(now, 200), progress: cleanProgress(progress), ...cleanRepo(repo), look: shown, spawn: from.device === device.pub ? cleanSpawn(spawn) : null });
+      doing.set(from.id, { state, task: line(task, 120), since, usage: cleanUsage(usage), doing: line(now, 200), progress: cleanProgress(progress), subagents: cleanSubagents(subagents), ...cleanRepo(repo), look: shown, spawn: from.device === device.pub ? cleanSpawn(spawn) : null });
       void show();
     },
   });
@@ -116,7 +149,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
     const note = peer.device === device.pub ? "this device" : store.config().trusted[peer.device] || peer.fingerprint;
     // A stranger chose its own name, so it is not shown.
     if (!approved) return { id: peer.id, approved, device: peer.fingerprint, fingerprint: peer.fingerprint };
-    const now = doing.get(peer.id) ?? { state: "unknown", task: "", since: 0, usage: null, doing: "", progress: null, repo: "", branch: "", look: lookOf(peer.id), spawn: null };
+    const now = doing.get(peer.id) ?? { state: "unknown", task: "", since: 0, usage: null, doing: "", progress: null, subagents: [], repo: "", branch: "", look: lookOf(peer.id), spawn: null };
     return { id: peer.id, approved, name: peer.name, kind: peer.kind, folder: peer.folder, device: note, fingerprint: peer.fingerprint, dressable: dressable.has(peer.id), ...now, ...(dressable.has(peer.id) ? {} : { look: cleanLook(given[peer.id] ?? {}, now.look)! }) };
   };
 

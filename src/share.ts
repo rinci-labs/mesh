@@ -84,8 +84,11 @@ export function action(name: unknown, input: unknown): string {
   const given = isObject(input) ? input : {};
   // omp's edit names its files inside the script.
   const edited = typeof given.input === "string" ? [...given.input.matchAll(/^@@:open (.+)$/gm)].map(([, path]) => path).join(", ") : "";
-  const subject = edited || ["command", "file_path", "path", "pattern", "query", "url", "title", "description", "to"]
-    .map((field) => given[field]).find((value) => typeof value === "string" && value) || "";
+  const field = ["command", "file_path", "path", "pattern", "query", "url", "title", "description", "to"]
+    .find((name) => typeof given[name] === "string" && given[name]);
+  // What a command or a script is for reads better than its text; a path says more than its intent.
+  const intent = typeof given.i === "string" ? given.i.trim() : "";
+  const subject = edited || (intent && (!field || field === "command") ? intent : String(field ? given[field] : ""));
   // Credentials go first: cut in half, they would not be recognized.
   return oneLine(`${String(name ?? "tool")}${subject ? `: ${redact(cleanText(String(subject)))}` : ""}`, 200);
 }

@@ -9,6 +9,7 @@ import type { Change, Detail, Task } from "./detail";
 import { notePane } from "./reopen";
 import { Store } from "./store";
 import { action, FOLDER_ENTRY, sharedText, shortId } from "./share";
+import { subagents } from "./subagents";
 import { OmpLimits, type Usage } from "./usage";
 import { MAX_WAIT_SECONDS, MeshSession, type SendArguments, type SpawnArguments } from "./session";
 
@@ -235,7 +236,10 @@ export default function mesh(pi: ExtensionAPI) {
         return true;
       },
       notify: (message) => ctx.ui.notify(message, "warning"),
-      activity: () => ({ state: working ? "working" : "idle", task: pi.getSessionName() ?? "", usage: usage(), doing, progress: progress() }),
+      activity: () => {
+        const subs = subagents.list();
+        return { state: working ? "working" : "idle", task: pi.getSessionName() ?? "", usage: usage(), doing, progress: progress(), ...(subs.length ? { subagents: subs } : {}) };
+      },
       where: () => current?.cwd ?? ctx.cwd,
       detail,
       change,
@@ -254,6 +258,8 @@ export default function mesh(pi: ExtensionAPI) {
       },
     });
     if (!session) return;
+    const active = session;
+    subagents.onChange = () => active.changed();
     registerTools(session);
     noteTab(ctx);
   }
@@ -270,9 +276,9 @@ export default function mesh(pi: ExtensionAPI) {
     if (session) return { systemPrompt: [...event.systemPrompt, `${INSTRUCTIONS} ${session.identity()}`] };
   });
 
-  // Subagents have their own turns; the panel shows the main session.
+  // Subagents have their own turns; the panel shows them under the main session.
   pi.on("agent_start", (_event, ctx) => {
-    if (ctx.agent.kind !== "main") return;
+    if (ctx.agent.kind !== "main") return subagents.turn(ctx);
     working = true;
     current = ctx;
     session?.changed();
@@ -292,6 +298,7 @@ export default function mesh(pi: ExtensionAPI) {
     noted.clear();
     if (session) noteTab(ctx);
     if (reason === "fork") return noteFolders();
+    subagents.clear();
     folders.clear();
     folders.add(ctx.cwd);
     recallFolders(ctx);
@@ -304,8 +311,13 @@ export default function mesh(pi: ExtensionAPI) {
     if (session) noteTab(ctx);
     noteFolders();
   });
-  pi.on("agent_end", (_event, ctx) => {
-    if (ctx.agent.kind !== "main") return;
+
+  pi.on("turn_end", (_event, ctx) => {
+    if (ctx.agent.kind !== "main") subagents.replied(ctx);
+  });
+
+  pi.on("agent_end", (event, ctx) => {
+    if (ctx.agent.kind !== "main") return subagents.end(ctx, event.messages);
     working = false;
     doing = "";
     session?.changed();
@@ -314,12 +326,22 @@ export default function mesh(pi: ExtensionAPI) {
     if (ctx.agent.kind === "main" && message.role === "assistant") answer = message;
   });
   pi.on("tool_execution_start", (event, ctx) => {
-    if (ctx.agent.kind !== "main") return;
-    doing = action(event.toolName, event.args);
-    session?.changed();
+    if (event.toolName === "task") subagents.assign(event.args);
+    // omp takes the intent out of the arguments and hands it on by itself.
+    const args = event.intent && typeof event.args === "object" && event.args !== null ? { ...event.args, i: event.intent } : event.args;
+    const now = action(event.toolName, args);
+    if (ctx.agent.kind === "main") {
+      doing = now;
+      return session?.changed();
+    }
+    // Without the tool's name: the card of a subagent shows it on its own.
+    const prefix = `${event.toolName}: `;
+    subagents.tool(ctx, event.toolName, now.startsWith(prefix) ? now.slice(prefix.length) : "");
   });
 
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", (_event, ctx) => {
+    if (ctx.agent.kind !== "main") return subagents.close(ctx);
+    if (session) subagents.onChange = null;
     session?.stop();
     session = null;
   });

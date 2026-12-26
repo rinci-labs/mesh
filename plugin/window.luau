@@ -227,6 +227,10 @@ local ACTIONS: { [string]: { title: string, description: string, icon: string, r
 		title = "Check the mesh", description = "Say what works and what to fix", icon = "list-checks",
 		run = function(cx) in_tab(cx, "Mesh check", "doctor") end,
 	},
+	update = {
+		title = "Update the mesh", description = "Install the newest mesh and connect the programs to it", icon = "arrow-up",
+		run = function(cx) in_tab(cx, "Update the mesh", "update") end,
+	},
 }
 
 for id, action in ACTIONS do

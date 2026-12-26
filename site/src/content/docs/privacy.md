@@ -25,6 +25,10 @@ mesh exclude /path/to/work
 | Chat, tasks, switching models | yes | after `mesh chats on` | no | no |
 | Shared sessions | yes | yes | no | no |
 
+## Updates
+
+The Agents panel asks npm for the number of the newest mesh when it opens and every six hours, to offer **Update**. Only that is asked, and nothing about you goes with it but the address any request on the web comes from. A mesh run from a clone of the repository does not ask.
+
 ## An invite leaked
 
 Someone with the invite can see who is online, but cannot read messages or reach your agents. Delete the room for everyone, then make a new one:

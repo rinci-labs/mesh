@@ -20,6 +20,11 @@ type Usage = { model: string, tokens: number?, window: number?, cost: number?, a
 -- `name` is "" until the user gives one. Animals and colors: src/look.ts.
 type Look = { name: string, animal: string, color: string, opacity: number?, blur: number?, speed: string?, box: number? }
 type Spawn = { id: string, name: string, task: string, folder: string, program: string, profile: string, model: string }
+-- An agent that omp started for a part of the work. Times are milliseconds since the epoch.
+type Sub = {
+	id: string, agent: string, task: string, status: string, depth: number, tool: { name: string, intent: string }?,
+	model: string?, tools: number, context: number?, cost: number?, started: number, ended: number?,
+}
 type Agent = {
 	-- Not `dressable`: it runs a version of the mesh that cannot change its look.
 	look: Look?, dressable: boolean?,
@@ -28,6 +33,7 @@ type Agent = {
 	id: string, approved: boolean, name: string?, kind: string?, folder: string?,
 	device: string, fingerprint: string, state: string?, task: string?, since: number?, usage: Usage?, doing: string?,
 	progress: { done: number, total: number }?, repo: string?, branch: string?,
+	subagents: { Sub }?,
 }
 type Session = { id: string, at: number, title: string, program: string, folder: string, turns: number, device: string }
 -- An agent on another device wants to read a session that is saved here.
@@ -86,6 +92,8 @@ type State = {
 	asked: string?,
 	-- No room on this machine yet.
 	setup: boolean,
+	-- A newer mesh on npm, to offer.
+	newer: string?,
 	-- The guide shows in place of a chat, once it is read.
 	guide: boolean, topics: { Topic }?,
 	page: Page?,
@@ -181,6 +189,15 @@ local function at_work(mesh: Mesh): number
 	local count = 0
 	for _, agent in mesh.agents do
 		count += if agent.approved and agent.state == "working" then 1 else 0
+	end
+	return count
+end
+
+-- Its subagents that still work.
+local function subs_at_work(agent: Agent): number
+	local count = 0
+	for _, sub in agent.subagents or {} do
+		count += if sub.status == "running" then 1 else 0
 	end
 	return count
 end
@@ -752,6 +769,8 @@ local function connect(state: State, cx: any)
 				end
 				if data.setup then
 					state.setup, state.mesh = true, nil
+				elseif data.update then
+					state.newer = if type(data.update) == "string" then string.sub(data.update, 1, 20) else nil
 				elseif data.agents then
 					state.setup = false
 					local ask = if data.asks then data.asks[#data.asks] else nil
@@ -1329,6 +1348,81 @@ local function limits(mesh: Mesh): { any }
 	return { ui.node("col", { key = "limits", gap = "sm" }, rows) }
 end
 
+-- One subagent, as omp's own Agent Hub draws it. `compact` leaves out what a card has no room for.
+local function sub_node(sub: Sub, compact: boolean): any
+	local now = os.time() * 1000
+	local running = sub.status == "running"
+	local intent = if sub.tool and sub.tool.intent ~= "" then sub.tool.intent else nil
+	return ui.node("agent", {
+		key = "sub-" .. key_of(sub.id), name = sub.id, status = sub.status, depth = sub.depth,
+		agent = if sub.agent ~= "" and sub.agent ~= "task" then sub.agent else nil,
+		task = if sub.task ~= "" then sub.task else nil,
+		model = if compact then nil else sub.model,
+		stats = {
+			tools = sub.tools,
+			context = if compact then nil else sub.context,
+			cost = if compact then nil else sub.cost,
+			age = if sub.started > 0 then math.max(0, now - sub.started) else nil,
+			took = if sub.ended and sub.started > 0 then math.max(0, sub.ended - sub.started) else nil,
+		},
+		tool = if running and sub.tool then { name = sub.tool.name, intent = intent } else nil,
+	})
+end
+
+-- Under a card: those at work, and how many more there are.
+local SUBS_ON_CARD = 3
+
+local function card_subs(agent: Agent): any?
+	local subs = agent.subagents
+	if not subs or #subs == 0 then
+		return nil
+	end
+	local rows: { any } = {}
+	local running, done = 0, 0
+	for _, sub in subs do
+		if sub.status == "running" then
+			running += 1
+			if running <= SUBS_ON_CARD then
+				table.insert(rows, sub_node(sub, true))
+			end
+		else
+			done += 1
+		end
+	end
+	local rest: { string } = {}
+	if running > SUBS_ON_CARD then
+		table.insert(rest, "+" .. (running - SUBS_ON_CARD) .. " working")
+	end
+	if done > 0 then
+		table.insert(rest, done .. (if done == 1 then " subagent" else " subagents") .. " done")
+	end
+	if #rest > 0 then
+		table.insert(rows, one_line({ span(table.concat(rest, " · "), "dim") }, true))
+	end
+	return ui.node("col", { key = "subs", gap = "none" }, rows)
+end
+
+-- All its subagents, over the chat. It folds, and stays as the user left it.
+local function subagents_box(state: State, agent: Agent, prefix: string): any?
+	local subs = agent.subagents
+	if not subs or #subs == 0 then
+		return nil
+	end
+	local rows: { any } = {}
+	for _, sub in subs do
+		table.insert(rows, sub_node(sub, false))
+	end
+	local running = subs_at_work(agent)
+	return ui.node("section", { key = "subagents", head = prefix .. ".subagents.head", collapsible = true, collapsed = state.folded.subagents == true }, {
+		ui.node("row", { key = "head", align = "center", gap = "sm" }, given(
+			ui.node("icon", { name = "users", tone = "muted" }),
+			ui.text({ span("Subagents"), span("  " .. #subs, "dim") }),
+			if running > 0 then ui.text({ span(running .. " working", "accent") }) else nil
+		)),
+		ui.node("col", { key = "items", gap = "none" }, rows),
+	})
+end
+
 local CARD_MENU = {
 	{ id = "looks", label = "Rename…", icon = "edit" }, { id = "sharing", label = "Share and add agents…", icon = "share" }, { id = "copy", hidden = true },
 }
@@ -1363,15 +1457,16 @@ local function agent_row(mesh: Mesh, agent: Agent, group: string?): any
 			framed(agent.kind, agent.look, {
 				key = tint(agent), size = "md", status = if working then "pending" elseif agent.state == "idle" then "success" else "muted",
 			}),
-			ui.node("col", { key = "about", grow = 1, shrink = 1, gap = "none" }, {
-				ui.node("row", { align = "center", gap = "sm" }, {
+			ui.node("col", { key = "about", grow = 1, shrink = 1, gap = "none" }, given(
+				ui.node("row", { key = "top", align = "center", gap = "sm" }, {
 					one_line(if name then { span(name, "strong"), span(if task ~= "" then "  " .. task else "", "muted") }
 						else { span(if task ~= "" then task else speaker(agent, agent.kind or ""), "strong") }, true),
 					one_line({ span(ago(agent.since), "dim") }),
 				}),
-				ui.node("row", { align = "center", gap = "sm" }, second),
-				ui.node("row", { align = "center", gap = "sm" }, third),
-			}),
+				ui.node("row", { key = "now", align = "center", gap = "sm" }, second),
+				ui.node("row", { key = "where", align = "center", gap = "sm" }, third),
+				card_subs(agent)
+			)),
 		}),
 	})
 end
@@ -1436,7 +1531,10 @@ local function side(state: State, mesh: Mesh): any
 		ui.node("row", { key = "head", justify = "between", align = "center" }, {
 			ui.text({ span("Agents", "title"), if online then span("  ● ", "success") else span("  ● ", "warning"),
 				span(if online then mesh.room else "Reconnecting", "muted") }),
-			ui.node("row", { key = "tools", align = "center", gap = "xs" }, {
+			ui.node("row", { key = "tools", align = "center", gap = "xs" }, given(
+				if state.newer then ui.node("button", {
+					key = "update", icon = "arrow-up", text = "Update", size = "sm", variant = "primary", title = "mesh " .. state.newer .. " is out", actions = { click = "update" },
+				}) else nil,
 				ui.node("button", { key = "new", icon = "plus", text = "New", size = "sm", title = "Start an agent in a folder", actions = { click = "new" } }),
 				ui.node("button", { key = "fold", icon = "sidebar", size = "sm", variant = "quiet", title = "Fold the list", actions = { click = "fold" } }),
 				ui.node("menu", { key = "more", trigger = "quiet", size = "sm", align = "end", title = "Devices and settings", items = given(
@@ -1453,6 +1551,7 @@ local function side(state: State, mesh: Mesh): any
 					{ id = "exclude", label = "Keep a folder out…", icon = "folder" },
 					{ id = "setup", label = "Connect programs…", icon = "plug" },
 					{ id = "doctor", label = "Check the mesh", icon = "list-checks" },
+					{ id = "update", label = if state.newer then "Update to " .. state.newer .. "…" else "Update the mesh…", icon = "arrow-up" },
 					"-",
 					{ header = "Group agents by" },
 					{ id = "by-repo", label = "Repository", radio = "by", checked = state.by == "repo" },
@@ -1461,8 +1560,8 @@ local function side(state: State, mesh: Mesh): any
 					{ id = "by-device", label = "Device", radio = "by", checked = state.by == "device" },
 					"-",
 					{ id = "guide", label = "How to…", icon = "help" }
-				) }),
-			}),
+				) })
+			)),
 		}),
 	}
 	if online then
@@ -1531,9 +1630,13 @@ local function safe(text: string): string
 	return (string.gsub(text, "rinci%-mesh:", "rinci-mesh" .. broken .. ":"))
 end
 
+-- By the tool's name in lower case, of omp and of Claude Code, and the mesh's own in words: see step_of.
 local ICONS = {
-	bash = "terminal", read = "file", edit = "edit", write = "edit", grep = "search", glob = "search",
-	find = "search", web_search = "globe", webfetch = "globe", websearch = "globe",
+	bash = "terminal", read = "doc", edit = "pen", write = "pen", multiedit = "pen", notebookedit = "pen", ast_edit = "pen",
+	grep = "search", glob = "search", find = "search", ast_grep = "search", lsp = "braces", eval = "code", debug = "bug",
+	web_search = "globe", webfetch = "globe", websearch = "globe", browser = "globe",
+	task = "users", agent = "users", todo = "list-checks", todowrite = "list-checks", ask = "help", wait = "clock",
+	message = "message", ["read messages"] = "inbox", ["read a session"] = "history", ["look who is online"] = "users", ["ask to start an agent"] = "user",
 }
 
 -- What the agent did, folded into one line; the last one is live while it works.
@@ -2243,6 +2346,7 @@ type Task = { title: string, about: string, icon: string, button: string, comman
 local TASKS: { [string]: Task } = {
 	doctor = { title = "Check the mesh", about = "What works on this device, and what to fix", icon = "list-checks", button = "Check again", command = { "doctor" }, at_once = true },
 	setup = { title = "Connect programs", about = "Adds the mesh to omp, Claude Code and Tern on this device. Agents that are open join after a restart.", icon = "plug", button = "Connect", command = { "setup" } },
+	update = { title = "Update the mesh", about = "Installs the newest mesh from npm, in a terminal, and connects omp, Claude Code and Tern to it again. Open agents and this panel use it once reopened.", icon = "arrow-up", button = "Update", command = { "update" }, tab = true },
 	chatsoff = { title = "Keep chats on this device", about = "Your other devices no longer read the chats here, switch models or share sessions.", icon = "eye-off", button = "Keep them here", command = { "chats", "off" } },
 	chatson = { title = "Open chats to my devices", about = "The devices approved here can then read the chats of agents here, switch their model and share their sessions.", icon = "eye", button = "Open a terminal", command = { "chats", "on" }, tab = true },
 	invite = { title = "Invite a device", about = "Shows the invite of this room and what to do with it on the other device. Whoever has the invite can join, so give it to nobody else.", icon = "link", button = "Show the invite", command = { "invite" }, tab = true },
@@ -2396,6 +2500,10 @@ local function pane(state: State, mesh: Mesh): any
 		local list = tasks(if online then state.detail else nil)
 		if list then
 			table.insert(children, 3, list)
+		end
+		local subs = subagents_box(state, agent, prefix)
+		if subs then
+			table.insert(children, 2, subs)
 		end
 		if online and agent.spawn then
 			table.insert(children, spawn_box(agent, agent.spawn, state.starting ~= nil))
@@ -2722,8 +2830,13 @@ tern.block.define("panel", {
 		return { by = state.by, folded = state.folded, slim = state.slim }
 	end,
 	title = function(state: State)
-		local working = if state.mesh then at_work(state.mesh) else 0
-		return if working > 0 then "Agents · " .. working .. " working" else "Agents"
+		local working, subs = 0, 0
+		for _, agent in if state.mesh then state.mesh.agents else {} do
+			working += if agent.approved and agent.state == "working" then 1 else 0
+			subs += if agent.approved then subs_at_work(agent) else 0
+		end
+		local title = if working > 0 then "Agents · " .. working .. " working" else "Agents"
+		return if subs > 0 then title .. " · " .. subs .. (if subs == 1 then " subagent" else " subagents") else title
 	end,
 	key = function(state: State, key, cx: any): boolean
 		if key.name == "v" and (key.ctrl or key.meta) and not (key.alt or key.shift) then
@@ -2803,7 +2916,7 @@ tern.block.define("panel", {
 			end
 			state.chosen = true
 		elseif ev.ev == "toggle" then
-			local key = string.match(ev.id, "%.list%.([^%.]+)$")
+			local key = string.match(ev.id, "%.list%.([^%.]+)$") or string.match(ev.id, "%.chat%.(subagents)$")
 			if key then
 				state.folded[key] = if state.folded[key] then nil else true
 			elseif state.page then

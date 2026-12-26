@@ -15,12 +15,14 @@ import { checkPrograms, connectPrograms, startable, startScript } from "./setup"
 import { claudeSessionFile, sharedText, Shelf, shortId } from "./share";
 import { findNetwork, openTunnel, reachable, serveRoom, type Tunnel } from "./serve";
 import { fingerprint, folderKey, newInvite, normalizeRelay, openInvite, readInvite, refuseProjectSettings, Store } from "./store";
+import { update } from "./update";
 import { watch } from "./watch";
 
 const HELP = `mesh: live messages between AI agents on any machine
 
   mesh guide                      how to use it, step by step
   mesh doctor                     check the setup and say what is missing
+  mesh update                     install the newest mesh from npm and connect the programs to it
 
 Rooms
   mesh relay LABEL --tunnel       run a room's relay on this machine, through a Cloudflare
@@ -474,6 +476,11 @@ async function main(): Promise<void> {
       return watch(store, savedInvite());
     case "guide":
       return console.log(values.json ? JSON.stringify(GUIDE) : guideText());
+    case "update":
+      // A link in a terminal can open this tab too.
+      if (values.pause && !confirm("Install the newest mesh from npm and connect omp, Claude Code and Tern to it again?")) return;
+      if (!(await update(console.log))) process.exitCode = 1;
+      return;
     case "setup":
       if (values.pause && !confirm("Add the mesh to omp, Claude Code and Tern on this machine?")) return;
       if (!(await connectPrograms(console.log))) process.exitCode = 1;

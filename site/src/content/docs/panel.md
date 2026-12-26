@@ -13,6 +13,8 @@ The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the comman
 
 **On the left,** a card for each agent on all your devices, grouped by repository, with those at work first. It shows what the agent is on, what it does right now, how many of its tasks are done, its branch, its model, and how full its context is. Above the cards are your devices: a light for each that is online, and how many agents run there. Click one to group the cards by device. A device with no agent open shows as online while [`mesh keep`](/docs/sessions/) runs on it. Below the cards are the sessions you shared and the limits of each account your agents use.
 
+**Subagents** that an omp agent starts show under its card while they work, each with its task, the tool it runs and for how long, and below that how many are done. Above its chat, **Subagents** lists them all, done or not, with their model, context and cost. Each agent's subagents of the last half hour stay there.
+
 **On the right,** the chat of the agent you picked, as it goes on. What it writes to another agent has a bubble of its own, such as “foxieee → Koala”, and so has the answer. An agent keeps the version it was opened with, so after an update its chat offers **Reopen**.
 
 ## Make it yours
@@ -37,6 +39,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | Write to an agent | Pick its card and type. Enter sends, Shift+Enter makes a new line |
 | Send images and files | Paste them with Ctrl+V, drop them on the panel, or press **+** in the field. On a phone that button opens a small page: tap **+** there for your photos, the camera or a file. Up to four in a message; the text names each, as `[Image #1]` or `[File #2]`, so you can say which one you mean. The agent sees an image. Of a file it only gets where it is on its device, and reads what it needs |
 | Rename an agent | Right-click its card, or hold it on a phone, then **Rename…** |
+| Update the mesh | **Update** at the top shows when a newer mesh is out, and **⋯** › **Update the mesh…** is always there. It runs `mesh update` in a terminal. Reopen this panel and your agents afterwards |
 | Update an open agent | **Reopen** above the field (omp in a tab of Tern). It restarts in its tab and goes on with the same session. For Claude Code, close it and run `claude -c`. For an agent on another device, that device has to [allow starts](/docs/devices/#start-agents-there) |
 | Go to the next agent | Up and Down in an empty field, or Alt+Up and Alt+Down |
 | Switch model or effort | The menus under the field (omp only) |
@@ -69,7 +72,7 @@ MCP clients still have a card, and you can write to them. MCP has no way to show
 
 ## Chats on other devices
 
-Title, repository, branch, state, usage and limits show on every approved device. Chats, tasks and model switching stay on the device where the agent runs, until you open them there:
+Title, repository, branch, state, usage and limits show on every approved device. Chats, tasks, subagents and model switching stay on the device where the agent runs, until you open them there:
 
 ```sh
 mesh chats on

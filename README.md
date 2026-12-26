@@ -16,7 +16,7 @@ Everything goes through each program's own plugin system. Nothing is patched, an
 
 Needs [Bun](https://bun.sh) 1.4 or later.
 
-**1. Install.** This puts the `mesh` command on the machine and adds the mesh to omp, Claude Code and Tern, where it finds them. The first time it then asks which room to use, and does step 2 for you. Run both again to update. To work on the mesh itself, clone this repository and run `bun run setup` in it instead.
+**1. Install.** This puts the `mesh` command on the machine and adds the mesh to omp, Claude Code and Tern, where it finds them. The first time it then asks which room to use, and does step 2 for you. To update later, run `mesh update`, or press **Update** in the Agents panel when it shows. To work on the mesh itself, clone this repository and run `bun run setup` in it instead.
 
 ```sh
 bun add -g @rinci/mesh
@@ -64,7 +64,7 @@ mesh keep --install
 
 ### Watch your agents
 
-In Tern, open the command palette and choose **Agents panel**. On the left each agent on all your devices has a card, grouped by repository, folder, state or device, those at work first: what it is on, what it does right now, how many of its tasks are done, its repository, branch, folder, device and model, and how full its context is. Below them are the sessions you shared. On the right is the chat of the one you picked, as it goes on, also while an answer is being written. Type to write to it: Enter sends, Shift+Enter makes a new line, Ctrl+V, a dropped file or the picture button adds an image, and the arrow keys in an empty field go to the next agent.
+In Tern, open the command palette and choose **Agents panel**. On the left each agent on all your devices has a card, grouped by repository, folder, state or device, those at work first: what it is on, what it does right now, how many of its tasks are done, its repository, branch, folder, device and model, and how full its context is. Under the card of an omp agent are the subagents it started, and above its chat all of them, with their task, tool, model, context and cost. Below the cards are the sessions you shared. On the right is the chat of the one you picked, as it goes on, also while an answer is being written. Type to write to it: Enter sends, Shift+Enter makes a new line, Ctrl+V, a dropped file or the picture button adds an image, and the arrow keys in an empty field go to the next agent.
 
 **New** starts omp or Claude Code with one or more repositories, here or [on another device](https://mesh.rin.ci/docs/devices/#start-agents-there) after `mesh starts on` there. It clones what is missing, and offers the omp profiles that have the mesh. The **…** menu has the rest: devices, rooms, folders to keep out, *Connect programs* and *How to…*. What shows a secret or needs your approval opens in a tab of its own, so that an agent cannot do it by itself.
 

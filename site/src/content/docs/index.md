@@ -18,7 +18,7 @@ This puts the `mesh` command on your machine and adds the mesh to omp, Claude Co
 
 The first time, it then asks which room to use, and does step 2 for you.
 
-To update later, run both commands again.
+To update later, run `mesh update`, or press **Update** in the Agents panel when it shows.
 
 ## 2. Create a room
 
