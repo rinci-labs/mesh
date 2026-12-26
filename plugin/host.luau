@@ -32,7 +32,8 @@ type Sub = {
 }
 -- What an agent waits for the user to answer: a tool call to allow, or a question in its own tab.
 -- `answers`: what this panel may answer, only for an agent on this device. `text` is "" when its chats are not shown here.
-type Wait = { id: string, kind: string, text: string, answers: { string }? }
+-- `options`: of a question, what it offers to pick from.
+type Wait = { id: string, kind: string, text: string, answers: { string }?, options: { string }? }
 type Agent = {
 	-- Not `dressable`: it runs a version of the mesh that cannot change its look.
 	look: Look?, dressable: boolean?,
@@ -2763,14 +2764,24 @@ local function wait_box(agent: Agent, wait: Wait, more: number): any
 		}))
 	end
 	local where = if agent.device == "this device" then "its tab" else "its tab on " .. agent.device
+	local options = if not approval and wait.options then wait.options else {}
+	local here = answers_here(agent)
 	local about = if approval and wait.answers then "Here, or in " .. where elseif approval then "Allow or deny it in " .. where
-		elseif answers_here(agent) then "Type your answer in the field below and press Enter" else "Answer it in " .. where
+		elseif here and #options > 0 then "Pick one, or type another answer below and press Enter"
+		elseif here then "Type your answer in the field below and press Enter" else "Answer it in " .. where
+	-- What it offers: a button each where a click answers it, else only to read.
+	local choices: { any } = {}
+	for n, option in options do
+		table.insert(choices, if here then ui.node("button", { key = "pick-" .. n, text = option, actions = { click = "pick-" .. n } })
+			else ui.node("text", { key = "pick-" .. n, spans = { span("• " .. option, "muted") }, wrap = "word" }))
+	end
 	return ui.node("col", { key = "wait", gap = "sm" }, given(
 		ui.node("row", { key = "top", align = "center", gap = "sm" }, {
 			ui.node("icon", { name = if approval then "lock" else "help", tone = "warning" }),
 			one_line({ span(if approval then "Allow this tool call?" else "It asks you", "strong"), span(if more > 0 then "  +" .. more .. " more" else "", "dim") }, true),
 		}),
 		if wait.text ~= "" then ui.node("scroll", { key = "text", max = { h = "6lines" } }, { ui.text({ span(wait.text, if approval then "code" else nil) }) }) else nil,
+		if #choices > 0 then ui.node("row", { key = "choices-" .. key_of(wait.id), gap = "sm", wrap = true }, choices) else nil,
 		ui.node("row", { key = "end", align = "center", justify = "between", gap = "md", wrap = true }, {
 			one_line({ span(about, "muted") }, true),
 			-- Its key names what the buttons answer.
@@ -3478,6 +3489,14 @@ tern.block.define("panel", {
 			if ask and state.mesh and state.mesh.asks then
 				tell(state, { answer = { id = ask.id, allow = ev.act == "let" } })
 				table.remove(state.mesh.asks, 1)
+			end
+			return
+		elseif ev.act and string.sub(ev.act, 1, 5) == "pick-" and agent then
+			-- The answer is the choice itself, sent as if typed: omp closes its form for it.
+			local waiting = need(agent)
+			local option = if waiting and waiting.options then waiting.options[tonumber(string.sub(ev.act, 6)) or 0] else nil
+			if waiting and option and answers_here(agent) and string.find(ev.id, ".choices-" .. key_of(waiting.id) .. ".", 1, true) then
+				post(state, agent, option)
 			end
 			return
 		elseif ev.act and string.sub(ev.act, 1, 5) == "wait-" and agent then

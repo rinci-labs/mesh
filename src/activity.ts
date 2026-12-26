@@ -35,6 +35,8 @@ export interface Wait {
   text: string;
   /** Of an approval that a panel may answer. */
   answers?: WaitAnswer[];
+  /** Of a question: what it offers to pick from. */
+  options?: string[];
 }
 
 export interface Activity {
@@ -289,7 +291,7 @@ export class ActivityFeed {
     for (const [id, watcher] of this.watchers) {
       // A command says as much as the chat it is in. That it waits for an answer, every panel may know.
       const [own, reads] = [this.watched.isOwn(watcher.device), this.mayRead(watcher.device, source)];
-      const asks = waits?.map(({ answers, text, ...wait }) => ({ ...wait, text: reads ? text : "", ...(own && answers ? { answers } : {}) }));
+      const asks = waits?.map(({ answers, text, options, ...wait }) => ({ ...wait, text: reads ? text : "", ...(own && answers ? { answers } : {}), ...(reads && options ? { options } : {}) }));
       const frame = {
         t: "activity", state: activity.state, task, usage, repo, look, ...(reads ? { doing, progress, subagents } : {}), ...(spawn && own ? { spawn } : {}),
         ...(asks?.length ? { waits: asks } : {}), ...(own && PANE ? { pane: PANE } : {}),
@@ -489,7 +491,11 @@ export function claudeActivity(id = process.env.CLAUDE_CODE_SESSION_ID, tasks = 
         // Its last word, still without an answer.
         if (call?.name === "AskUserQuestion" && typeof call.id === "string") {
           const words = redact(cleanText(String(call.input?.questions?.[0]?.question ?? "It asks you something"))).replace(/\s+/g, " ").trim().slice(0, 400);
-          asks = { id: call.id.slice(0, 100), kind: "ask", text: words };
+          const offered: unknown = call.input?.questions?.[0]?.options;
+          const options = Array.isArray(offered)
+            ? offered.slice(0, 8).map((option: { label?: unknown }) => redact(cleanText(String(option?.label ?? ""))).replace(/\s+/g, " ").trim().slice(0, 80)).filter(Boolean)
+            : [];
+          asks = { id: call.id.slice(0, 100), kind: "ask", text: words, ...(options.length ? { options } : {}) };
         }
       }
       if (entry.type === "assistant") state = entry.message?.stop_reason === "tool_use" || !entry.message?.stop_reason ? "working" : "idle";

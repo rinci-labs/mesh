@@ -17,13 +17,22 @@ import { MAX_WAIT_SECONDS, MeshSession, type SendArguments, type SpawnArguments 
 const WAIT_TEXT_MAX = 400;
 const shown = (text: string) => redact(cleanText(text)).replace(/\s+/g, " ").trim().slice(0, WAIT_TEXT_MAX);
 
-/** The question of an `ask` form: its first words, without the markup. */
-function question(args: unknown, intent: string | undefined): string {
+const OPTIONS_MAX = 8;
+const plain = (html: string) => html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, "\n").replace(/<[^>]*>/g, "\n")
+  .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+
+/** The question of an `ask` form, without the markup, and the choices it offers: a panel shows them to pick from. */
+function question(args: unknown, intent: string | undefined): Pick<Wait, "text" | "options"> {
   const { html } = (typeof args === "object" && args !== null ? args : {}) as { html?: unknown };
-  const text = typeof html === "string" ? html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, "\n").replace(/<[^>]*>/g, "\n") : "";
-  const first = text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
-  const words = first.replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
-  return shown(words || intent || "It asks you something");
+  const form = typeof html === "string" ? html : "";
+  const first = plain(form).split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+  // A choice is the label around a radio button or a box to tick, or an option of a list.
+  const choices = [
+    ...[...form.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label>/gi)].filter(([, inner]) => /<input\b[^>]*type\s*=\s*["']?(?:radio|checkbox)/i.test(inner!)).map(([, inner]) => inner!),
+    ...[...form.matchAll(/<option\b[^>]*>([\s\S]*?)<\/option>/gi)].map(([, inner]) => inner!),
+  ].map((inner) => shown(plain(inner)).slice(0, 80)).filter(Boolean);
+  const options = [...new Set(choices)].slice(0, OPTIONS_MAX);
+  return { text: shown(first || intent || "It asks you something"), ...(options.length ? { options } : {}) };
 }
 
 export default function mesh(pi: ExtensionAPI) {
@@ -380,7 +389,7 @@ export default function mesh(pi: ExtensionAPI) {
 
   pi.on("tool_execution_start", (event, ctx) => {
     if (event.toolName === "task") subagents.assign(event.args, ctx.agent.id);
-    if (event.toolName === "ask" && ctx.agent.kind === "main") waits.set(event.toolCallId, { wait: { id: event.toolCallId, kind: "ask", text: question(event.args, event.intent) } });
+    if (event.toolName === "ask" && ctx.agent.kind === "main") waits.set(event.toolCallId, { wait: { id: event.toolCallId, kind: "ask", ...question(event.args, event.intent) } });
     // omp takes the intent out of the arguments and hands it on by itself.
     const args = event.intent && typeof event.args === "object" && event.args !== null ? { ...event.args, i: event.intent } : event.args;
     const now = action(event.toolName, args);

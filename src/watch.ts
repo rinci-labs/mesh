@@ -74,10 +74,11 @@ const ANSWERS: WaitAnswer[] = ["once", "session", "deny"];
 function cleanWaits(value: unknown, own: boolean): Wait[] {
   if (!Array.isArray(value)) return [];
   return value.slice(0, WAITS_MAX).flatMap((item: unknown) => {
-    const { id, kind, text, answers } = (item ?? {}) as Record<string, unknown>;
+    const { id, kind, text, answers, options } = (item ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !/^[\w.:-]{1,100}$/.test(id) || (kind !== "approval" && kind !== "ask")) return [];
     const given = own && kind === "approval" && Array.isArray(answers) ? ANSWERS.filter((answer) => answers.includes(answer)) : [];
-    return [{ id, kind, text: line(text, 400), ...(given.length ? { answers: given } : {}) }];
+    const offered = kind === "ask" && Array.isArray(options) ? options.slice(0, 8).map((option) => line(option, 80)).filter(Boolean) : [];
+    return [{ id, kind, text: line(text, 400), ...(given.length ? { answers: given } : {}), ...(offered.length ? { options: offered } : {}) }];
   });
 }
 
