@@ -9,7 +9,7 @@ import { assertSendable, cleanName, cleanText, cleanUser, renderMessage, WakeBud
 import { cleanLook, lookOf } from "../src/look";
 import { Ear, pastedPaths, takeAttached } from "../src/attach";
 import { Images, imagesIn, shrink, withoutNames, whereabouts, withNames } from "../src/images";
-import { cloneAddress, StartHost } from "../src/places";
+import { CLOSED, cloneAddress, StartHost } from "../src/places";
 import { listedHash } from "../src/server";
 import { RoomCore } from "../relay/room";
 import { accessProof, AUTH_HEADER, fromBase64Url, LIMITS, messageStatement, sha256, sign, toBase64Url, utf8 } from "../src/protocol";
@@ -871,8 +871,10 @@ describe("agent safety", () => {
     expect(await look(root)).toMatchObject({ t: "folders", folders: [], error: expect.stringContaining("mesh starts on") });
     store.update((config) => void (config.starts = true));
     expect(await look(root)).toMatchObject({ path: root, folders: [{ name: "app", git: true }, { name: "Notes", git: false }], error: "" });
-    expect(await look(join(root, "missing"))).toMatchObject({ folders: [], error: "There is no such folder" });
-    expect(await look("relative/path")).toMatchObject({ folders: [], error: "Name the whole path" });
+    // Whether it is there, hidden or kept out, another device cannot tell.
+    for (const path of [join(root, "missing"), join(root, ".secret"), join(root, "client"), "relative/path"]) {
+      expect(await look(path)).toMatchObject({ folders: [], error: CLOSED });
+    }
   }, 20_000);
 
   test("an image reaches another device whole, and one that was changed does not", async () => {

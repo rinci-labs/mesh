@@ -346,8 +346,8 @@
 	background: var(--bg-3);
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
-/* A request for another agent, right above the field and made like it. */
-[data-surface^='plugin.mesh.'] [data-id$='.chat.spawn'] {
+/* A request for another agent, or what an agent waits for, right above the field and made like it. */
+[data-surface^='plugin.mesh.'] :is([data-id$='.chat.spawn'], [data-id$='.chat.wait']) {
 	box-sizing: border-box;
 	position: relative;
 	z-index: 1;
@@ -361,11 +361,11 @@
 	box-shadow: inset 0 0 0 1px var(--l2), 0 4px 12px rgb(0 0 0 / 0.14);
 	animation: mesh-ask 0.24s ease-out;
 }
-[data-surface^='plugin.mesh.'] [data-id$='.chat.spawn.task'] {
+[data-surface^='plugin.mesh.'] :is([data-id$='.chat.spawn.task'], [data-id$='.chat.wait.text']) {
 	border-radius: var(--r-ctl);
 	background: var(--fill-2);
 }
-[data-surface^='plugin.mesh.'] [data-id$='.chat.spawn.task'] > .sf-scroll-view {
+[data-surface^='plugin.mesh.'] :is([data-id$='.chat.spawn.task'], [data-id$='.chat.wait.text']) > .sf-scroll-view {
 	padding: 10px 12px !important;
 }
 [data-surface^='plugin.mesh.'] [data-id$='.chat.spawn.top.about'] {
@@ -377,12 +377,19 @@
 }
 /* On a phone the two answers share the width. */
 @container mesh (width < 640px) {
-	[data-surface^='plugin.mesh.'] [data-id$='.chat.spawn.end.acts'] {
+	[data-surface^='plugin.mesh.'] :is([data-id$='.chat.spawn.end.acts'], [data-id*='.chat.wait.end.acts-']) {
 		flex: 1 1 100%;
 	}
-	[data-surface^='plugin.mesh.'] [data-id$='.chat.spawn.end.acts'] > .sf-button {
+	[data-surface^='plugin.mesh.'] :is([data-id$='.chat.spawn.end.acts'], [data-id*='.chat.wait.end.acts-']) > .sf-button {
 		flex: 1 1 0;
 		justify-content: center;
+	}
+	/* Up to four: two to a line, so that none is cut. */
+	[data-surface^='plugin.mesh.'] [data-id*='.chat.wait.end.acts-'] {
+		flex-wrap: wrap;
+	}
+	[data-surface^='plugin.mesh.'] [data-id*='.chat.wait.end.acts-'] > .sf-button {
+		flex: 1 1 40%;
 	}
 }
 [data-surface^='plugin.mesh.'] .sf-image[data-id*='.scene-'] {

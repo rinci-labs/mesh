@@ -386,6 +386,10 @@ export class MeshSession {
 
   private async change(change: Change): Promise<string> {
     if (change.spawn) return this.answerSpawn(change.spawn);
+    if (change.approval) {
+      if (!this.options.change) throw new Error("This program does not take answers from a panel");
+      return this.options.change(change);
+    }
     if (change.look) {
       this.dress(await this.current(), cleanLook(change.look, this.look)!);
       return "Saved";

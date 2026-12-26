@@ -19,7 +19,7 @@
  *                                         with the "session" that the detail named
  */
 import { readFileSync, statSync } from "node:fs";
-import { WATCH_MS, type SpawnRequest } from "./activity";
+import { WATCH_MS, type SpawnRequest, type Wait, type WaitAnswer } from "./activity";
 import { hasAgent, KEEPER, MeshClient, MONITOR, type Peer } from "./client";
 import { cleanDetail, isOutdated, type Change } from "./detail";
 import { cleanName, cleanText, cleanUser } from "./guard";
@@ -52,17 +52,32 @@ function cleanSubagents(value: unknown): Subagent[] {
   if (!Array.isArray(value)) return [];
   const number = (given: unknown, max: number) => (typeof given === "number" && Number.isFinite(given) && given >= 0 ? Math.min(given, max) : undefined);
   return value.slice(0, SUBAGENTS_MAX).flatMap((item: unknown) => {
-    const { id, agent, task, status, depth, tool, model, tools, context, cost, started, ended } = (item ?? {}) as Record<string, unknown>;
+    const { id, key, agent, task, status, depth, tool, model, tools, context, cost, started, ended } = (item ?? {}) as Record<string, unknown>;
     const name = line(id, 48);
     if (!name || !STATUSES.includes(status as SubagentStatus)) return [];
     const { name: toolName, intent } = (tool ?? {}) as { name?: unknown; intent?: unknown };
     return [{
-      id: name, agent: line(agent, 32), task: line(task, 160), status: status as SubagentStatus,
+      // One of an older mesh has no key: its name is one within its parent.
+      id: name, key: typeof key === "string" && /^[\w.-]{1,64}$/.test(key) ? key : name, agent: line(agent, 32), task: line(task, 160), status: status as SubagentStatus,
       depth: Math.floor(number(depth, 6) ?? 0), tools: Math.floor(number(tools, 1e6) ?? 0),
       ...(toolName ? { tool: { name: line(toolName, 32), intent: line(intent, 120) } } : {}),
       ...(model ? { model: line(model, 60) } : {}),
       context: number(context, 1), cost: number(cost, 1e6), started: number(started, 1e15) ?? 0, ended: number(ended, 1e15),
     }];
+  });
+}
+
+const WAITS_MAX = 8;
+const ANSWERS: WaitAnswer[] = ["once", "session", "deny"];
+
+/** What it waits for the user to answer. Answers only from an agent of this device, which alone takes them. */
+function cleanWaits(value: unknown, own: boolean): Wait[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, WAITS_MAX).flatMap((item: unknown) => {
+    const { id, kind, text, answers } = (item ?? {}) as Record<string, unknown>;
+    if (typeof id !== "string" || !/^[\w.:-]{1,100}$/.test(id) || (kind !== "approval" && kind !== "ask")) return [];
+    const given = own && kind === "approval" && Array.isArray(answers) ? ANSWERS.filter((answer) => answers.includes(answer)) : [];
+    return [{ id, kind, text: line(text, 400), ...(given.length ? { answers: given } : {}) }];
   });
 }
 
@@ -78,7 +93,10 @@ export async function watch(store: Store, invite: string): Promise<never> {
   const [room, device] = await Promise.all([openInvite(invite), store.device()]);
   const label = store.currentLabel() ?? "";
   const shelf = new Shelf(store, device);
-  const doing = new Map<string, { state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null; subagents: Subagent[]; repo: string; branch: string; look: Look; spawn: SpawnRequest | null }>();
+  const doing = new Map<string, {
+    state: string; task: string; since: number; usage: Usage | null; doing: string; progress: { done: number; total: number } | null; subagents: Subagent[];
+    repo: string; branch: string; look: Look; spawn: SpawnRequest | null; waits: Wait[]; pane: string;
+  }>();
   /** When an agent left. One that is soon back, as after a new name, tells only what changed since. */
   const gone = new Map<string, number>();
   /** Those that sent a look. Others run a version that cannot change it. */
@@ -118,7 +136,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
     onMessage: () => {},
     onShare(from, data, sentAt) {
       if (host.receive(from, data, sentAt) || answering.receive(from, data, sentAt) || images.receive(from, data)) return;
-      const { t, state, task, usage, doing: now, progress, subagents, repo, look, spawn, ok, text, turns, writing, private: hidden } = (data ?? {}) as Record<string, unknown>;
+      const { t, state, task, usage, doing: now, progress, subagents, repo, look, spawn, waits, pane, ok, text, turns, writing, private: hidden } = (data ?? {}) as Record<string, unknown>;
       if ((t === "chat" || t === "writing") && from.id === open) {
         if (t === "chat") said = { of: from.id, private: hidden === true, turns: cleanTurns(turns) };
         // The turns come first, but another chat can have been open in between.
@@ -140,7 +158,11 @@ export async function watch(store: Store, invite: string): Promise<never> {
       const since = !known ? 0 : known.state === state ? known.since : Date.now();
       const shown = cleanLook(look ?? {}, lookOf(from.id))!;
       if (look) dressable.add(from.id);
-      doing.set(from.id, { state, task: line(task, 120), since, usage: cleanUsage(usage), doing: line(now, 200), progress: cleanProgress(progress), subagents: cleanSubagents(subagents), ...cleanRepo(repo), look: shown, spawn: from.device === device.pub ? cleanSpawn(spawn) : null });
+      const own = from.device === device.pub;
+      doing.set(from.id, {
+        state, task: line(task, 120), since, usage: cleanUsage(usage), doing: line(now, 200), progress: cleanProgress(progress), subagents: cleanSubagents(subagents), ...cleanRepo(repo), look: shown,
+        spawn: own ? cleanSpawn(spawn) : null, waits: cleanWaits(waits, own), pane: own && typeof pane === "string" && /^\d{1,20}$/.test(pane) ? pane : "",
+      });
       void show();
     },
   });
@@ -151,7 +173,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
     const note = peer.device === device.pub ? "this device" : store.config().trusted[peer.device] || peer.fingerprint;
     // A stranger chose its own name, so it is not shown.
     if (!approved) return { id: peer.id, approved, device: peer.fingerprint, fingerprint: peer.fingerprint };
-    const now = doing.get(peer.id) ?? { state: "unknown", task: "", since: 0, usage: null, doing: "", progress: null, subagents: [], repo: "", branch: "", look: lookOf(peer.id), spawn: null };
+    const now = doing.get(peer.id) ?? { state: "unknown", task: "", since: 0, usage: null, doing: "", progress: null, subagents: [], repo: "", branch: "", look: lookOf(peer.id), spawn: null, waits: [], pane: "" };
     return { id: peer.id, approved, name: peer.name, kind: peer.kind, folder: peer.folder, device: note, fingerprint: peer.fingerprint, dressable: dressable.has(peer.id), ...now, ...(dressable.has(peer.id) ? {} : { look: cleanLook(given[peer.id] ?? {}, now.look)! }) };
   };
 
@@ -244,7 +266,7 @@ export async function watch(store: Store, invite: string): Promise<never> {
     const other = places ?? begin?.device ?? reopen?.device ?? browse?.device;
     const path = typeof browse?.path === "string" ? browse.path : "";
     if (browse && other === "this device") {
-      print({ browsed: { device: other, ...browseHere(store, path) } });
+      print({ browsed: { device: other, ...(await browseHere(store, path)) } });
     } else if (reopen && other === "this device") {
       await openAgain(store.dir, reopen.session).then((text) => print({ reopened: { ok: true, text } }),
         (error: unknown) => print({ reopened: { ok: false, text: error instanceof Error ? error.message : String(error) } }));

@@ -197,8 +197,16 @@ export class Store {
   }
 
   isExcluded(folder: string): boolean {
-    const key = folderKey(folder);
-    return this.config().excluded.some((entry) => key === entry || key.startsWith(entry.endsWith(sep) ? entry : entry + sep));
+    return this.excluder()(folder);
+  }
+
+  /** Tells whether a folder is kept out, reading the settings once: for many folders in a row. */
+  excluder(): (folder: string) => boolean {
+    const excluded = this.config().excluded.map((entry) => (entry.endsWith(sep) ? entry : entry + sep));
+    return (folder) => {
+      const key = folderKey(folder);
+      return excluded.some((entry) => key + sep === entry || key.startsWith(entry));
+    };
   }
 
   /** One writer at a time, so that two commands at once cannot undo each other. */

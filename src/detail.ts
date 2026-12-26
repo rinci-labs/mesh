@@ -32,6 +32,8 @@ export interface Change {
   look?: Record<string, unknown>;
   /** What the user said to a request for one more agent. */
   spawn?: { id: string; allow: boolean };
+  /** The answer to a tool call that waits for approval. */
+  approval?: { id: string; answer: "once" | "session" | "deny" };
 }
 
 const MODELS_MAX = 80;
@@ -73,7 +75,7 @@ export function cleanDetail(value: unknown): Detail {
 
 /** Null when it asks for nothing this version knows. */
 export function readChange(value: unknown): Change | null {
-  const { session, model, effort, share, look, spawn } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const { session, model, effort, share, look, spawn, approval } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   if (typeof session !== "string") return null;
   if (typeof model === "string") return { session, model };
   if (typeof effort === "string") return { session, effort };
@@ -81,6 +83,10 @@ export function readChange(value: unknown): Change | null {
   if (typeof spawn === "object" && spawn !== null) {
     const { id, allow } = spawn as Record<string, unknown>;
     return typeof id === "string" && typeof allow === "boolean" ? { session, spawn: { id, allow } } : null;
+  }
+  if (typeof approval === "object" && approval !== null) {
+    const { id, answer } = approval as Record<string, unknown>;
+    return typeof id === "string" && id.length <= 100 && (answer === "once" || answer === "session" || answer === "deny") ? { session, approval: { id, answer } } : null;
   }
   return typeof look === "object" && look !== null ? { session, look: look as Record<string, unknown> } : null;
 }

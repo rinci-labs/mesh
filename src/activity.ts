@@ -22,6 +22,21 @@ export interface SpawnRequest {
   model: string;
 }
 
+/** What a panel on the agent's device may answer for a tool call. */
+export type WaitAnswer = "once" | "session" | "deny";
+
+/** Something the agent waits for its user to answer before it goes on. */
+export interface Wait {
+  /** Its own, to answer it by. */
+  id: string;
+  /** "approval": a tool call to allow or deny. "ask": a question in its own tab, answered there. */
+  kind: "approval" | "ask";
+  /** The call or the question. */
+  text: string;
+  /** Of an approval that a panel may answer. */
+  answers?: WaitAnswer[];
+}
+
 export interface Activity {
   /** "online" when the program does not say what it does. */
   state: "working" | "idle" | "online";
@@ -40,7 +55,12 @@ export interface Activity {
   look?: Look;
   /** One more agent it asks the user for. Only panels on its device hear of it. */
   spawn?: SpawnRequest;
+  /** What it waits for its user to answer. */
+  waits?: Wait[];
 }
+
+/** The Tern tab it runs in, for a panel on its device to show it. */
+const PANE = /^\d{1,20}$/.test(process.env.TERN_PANE ?? "") ? process.env.TERN_PANE : undefined;
 
 export interface Source {
   file: string;
@@ -206,6 +226,7 @@ export class ActivityFeed {
   private async apply(device: string, change: Change, sentAt: number): Promise<string> {
     const own = this.watched.isOwn(device);
     if (!own && change.spawn) throw new Error("An agent is started from its own device only");
+    if (!own && change.approval) throw new Error("A tool call is allowed from its own device only");
     // Sharing too: a copy goes to the devices approved there, and those may read the chat already.
     if (!own && !this.mayRead(device, await this.learn())) {
       throw new Error("That agent's device does not let this one change it: run `mesh chats on` there");
@@ -214,7 +235,8 @@ export class ActivityFeed {
       throw new Error("That arrived too late and was not done. Try again.");
     }
     this.changed.set(device, sentAt);
-    if (change.share !== undefined) return this.watched.change(change);
+    // Not held up by a model being switched.
+    if (change.share !== undefined || change.approval) return this.watched.change(change);
     // One that hangs must not hold up the rest, nor finish after a later one.
     if (this.switching) throw new Error("The last switch is not done yet. Try again in a moment.");
     this.switching = true;
@@ -259,14 +281,19 @@ export class ActivityFeed {
     const activity = await this.watched.activity();
     if (!activity) return;
     const task = redact(activity.task).replace(/\p{Co}/gu, "").trim().slice(0, 120);
-    const { usage, doing, progress, subagents, repo, look, spawn } = activity;
-    // A new state or look is worth a message of its own, and so is a subagent that starts or ends.
-    const state = `${activity.state} ${JSON.stringify([look, spawn?.id, subagents?.map(({ id, status }) => `${id} ${status}`)])}`;
+    const { usage, doing, progress, subagents, repo, look, spawn, waits } = activity;
+    // A new state or look is worth a message of its own, and so is a subagent that starts or ends, and a question.
+    const state = `${activity.state} ${JSON.stringify([look, spawn?.id, subagents?.map(({ id, status }) => `${id} ${status}`), waits?.map(({ id }) => id)])}`;
     // After the activity, so that its folder is among them.
     const source = this.forOthers(this.watchers.values()) ? await this.learn() : this.watched.chat();
     for (const [id, watcher] of this.watchers) {
-      // A command says as much as the chat it is in.
-      const frame = { t: "activity", state: activity.state, task, usage, repo, look, ...(this.mayRead(watcher.device, source) ? { doing, progress, subagents } : {}), ...(spawn && this.watched.isOwn(watcher.device) ? { spawn } : {}) };
+      // A command says as much as the chat it is in. That it waits for an answer, every panel may know.
+      const [own, reads] = [this.watched.isOwn(watcher.device), this.mayRead(watcher.device, source)];
+      const asks = waits?.map(({ answers, text, ...wait }) => ({ ...wait, text: reads ? text : "", ...(own && answers ? { answers } : {}) }));
+      const frame = {
+        t: "activity", state: activity.state, task, usage, repo, look, ...(reads ? { doing, progress, subagents } : {}), ...(spawn && own ? { spawn } : {}),
+        ...(asks?.length ? { waits: asks } : {}), ...(own && PANE ? { pane: PANE } : {}),
+      };
       const text = JSON.stringify(frame);
       if (watcher.told === text || (watcher.state === state && Date.now() - watcher.toldAt < (watcher.chat ? SPACE_MS : CLOSED_SPACE_MS))) continue;
       Object.assign(watcher, { told: text, toldAt: Date.now(), state });
@@ -419,21 +446,26 @@ export function claudeActivity(id = process.env.CLAUDE_CODE_SESSION_ID, tasks = 
     const settled = Date.now() - mtimeMs > 100;
     const stamp = settled ? `${file} ${size} ${mtimeMs}` : "";
     if (!known || !settled || known.stamp !== stamp) known = { stamp, ...(await read(file, size)) };
-    const { state, title, usage, doing } = known;
+    const { state, title, usage, doing, asks } = known;
     await tasks.read(file, size);
     const { progress } = tasks;
     task = title || task;
-    const working = state === "working" && Date.now() - mtimeMs < SILENT_MS;
-    return { state: working ? "working" : "idle", task, ...(working && doing ? { doing } : {}), ...(usage ? { usage } : {}), ...(progress ? { progress } : {}) };
+    // A question keeps the file still for as long as the user takes.
+    const working = state === "working" && (asks !== undefined || Date.now() - mtimeMs < SILENT_MS);
+    return {
+      state: working ? "working" : "idle", task, ...(working && doing ? { doing } : {}), ...(usage ? { usage } : {}), ...(progress ? { progress } : {}),
+      ...(working && asks ? { waits: [asks] } : {}),
+    };
   };
 
-  async function read(file: string, size: number): Promise<{ state?: Activity["state"]; title: string; usage?: Usage; doing?: string }> {
+  async function read(file: string, size: number): Promise<{ state?: Activity["state"]; title: string; usage?: Usage; doing?: string; asks?: Wait }> {
     const lines = (await Bun.file(file).slice(Math.max(0, size - TAIL)).text()).split("\n");
     let state: Activity["state"] | undefined;
     let title = "";
     let usage: Usage | undefined;
     let cost: number | undefined;
     let doing: string | undefined;
+    let asks: Wait | undefined;
     for (const line of lines.reverse()) {
       if (state && title && usage && cost !== undefined) break;
       let entry: Record<string, any>;
@@ -454,10 +486,15 @@ export function claudeActivity(id = process.env.CLAUDE_CODE_SESSION_ID, tasks = 
       if (entry.type === "assistant") {
         const call = entry.message?.content?.findLast?.((block: any) => block?.type === "tool_use");
         if (call) doing = action(call.name, call.input);
+        // Its last word, still without an answer.
+        if (call?.name === "AskUserQuestion" && typeof call.id === "string") {
+          const words = redact(cleanText(String(call.input?.questions?.[0]?.question ?? "It asks you something"))).replace(/\s+/g, " ").trim().slice(0, 400);
+          asks = { id: call.id.slice(0, 100), kind: "ask", text: words };
+        }
       }
       if (entry.type === "assistant") state = entry.message?.stop_reason === "tool_use" || !entry.message?.stop_reason ? "working" : "idle";
       else state = /\[Request interrupted|"<(?:local-)?command-/.test(JSON.stringify(entry.message?.content ?? "")) ? "idle" : "working";
     }
-    return { state, title, doing, ...(usage ? { usage: { ...usage, cost } } : {}) };
+    return { state, title, doing, ...(asks ? { asks } : {}), ...(usage ? { usage: { ...usage, cost } } : {}) };
   }
 }

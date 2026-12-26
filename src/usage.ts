@@ -127,6 +127,8 @@ export class OmpLimits {
   private busy = false;
   private asked = 0;
   private readonly known = new Map<string, { at: number; output: string }>();
+  /** The last reading, by provider: parsing the whole output on every look costs. */
+  private readonly read = new Map<string, { output: string; model: string; credential?: number; result: { limits: Limit[]; accounts: Account[] } }>();
 
   get(provider: string, model: string, credential?: number): { limits: Limit[]; accounts: Account[] } {
     const known = this.known.get(provider);
@@ -140,7 +142,12 @@ export class OmpLimits {
         this.known.set(provider, { at: now, output });
       }).catch(() => {}).finally(() => (this.busy = false)); // The last ones stay.
     }
-    return known?.output ? readLimits(known.output, provider, model, credential) : { limits: [], accounts: [] };
+    if (!known?.output) return { limits: [], accounts: [] };
+    const last = this.read.get(provider);
+    if (last && last.output === known.output && last.model === model && last.credential === credential) return last.result;
+    const result = readLimits(known.output, provider, model, credential);
+    this.read.set(provider, { output: known.output, model, credential, result });
+    return result;
   }
 
   private async ask(provider: string): Promise<string> {

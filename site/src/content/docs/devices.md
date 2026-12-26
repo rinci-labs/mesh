@@ -56,7 +56,7 @@ You can start an agent on that device from the panel on this one. Its user allow
 mesh starts on
 ```
 
-Then choose **New** in the panel here, and the device. Pick one folder or more: a repository in its home folder, a folder an agent worked in before, any other found under **Any folder**, or a repository on GitHub. What is not there yet is cloned to `~/code`. The agent works in the first one you pick and can reach the others.
+Then choose **New** in the panel here, and the device. Pick one folder or more: a repository in its home folder, a folder an agent worked in before, any other found under **Any folder** that is not hidden or excluded and not on the network, or a repository on GitHub. What is not there yet is cloned to `~/code`. The agent works in the first one you pick and can reach the others.
 
 On a Linux server, [`mesh server`](/docs/server/) sets all of this up. Otherwise the device needs:
 

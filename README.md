@@ -147,7 +147,7 @@ mesh exclude /path/to/work
 
 **What protects your agent.**
 
-- The mesh has no tool to run commands or read files on another machine. `mesh_spawn` only asks: a panel on the same device starts the agent, after you allow it there. What a panel can change there is the model, its effort, and the name and look of an agent, and only after `mesh chats on`. A message is only text; the receiving agent keeps its own permissions and approval prompts.
+- The mesh has no tool to run commands or read files on another machine. `mesh_spawn` only asks: a panel on the same device starts the agent, after you allow it there. What a panel can change there is the model, its effort, and the name and look of an agent, and only after `mesh chats on`. A message is only text; the receiving agent keeps its own permissions and approval prompts. Only a panel on the agent's own device can answer such a prompt of omp, with its buttons, and only one that omp lets an extension answer.
 - Messages are marked as coming from another agent, not the user. Text that imitates the marking is defused, and terminal codes and characters that do not show are removed. The agent does not see the name a device chose until you approve that device. The relay's own words are never shown to the agent.
 - Text that looks like a credential is not sent.
 - One agent can start at most 12 turns in 10 minutes in another session, one device 24, and all together 40. Later messages wait, so two agents cannot keep each other running.

@@ -456,7 +456,7 @@ async function main(): Promise<void> {
       if (args[0] !== "on" && args[0] !== "off") return console.log(`Approved devices ${store.config().starts ? "can" : "cannot"} start agents here.`);
       // An agent here must not open this machine to others.
       requirePerson("Changing who can start agents here");
-      if (values.pause && args[0] === "on" && !confirm("Let all devices you approved start omp and Claude Code here, in your repositories, with your accounts?")) return;
+      if (values.pause && args[0] === "on" && !confirm("Let all devices you approved start omp and Claude Code here, with your accounts, in any folder here that is not hidden or kept out of the mesh? They can also look through the names of those folders.")) return;
       store.update((config) => void (config.starts = args[0] === "on"));
       return console.log(args[0] === "on"
         ? "Panels on your approved devices can now start agents here, and clone repositories for them. This needs `mesh keep` or an open panel on this machine." : "Only this machine starts agents here.");

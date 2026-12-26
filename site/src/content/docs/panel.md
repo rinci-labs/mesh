@@ -48,6 +48,8 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | Go on with a shared session | Pick it under **Shared sessions**, then **Continue here** starts a new agent that reads it |
 | Group the list by repository, folder, state or device | The **…** menu |
 | Let an agent bring in another one | Tell it to, such as “ask for a reviewer”. **Allow** or **Deny** shows above the field, with the whole task |
+| Answer an agent that waits for you | Its card says what it asks, the title counts them, and a notice comes up. Open it: a tool call it wants to run has **Allow**, **Allow for this session** and **Deny** above the field (omp on this device). To a question of omp on this device, write your answer in the field. Otherwise, or always, **Go to its tab** |
+| Go to an agent's tab | Right-click its card, or hold it on a phone, then **Go to its tab** (agents in Tern on this device) |
 | Fold a group | Click its name |
 | Fold the list to a strip of faces | The button next to **…** |
 | Add, approve or rename a device | The **…** menu. A name is yours alone: each device has its own names for the others |
@@ -56,7 +58,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 | Read how something works | **How to…** in the **…** menu |
 | Keep a folder out | The **…** menu |
 
-Your message arrives with your name, marked as written in a panel. What you write on another approved device shows on your side too, with the name of that device. The agent takes it as your own request, also when you ask it to write to another agent. It does not approve a tool call: the agent's own prompts stay. An agent at work reads it at its next step.
+Your message arrives with your name, marked as written in a panel. What you write on another approved device shows on your side too, with the name of that device. The agent takes it as your own request, also when you ask it to write to another agent. A message does not approve a tool call: only the buttons above the field do, in a panel on the agent's own device, and the agent's own prompt in its tab stays open beside them. An agent at work reads it at its next step. While omp waits for the answer to its question, what you write there is that answer.
 
 ## What each program tells
 

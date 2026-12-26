@@ -3,7 +3,7 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ActivityFeed, claudeActivity, ClaudeTasks } from "../src/activity";
+import { ActivityFeed, claudeActivity, ClaudeTasks, type Activity, type Wait } from "../src/activity";
 import type { MeshClient, Peer } from "../src/client";
 import { serveRoom, type LocalRelay } from "../src/serve";
 import { MeshSession } from "../src/session";
@@ -16,7 +16,8 @@ import { cleanTurns, liveChat, readTranscript, Shelf, shortId, type ShareRecord 
 import { folderKey, newInvite, openInvite, Store } from "../src/store";
 import { ShareSync } from "../src/sync";
 import { remoteName, repoOf } from "../src/repo";
-import { cleanUsage, readLimits } from "../src/usage";
+import { cleanUsage, OmpLimits, readLimits } from "../src/usage";
+import { Subagents } from "../src/subagents";
 
 const folders: string[] = [];
 const sessions: MeshSession[] = [];
@@ -480,12 +481,12 @@ test("a laptop shares, a server keeps it, and a third device reads it once the l
 }, 60_000);
 
 /** A feed with the relay left out: what it sends, and what it was told to change. */
-function feedOn(source: { file: string; program: "omp" | "claude-code" }, mayRead: (folders: string[]) => boolean) {
+function feedOn(source: { file: string; program: "omp" | "claude-code" }, mayRead: (folders: string[]) => boolean, more: Partial<Activity> = {}) {
   const sent: any[] = [];
   const changes: object[] = [];
   const online: Peer[] = [];
   const feed = new ActivityFeed({ share: async (_id: string, frame: object) => void sent.push(frame), peers: () => online } as unknown as MeshClient, {
-    activity: () => ({ state: "working", task: "", doing: "bash: pay salaries" }),
+    activity: () => ({ state: "working", task: "", doing: "bash: pay salaries", ...more }),
     chat: () => source, folders: () => [], isOwn: (device) => device === "own",
     detail: async () => ({ session: "s", tasks: [{ title: "", items: [{ text: "Set API_TOKEN=abcdefghijklmnop on staging", status: "active" }] }], models: [], efforts: [], sharedWith: null }),
     change: async (change) => (changes.push(change), "done"),
@@ -509,6 +510,26 @@ test("a command from an excluded folder stays here, also before anyone opens the
     expect(changes).toHaveLength(shown ? 1 : 0);
     feed.stop();
   }
+});
+
+test("every panel hears that an agent waits for its user, but only one on its device reads the call and answers it", async () => {
+  const file = join(temporary(), "s.jsonl");
+  await Bun.write(file, omp("/work/shop"));
+  const waits: Wait[] = [{ id: "a1", kind: "approval", text: "bash: rm -rf build", answers: ["once", "session", "deny"] }];
+  const { feed, sent, changes, panel, online } = feedOn({ file, program: "omp" }, () => false, { waits });
+  online.push(panel("own"), panel("other"));
+  feed.watchedBy(panel("own"), false);
+  feed.watchedBy(panel("other"), false);
+  await until(() => sent.filter(({ t }) => t === "activity").length >= 2);
+  const [own, other] = [sent.find(({ waits }) => waits?.[0].text), sent.find(({ waits }) => waits?.[0].text === "")];
+  expect(own.waits).toEqual(waits);
+  expect(other.waits).toEqual([{ id: "a1", kind: "approval", text: "" }]);
+  await feed.change(panel("other"), { session: "", approval: { id: "a1", answer: "once" } }, Date.now());
+  await feed.change(panel("own"), { session: "", approval: { id: "a1", answer: "always" } }, Date.now());
+  expect(changes).toEqual([]);
+  await feed.change(panel("own"), { session: "", approval: { id: "a1", answer: "once" } }, Date.now());
+  expect(changes).toEqual([{ session: "", approval: { id: "a1", answer: "once" } }]);
+  feed.stop();
 });
 
 test("a change that the relay held back or mixed up is not done, and answers have an end", async () => {
@@ -807,4 +828,37 @@ test("a session on another device is read only once its user allows it there", a
   await other.decide(other.list()[0]!.id, false);
   await expect(refused).rejects.toThrow("said no");
   expect(told).toEqual([]);
+});
+
+test("subagents of the same name under different parents keep their own key and task", () => {
+  const list = new Subagents();
+  const ctx = (id: string) => ({ agent: { id, name: "scout", kind: "sub", depth: 2 } }) as never;
+  list.assign({ tasks: [{ name: "Scout", agent: "scout", task: "look at A" }] }, "A");
+  list.assign({ name: "Scout", agent: "scout", task: "look at B" }, "B");
+  list.turn(ctx("B.Scout"));
+  list.turn(ctx("A.Scout"));
+  list.turn(ctx("Odd/Name\u0000.Scout"));
+  const shown = list.list().map(({ id, key, task }) => [id, key, task]);
+  expect(shown).toEqual([["Scout", "B.Scout", "look at B"], ["Scout", "A.Scout", "look at A"], ["Scout", "Odd-Name-.Scout", ""]]);
+});
+
+test("omp limits are read again only when the output, model or credential changes", () => {
+  const output = JSON.stringify({ reports: [{ provider: "anthropic", metadata: { orgName: "Mulfu", credentialId: 2 },
+    limits: [{ id: "a:5h", label: "a:5h", scope: {}, window: { id: "5h", resetsAt: 5 }, amount: { usedFraction: 0.5 } }] }] });
+  const limits = new OmpLimits();
+  (limits as unknown as { known: Map<string, { at: number; output: string }> }).known.set("anthropic", { at: Date.now(), output });
+  const parse = JSON.parse;
+  let parsed = 0;
+  JSON.parse = ((...args: Parameters<typeof parse>) => (parsed++, parse(...args))) as typeof parse;
+  try {
+    const first = limits.get("anthropic", "claude-sonnet", 2);
+    expect(first).toEqual(readLimits(output, "anthropic", "claude-sonnet", 2));
+    parsed = 0;
+    expect(limits.get("anthropic", "claude-sonnet", 2)).toBe(first);
+    expect(parsed).toBe(0);
+    limits.get("anthropic", "claude-sonnet", 3);
+    expect(parsed).toBeGreaterThan(0);
+  } finally {
+    JSON.parse = parse;
+  }
 });

@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { MONITOR } from "./client";
-import { cleanText, INSTRUCTIONS, SESSIONS_TOOL, SPAWN_TOOL } from "./guard";
+import type { Wait, WaitAnswer } from "./activity";
+import { cleanText, INSTRUCTIONS, redact, SESSIONS_TOOL, SPAWN_TOOL } from "./guard";
 import { guideText } from "./guide";
 import { withoutNames } from "./images";
 import type { Change, Detail, Task } from "./detail";
@@ -13,6 +14,18 @@ import { subagents } from "./subagents";
 import { OmpLimits, type Usage } from "./usage";
 import { MAX_WAIT_SECONDS, MeshSession, type SendArguments, type SpawnArguments } from "./session";
 
+const WAIT_TEXT_MAX = 400;
+const shown = (text: string) => redact(cleanText(text)).replace(/\s+/g, " ").trim().slice(0, WAIT_TEXT_MAX);
+
+/** The question of an `ask` form: its first words, without the markup. */
+function question(args: unknown, intent: string | undefined): string {
+  const { html } = (typeof args === "object" && args !== null ? args : {}) as { html?: unknown };
+  const text = typeof html === "string" ? html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, "\n").replace(/<[^>]*>/g, "\n") : "";
+  const first = text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+  const words = first.replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  return shown(words || intent || "It asks you something");
+}
+
 export default function mesh(pi: ExtensionAPI) {
   const z = pi.zod;
   let session: MeshSession | null = null;
@@ -20,6 +33,9 @@ export default function mesh(pi: ExtensionAPI) {
   const limits = new OmpLimits();
   /** The stored login that the last request went through. */
   let credential: number | undefined;
+  /** What the user is to answer: tool calls to allow, and questions in this tab. An approval is answered through its own agent. */
+  const waits = new Map<string, { wait: Wait; ctx?: ExtensionContext }>();
+  const waited = (id: string) => waits.delete(id) && void session?.changed();
   let doing = "";
   let current: ExtensionContext | null = null;
   /** The last one, also when it is done: until the file has it, only this does. */
@@ -200,7 +216,12 @@ export default function mesh(pi: ExtensionAPI) {
     };
   }
 
-  async function change({ model, effort }: Change): Promise<string> {
+  async function change({ model, effort, approval }: Change): Promise<string> {
+    if (approval) {
+      const held = waits.get(approval.id);
+      if (!held?.ctx || !held.ctx.resolveToolApproval(approval.id, approval.answer)) throw new Error("That was answered already");
+      return approval.answer === "deny" ? "Denied" : "Allowed";
+    }
     if (!current) throw new Error("The session has not started yet");
     if (model !== undefined) {
       const wanted = current.models.list().find(({ provider, id }) => `${provider}/${id}` === model);
@@ -233,16 +254,27 @@ export default function mesh(pi: ExtensionAPI) {
           { type: "text" as const, text },
           ...images.map((file) => ({ type: "image" as const, data: readFileSync(file).toString("base64"), mimeType: "image/webp" })),
         ];
-        pi.sendMessage(
+        const aside = () => pi.sendMessage(
           { customType: "mesh", content, display: true, attribution: "agent", details },
           wake ? { deliverAs: "aside", triggerTurn: true } : { deliverAs: "nextTurn" },
         );
+        // While its form waits, what the user writes in a panel on this device is their answer, as if typed here:
+        // omp closes the form for a message of the user, and not for one of a peer.
+        const asking = [...waits.values()].some(({ wait }) => wait.kind === "ask");
+        if (asking && message && details?.panel && message.from.device === session?.shelf.device.pub && images.length === 0 && details.text) {
+          pi.sendUserMessage(details.text, { deliverAs: "steer" }).catch(aside);
+          return true;
+        }
+        aside();
         return true;
       },
       notify: (message) => ctx.ui.notify(message, "warning"),
       activity: () => {
         const subs = subagents.list();
-        return { state: working ? "working" : "idle", task: pi.getSessionName() ?? "", usage: usage(), doing, progress: progress(), ...(subs.length ? { subagents: subs } : {}) };
+        return {
+          state: working ? "working" : "idle", task: pi.getSessionName() ?? "", usage: usage(), doing, progress: progress(), ...(subs.length ? { subagents: subs } : {}),
+          ...(waits.size ? { waits: [...waits.values()].map(({ wait }) => wait) } : {}),
+        };
       },
       where: () => current?.cwd ?? ctx.cwd,
       detail,
@@ -333,8 +365,22 @@ export default function mesh(pi: ExtensionAPI) {
   pi.on("message_update", ({ message }, ctx) => {
     if (ctx.agent.kind === "main" && message.role === "assistant") answer = message;
   });
+  // Tool calls of the session and of its subagents that wait for the user. Registering this is what makes omp tell of them.
+  pi.on("tool_approval_requested", (event, ctx) => {
+    const answers: WaitAnswer[] = event.answerable ? ["once", ...(event.prompt.session ? (["session"] as const) : []), "deny"] : [];
+    const call = event.prompt.shellCommand ? `${event.toolName}: ${event.prompt.shellCommand}` : event.prompt.compact;
+    const text = shown(ctx.agent.kind === "main" ? call : `${ctx.agent.name}: ${call}`);
+    waits.set(event.approvalId, { wait: { id: event.approvalId, kind: "approval", text, ...(answers.length ? { answers } : {}) }, ctx });
+    session?.changed();
+  });
+  pi.on("tool_approval_resolved", (event) => void waited(event.approvalId));
+  pi.on("tool_execution_end", (event, ctx) => {
+    if (ctx.agent.kind === "main" && event.toolName === "ask") waited(event.toolCallId);
+  });
+
   pi.on("tool_execution_start", (event, ctx) => {
-    if (event.toolName === "task") subagents.assign(event.args);
+    if (event.toolName === "task") subagents.assign(event.args, ctx.agent.id);
+    if (event.toolName === "ask" && ctx.agent.kind === "main") waits.set(event.toolCallId, { wait: { id: event.toolCallId, kind: "ask", text: question(event.args, event.intent) } });
     // omp takes the intent out of the arguments and hands it on by itself.
     const args = event.intent && typeof event.args === "object" && event.args !== null ? { ...event.args, i: event.intent } : event.args;
     const now = action(event.toolName, args);
@@ -349,6 +395,7 @@ export default function mesh(pi: ExtensionAPI) {
 
   pi.on("session_shutdown", (_event, ctx) => {
     if (ctx.agent.kind !== "main") return subagents.close(ctx);
+    waits.clear();
     if (session) subagents.onChange = null;
     session?.stop();
     session = null;

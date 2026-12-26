@@ -4,7 +4,8 @@
  * that is there, a repository to clone, or one the user found by looking through
  * the folders there. A command never comes over the mesh.
  */
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { opendir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { CLOCKS_APART_MS, type Peer } from "./client";
@@ -66,26 +67,59 @@ const STARTS_MAX = 20;
 const HOUR_MS = 60 * 60_000;
 /** Folders in one, sent at once. A folder with more is searched by typing its path. */
 const LISTED_MAX = 300;
-/** Asks to look through folders, from another device, in a minute. */
+/** Asks to look through folders, from all other devices, in a minute. */
 const BROWSES_MAX = 120;
+/** The same, from one device. */
+const DEVICE_BROWSES_MAX = 40;
+/** Folders read past those sent, so that the order is about right without reading a huge folder whole. */
+const LISTED_MARGIN = 100;
+/** Entries read in one folder at most, files too. */
+const ENTRIES_MAX = 5_000;
+/** The one answer another device gets for any folder it may not open, so that it cannot tell which exist. */
+export const CLOSED = "That folder cannot be opened from another device";
 
-/** Where to begin looking for a folder. On Windows, each drive there is. */
+let drives: { at: number; roots: string[] } | null = null;
+
+/** Where to begin looking for a folder. On Windows, each drive there is: kept a minute, as a lost network drive takes seconds to answer. */
 function roots(): string[] {
   if (process.platform !== "win32") return [homedir(), "/"];
-  const drives: string[] = [];
+  if (drives && Date.now() - drives.at < FRESH_MS) return drives.roots;
+  const found: string[] = [homedir()];
   for (let letter = 67; letter <= 90; letter++) {
     const drive = `${String.fromCharCode(letter)}:\\`;
-    if (existsSync(drive)) drives.push(drive);
+    if (existsSync(drive)) found.push(drive);
   }
-  return [homedir(), ...drives];
+  drives = { at: Date.now(), roots: found };
+  return found;
 }
 
 const isFolder = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 
-/** A link to a folder that can be opened. Windows keeps links such as "Application Data" that nobody may open. */
-function isOpenLink(path: string): boolean {
+const isHidden = (path: string) => path.split(/[\\/]/).some((part) => part.startsWith(".") || part.startsWith("$"));
+
+/** A path on a drive of this machine, not on another one: Windows would sign in to that one with the user's account. */
+const isLocal = (path: string) => (process.platform === "win32" ? /^[A-Za-z]:[\\/]/.test(path) : /^\/(?!\/)/.test(path));
+
+/** The real path of a folder another device names, or null where it may not look or start. Checked before anything touches the disk. */
+export function openable(store: Store, path: string, excluded = store.excluder()): string | null {
+  if (!isLocal(path)) return null;
+  const at = resolve(path);
+  if (isHidden(at)) return null;
+  let real: string;
   try {
-    readdirSync(path);
+    real = realpathSync.native(at);
+  } catch {
+    return null;
+  }
+  // A mapped network drive turns into a network path here.
+  if (!isLocal(real) || isHidden(real) || !isFolder(real) || excluded(real)) return null;
+  return real;
+}
+
+/** A link to a folder that can be opened. Windows keeps links such as "Application Data" that nobody may open. */
+async function isOpenLink(path: string): Promise<boolean> {
+  try {
+    await (await opendir(path)).close();
     return true;
   } catch {
     return false;
@@ -93,41 +127,67 @@ function isOpenLink(path: string): boolean {
 }
 
 /** The folders in that one, by name. Hidden ones and those kept out of the mesh are left out. */
-export function browse(store: Store, path: string): Browsed {
-  const at = path ? resolve(path) : homedir();
+export async function browse(store: Store, path: string): Promise<Browsed> {
+  return list(store, path, false);
+}
+
+async function list(store: Store, path: string, remote: boolean): Promise<Browsed> {
+  const excluded = store.excluder();
+  let at = path ? resolve(path) : homedir();
+  if (remote) {
+    const real = path ? openable(store, path, excluded) : at;
+    if (!real) return { path, parent: "", folders: [], more: 0, roots: roots(), error: CLOSED };
+    at = real;
+  }
   const parent = dirname(at) === at ? "" : dirname(at);
   const base = { path: at, parent, folders: [], more: 0, roots: roots() };
   if (!isAbsolute(path || at)) return { ...base, error: "Name the whole path" };
-  let entries;
-  try {
-    entries = readdirSync(at, { withFileTypes: true });
-  } catch {
-    return { ...base, error: isFolder(at) ? "That folder cannot be read" : "There is no such folder" };
-  }
   const folders: { name: string; git: boolean }[] = [];
-  for (const entry of entries) {
-    if (entry.name.startsWith(".") || entry.name.startsWith("$")) continue;
-    const folder = join(at, entry.name);
-    // A link to a folder, such as a junction on Windows, is one too.
-    if (!(entry.isDirectory() || (entry.isSymbolicLink() && isOpenLink(folder))) || store.isExcluded(folder)) continue;
-    folders.push({ name: entry.name, git: false });
+  // Past this, the rest of the folder is not read: `more` says only that there are more.
+  let cut = false;
+  try {
+    const dir = await opendir(at);
+    let read = 0;
+    try {
+      for await (const entry of dir) {
+        if (folders.length >= LISTED_MAX + LISTED_MARGIN || ++read > ENTRIES_MAX) {
+          cut = true;
+          break;
+        }
+        if (entry.name.startsWith(".") || entry.name.startsWith("$")) continue;
+        const folder = join(at, entry.name);
+        // A link to a folder, such as a junction on Windows, is one too.
+        if (!(entry.isDirectory() || (entry.isSymbolicLink() && (await isOpenLink(folder)))) || excluded(folder)) continue;
+        folders.push({ name: entry.name, git: false });
+      }
+    } finally {
+      // Breaking out of the loop closes it already.
+      try {
+        await dir.close();
+      } catch {
+        // Closed.
+      }
+    }
+  } catch {
+    return { ...base, error: remote ? CLOSED : isFolder(at) ? "That folder cannot be read" : "There is no such folder" };
   }
   folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
   const shown = folders.slice(0, LISTED_MAX);
   for (const folder of shown) folder.git = existsSync(join(at, folder.name, ".git"));
-  return { ...base, folders: shown, more: folders.length - shown.length, error: "" };
+  return { ...base, folders: shown, more: Math.max(folders.length - shown.length, cut ? 1 : 0), error: "" };
 }
 
 /** Folders agents worked in before, then repositories in the home folder. A folder that is no repository has no `repo`. */
 function repositories(store: Store): Place[] {
   const found = new Map<string, Place>();
+  const isExcluded = store.excluder();
   const add = (folder: string, plain = false) => {
-    if (found.size >= FOLDERS_MAX || found.has(folder) || store.isExcluded(folder)) return;
+    if (found.size >= FOLDERS_MAX || found.has(folder) || isExcluded(folder)) return;
     if (!existsSync(join(folder, ".git"))) {
       if (plain && isFolder(folder)) found.set(folder, { folder, repo: "", branch: "" });
       return;
     }
-    const repo = repoOf(folder, (other) => !store.isExcluded(other));
+    const repo = repoOf(folder, (other) => !isExcluded(other));
     if (repo) found.set(folder, { folder, repo: repo.name, branch: repo.branch ?? "" });
   };
   for (const folder of store.config().places) add(folder, true);
@@ -228,7 +288,7 @@ export class StartHost {
   receive(from: Peer, data: unknown, sentAt: number): boolean {
     const { t, path } = (data ?? {}) as { t?: unknown; path?: unknown };
     if (t === "browse") {
-      void this.answer(from, { t: "folders", ...this.browse(typeof path === "string" ? path : "") }).catch(() => {});
+      void this.browse(from.device, typeof path === "string" ? path : "").then((browsed) => this.answer(from, { t: "folders", ...browsed })).catch(() => {});
       return true;
     }
     if (t !== "places" && t !== "begin" && t !== "reopen") return false;
@@ -237,16 +297,18 @@ export class StartHost {
     return true;
   }
 
-  private browses: number[] = [];
+  private browses: { at: number; device: string }[] = [];
 
   /** For another device: only where it may start agents, and not without end. */
-  private browse(path: string): Browsed {
+  async browse(device: string, path: string): Promise<Browsed> {
     const nothing = { path, parent: "", folders: [], more: 0, roots: [] };
     if (!this.store.config().starts) return { ...nothing, error: "That device does not let others start agents: run `mesh starts on` there" };
-    this.browses = this.browses.filter((at) => Date.now() - at < 60_000);
-    if (this.browses.length >= BROWSES_MAX) return { ...nothing, error: "Too many at once. Try again in a minute." };
-    this.browses.push(Date.now());
-    return browse(this.store, path);
+    this.browses = this.browses.filter(({ at }) => Date.now() - at < 60_000);
+    if (this.browses.length >= BROWSES_MAX || this.browses.filter((one) => one.device === device).length >= DEVICE_BROWSES_MAX) {
+      return { ...nothing, error: "Too many at once. Try again in a minute." };
+    }
+    this.browses.push({ at: Date.now(), device });
+    return list(this.store, path, true);
   }
 
   async places(): Promise<Places> {
@@ -263,23 +325,36 @@ export class StartHost {
     return places;
   }
 
-  /** The folder to start in, and what to run there. A folder is any that is there, as one found by looking through them. */
-  async prepare(wish: Record<string, unknown>): Promise<{ folder: string; command: string[] }> {
+  /**
+   * The folder to start in, and what to run there. A folder is any that is there, as one found by looking through them.
+   * For another device it may not be hidden, kept out or on the network.
+   */
+  async prepare(wish: Record<string, unknown>, remote = false): Promise<{ folder: string; command: string[] }> {
     const chosen = startable().find(({ program, args }) => [program, ...args].join(" ") === wish.program);
     if (!chosen) throw new Error("That program is not there any more");
     const repos = (Array.isArray(wish.repos) ? wish.repos : []) as ({ folder?: unknown; clone?: unknown } | null)[];
     if (repos.length > REPOS_MAX) throw new Error(`Pick at most ${REPOS_MAX} folders`);
     // All of them first, so that nothing is cloned for a wish that cannot be met.
+    const excluded = this.store.excluder();
+    const checked = new Map<unknown, string>();
     for (const repo of repos) {
       const folder = repo?.folder;
       if (typeof folder !== "string") continue;
+      if (remote) {
+        const real = openable(this.store, folder, excluded);
+        if (!real) throw new Error(CLOSED);
+        checked.set(repo, real);
+        continue;
+      }
       // Not an option of the program, which a folder can be after --add-dir.
       if (!isAbsolute(folder) || !isFolder(folder) || folder.startsWith("-")) throw new Error(`There is no such folder: ${folder}`);
-      if (this.store.isExcluded(folder)) throw new Error("That folder is kept out of the mesh");
+      if (excluded(folder)) throw new Error("That folder is kept out of the mesh");
+      checked.set(repo, folder);
     }
     const folders: string[] = [];
     for (const repo of repos) {
-      if (typeof repo?.folder === "string") folders.push(repo.folder);
+      const folder = checked.get(repo);
+      if (folder) folders.push(folder);
       else if (typeof repo?.clone === "string") folders.push(await clone(this.store, repo.clone));
     }
     const [folder, ...others] = folders;
@@ -326,7 +401,7 @@ export class StartHost {
     this.busy = true;
     this.starts.push(Date.now());
     try {
-      const { folder, command } = await this.prepare(wish);
+      const { folder, command } = await this.prepare(wish, true);
       const { ok, output } = await run([tern, "new", "tab", "--json", "--cwd", folder, "--", ...command], folder, 20_000);
       if (!ok) throw new Error(`Tern could not open a tab there: ${cleanText(output).split("\n")[0]}`);
       await this.answer(from, { t: "begun", ok: true, text: `Starting in ${folder}` });

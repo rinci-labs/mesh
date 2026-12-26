@@ -103,7 +103,7 @@ export async function setUpServer(store: Store): Promise<void> {
 
   const { starts, chats, trusted } = store.config();
   if (starts && chats) say("ok", "Your approved devices can start agents here and read their chats");
-  else if (confirm("\nLet all devices you approved start agents here, with your accounts, and read their chats?")) {
+  else if (confirm("\nLet all devices you approved start agents here, with your accounts, in any folder here that is not hidden or kept out of the mesh, look through the names of those folders, and read their chats?")) {
     store.update((config) => void (config.starts = config.chats = true));
     say("ok", "Your approved devices can start agents here and read their chats");
   } else say("-", "Only this machine starts agents. To change that: mesh starts on");

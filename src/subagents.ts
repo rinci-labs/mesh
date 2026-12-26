@@ -10,6 +10,8 @@ export type SubagentStatus = "running" | "done" | "failed" | "aborted";
 export interface Subagent {
   /** Its name, as omp's Agent Hub shows it. */
   id: string;
+  /** Its full omp id, such as `Reviewer.Scout`: names repeat under different parents. */
+  key: string;
   /** Its definition, such as "task" or "scout". */
   agent: string;
   /** What it was asked, in a line. */
@@ -51,22 +53,26 @@ function summary(task: string): string {
 }
 
 const briefKey = (name: string) => name.replace(/[^A-Za-z0-9_-]+/g, "").slice(0, 48).toLowerCase();
+/** A full id as a brief key: each part cleaned, the parent first. */
+const fullBriefKey = (id: string) => id.split(".").map(briefKey).filter(Boolean).join(".");
+const cleanKey = (id: string) => id.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64);
 
 export class Subagents {
   private readonly all = new Map<string, Entry>();
-  /** What the task tool asked of each, by name, until that one starts. */
+  /** What the task tool asked of each, by `parent.name` (or by name when the parent is unknown), until that one starts. */
   private readonly briefs = new Map<string, { agent: string; task: string }>();
   /** Tells the main session's panels at once. Only a start or an end: the rest goes with their next look. */
   onChange: (() => void) | null = null;
 
   /** From the arguments of a call of the task tool, by any agent. */
-  assign(args: unknown): void {
+  assign(args: unknown, parent?: string): void {
+    const prefix = parent ? fullBriefKey(parent) : "";
     const given = (args ?? {}) as { tasks?: unknown };
     const items = Array.isArray(given.tasks) ? given.tasks : [args];
     for (const item of items) {
       const { name, agent, task } = (item ?? {}) as { name?: unknown; agent?: unknown; task?: unknown };
       if (typeof name !== "string" || !briefKey(name)) continue;
-      this.briefs.set(briefKey(name), { agent: typeof agent === "string" ? agent : "task", task: typeof task === "string" ? summary(task) : "" });
+      this.briefs.set(prefix ? `${prefix}.${briefKey(name)}` : briefKey(name), { agent: typeof agent === "string" ? agent : "task", task: typeof task === "string" ? summary(task) : "" });
     }
   }
 
@@ -78,11 +84,16 @@ export class Subagents {
     if (!entry) {
       // omp names a spawn `Parent.Name`, or `Name-2` when that one is taken.
       const shown = id.slice(id.lastIndexOf(".") + 1);
+      const full = fullBriefKey(id);
       const exact = briefKey(shown);
-      const key = this.briefs.has(exact) ? exact : exact.replace(/-\d+$/, "");
-      const brief = this.briefs.get(key);
-      this.briefs.delete(key);
-      entry = { id: shown, agent: brief?.agent ?? name, task: brief?.task ?? "", status: "running", depth: Math.max(0, depth - 1), tools: 0, started: Date.now(), ctx };
+      const bare = exact.replace(/-\d+$/, "");
+      const under = full.slice(0, full.length - exact.length);
+      // Under its parent first; the main agent's own id is not a prefix of its spawns, so then by the name alone.
+      const key = [full, under + bare, exact, bare].find((each) => this.briefs.has(each))
+        ?? [...this.briefs.keys()].find((each) => each.endsWith(`.${exact}`) || each.endsWith(`.${bare}`));
+      const brief = key === undefined ? undefined : this.briefs.get(key);
+      if (key !== undefined) this.briefs.delete(key);
+      entry = { id: shown, key: cleanKey(id), agent: brief?.agent ?? name, task: brief?.task ?? "", status: "running", depth: Math.max(0, depth - 1), tools: 0, started: Date.now(), ctx };
       this.all.set(id, entry);
     }
     entry.ctx = ctx;

@@ -25,15 +25,21 @@ type Usage = {
 type Look = { name: string, animal: string, color: string, opacity: number?, blur: number?, speed: string?, box: number? }
 type Spawn = { id: string, name: string, task: string, folder: string, program: string, profile: string, model: string }
 -- An agent that omp started for a part of the work. Times are milliseconds since the epoch.
+-- `key`: its full id, unique where its name is so only within its parent.
 type Sub = {
-	id: string, agent: string, task: string, status: string, depth: number, tool: { name: string, intent: string }?,
+	id: string, key: string?, agent: string, task: string, status: string, depth: number, tool: { name: string, intent: string }?,
 	model: string?, tools: number, context: number?, cost: number?, started: number, ended: number?,
 }
+-- What an agent waits for the user to answer: a tool call to allow, or a question in its own tab.
+-- `answers`: what this panel may answer, only for an agent on this device. `text` is "" when its chats are not shown here.
+type Wait = { id: string, kind: string, text: string, answers: { string }? }
 type Agent = {
 	-- Not `dressable`: it runs a version of the mesh that cannot change its look.
 	look: Look?, dressable: boolean?,
 	-- One more agent it asks for.
 	spawn: Spawn?,
+	-- `pane`: the Tern tab it runs in, when that is on this device.
+	waits: { Wait }?, pane: string?,
 	id: string, approved: boolean, name: string?, kind: string?, folder: string?,
 	device: string, fingerprint: string, state: string?, task: string?, since: number?, usage: Usage?, doing: string?,
 	progress: { done: number, total: number }?, repo: string?, branch: string?,
@@ -85,7 +91,8 @@ type Page = {
 	-- What is on that device, once it said so, and what of it the agent gets: folders, and repositories to clone.
 	places: Places?, picked: { { text: string, clone: boolean } }?, busy: boolean?,
 	-- The folder the user looks through, once the device said what is in it, and whether it is asked for one.
-	browse: Browsed?, browsing: boolean?, asked: string?,
+	-- `ask_n`: which ask it waits for, so that the time of an earlier one does not run out on a later one.
+	browse: Browsed?, browsing: boolean?, asked: string?, ask_n: number?,
 	-- Groups of repositories the user opened or folded, by key.
 	folds: { [string]: boolean }?,
 	-- It will ask that device again, until agents can start there.
@@ -98,6 +105,8 @@ type Typing = { turn: number, shown: number, rate: number, ticking: boolean }
 type State = {
 	-- The last question of an agent that a toast told about.
 	asked: string?,
+	-- What agents wait for that a toast told about, by id.
+	told: { [string]: boolean },
 	-- No room on this machine yet.
 	setup: boolean,
 	-- A newer mesh on npm, to offer.
@@ -203,6 +212,24 @@ local function session_of(state: State): Session?
 	return nil
 end
 
+-- What it waits for the user to answer first.
+local function need(agent: Agent): Wait?
+	return if agent.approved and agent.waits then agent.waits[1] else nil
+end
+
+-- What the card and the title say of it.
+local function need_text(wait: Wait): string
+	if wait.kind == "approval" then
+		return if wait.text ~= "" then "Wants to run " .. wait.text else "Waits for you to allow a tool call"
+	end
+	return if wait.text ~= "" then "Asks: " .. wait.text else "Asks you something"
+end
+
+-- The dot on its face.
+local function dot(agent: Agent): string
+	return if need(agent) then "warning" elseif agent.state == "working" then "pending" elseif agent.state == "idle" then "success" else "muted"
+end
+
 local function at_work(mesh: Mesh): number
 	local count = 0
 	for _, agent in mesh.agents do
@@ -221,7 +248,8 @@ local function subs_at_work(agent: Agent): number
 end
 
 -- `device`: the group is that device, where a new agent can start.
-type Group = { key: string, title: string, icon: string?, agents: { Agent }, working: number, device: string? }
+-- `needs`: of its agents, those that wait for the user.
+type Group = { key: string, title: string, icon: string?, agents: { Agent }, working: number, needs: number, device: string? }
 
 -- Keys of nodes may hold letters, digits and a few signs; a folder has any name.
 local function group_key(title: string): string
@@ -236,7 +264,7 @@ local function groups(state: State, mesh: Mesh): { Group }
 	local found: { Group }, by_title = {}, {} :: { [string]: Group }
 	local function device_group(device: string): Group
 		local title = if device == "this device" then "This device" else device
-		return { key = group_key(title), title = title, agents = {}, working = 0, icon = "monitor", device = device }
+		return { key = group_key(title), title = title, agents = {}, working = 0, needs = 0, icon = "monitor", device = device }
 	end
 	if state.by == "device" then
 		-- Also those without an agent: one can start there.
@@ -264,7 +292,7 @@ local function groups(state: State, mesh: Mesh): { Group }
 		local group = by_title[title]
 		if not group then
 			group = if state.by == "device" then device_group(agent.device) else {
-				key = group_key(title), title = title, agents = {}, working = 0,
+				key = group_key(title), title = title, agents = {}, working = 0, needs = 0,
 				icon = if state.by == "state" then nil
 					elseif title == agent.repo then "git-branch" else "folder",
 			}
@@ -273,9 +301,15 @@ local function groups(state: State, mesh: Mesh): { Group }
 		end
 		table.insert(group.agents, agent)
 		group.working += if working then 1 else 0
+		group.needs += if need(agent) then 1 else 0
 	end
 	for _, group in found do
+		-- What waits for the user first, then what is at work.
 		table.sort(group.agents, function(a, b)
+			local asks, other = need(a) ~= nil, need(b) ~= nil
+			if asks ~= other then
+				return asks
+			end
 			local first, second = a.state == "working", b.state == "working"
 			if first ~= second then
 				return first
@@ -284,6 +318,9 @@ local function groups(state: State, mesh: Mesh): { Group }
 		end)
 	end
 	table.sort(found, function(a, b)
+		if (a.needs > 0) ~= (b.needs > 0) then
+			return a.needs > 0
+		end
 		if (a.working > 0) ~= (b.working > 0) then
 			return a.working > 0
 		end
@@ -408,6 +445,9 @@ local function times_said(chat: Chat?, text: string): number
 	end
 	return count
 end
+
+local tell_waits: (state: State, cx: any) -> ()
+local browse_to: (state: State, page: Page, path: string) -> ()
 
 -- Drops what the chat shows by now, and what it never will.
 local has_chat: (string?) -> boolean
@@ -797,6 +837,7 @@ local function connect(state: State, cx: any)
 						cx:toast("info", ask.who .. " on " .. ask.device .. " asks to read a session", "Answer in the Agents panel")
 					end
 					update(state, data)
+					tell_waits(state, cx)
 					follow_reopened(state)
 					state.add()
 				elseif data.sent then
@@ -833,8 +874,13 @@ local function connect(state: State, cx: any)
 					state.detail = data.detail
 					state.add()
 				elseif data.places and state.page and state.page.device == data.places.device then
-					state.page.places = data.places
-					check_again(state, state.page)
+					local page = state.page
+					page.places = data.places
+					check_again(state, page)
+					-- The first look said it may not, or that it was offline: now it may.
+					if can_start(page.places) and not page.browsing and (not page.browse or page.browse.error ~= "") then
+						browse_to(state, page, page.asked or "")
+					end
 				elseif data.browsed and state.page and state.page.act == "new" and state.page.device == data.browsed.device then
 					local page = state.page
 					if page.asked == "" or page.asked == nil or same_folder(page.asked, data.browsed.path) then
@@ -955,13 +1001,16 @@ local function id_of(node: string): string
 	return (string.gsub(key, "~", "."))
 end
 
-local function group(state: State, key: string, title: string, icon: string?, working: number, items: { any }, device: string?): any
+local function group(state: State, key: string, title: string, icon: string?, working: number, items: { any }, device: string?, needs: number?): any
 	local path = "main.split.side.list." .. key
 	local head: { any } = {}
 	if icon then
 		table.insert(head, ui.node("icon", { name = icon, tone = "muted" }))
 	end
 	table.insert(head, ui.text(if #items > 0 then { span(title), span("  " .. #items, "dim") } else { span(title) }))
+	if needs and needs > 0 then
+		table.insert(head, ui.text({ span(needs .. (if needs == 1 then " needs you" else " need you"), "warning") }))
+	end
 	if working > 0 and state.by ~= "state" then
 		table.insert(head, ui.text({ span(working .. " working", "accent") }))
 	end
@@ -1163,6 +1212,22 @@ end
 -- Who speaks in its chat: the name the user gave it, else its animal.
 local function speaker(agent: Agent?, program: string): string
 	return named(agent) or (if agent and agent.look then capital(agent.look.animal) else program_name(program))
+end
+
+-- A toast for each new thing an agent waits for, once: it may be in a tab the user does not look at.
+function tell_waits(state: State, cx: any)
+	local told: { [string]: boolean } = {}
+	for _, agent in if state.mesh then state.mesh.agents else {} do
+		for _, wait in if agent.approved and agent.waits then agent.waits else {} do
+			told[wait.id] = true
+			if not state.told[wait.id] then
+				local who = speaker(agent, agent.kind or "") .. (if agent.device ~= "this device" then " on " .. agent.device else "")
+				cx:toast("warning", who .. (if wait.kind == "approval" then " waits for you to allow a tool call" else " asks you something"),
+					if wait.text ~= "" then wait.text else nil)
+			end
+		end
+	end
+	state.told = told
 end
 
 local function logo(kind: string?): string?
@@ -1477,7 +1542,7 @@ local function limits(state: State, mesh: Mesh): { any }
 			local card: { any } = { ui.node("section", { key = key, head = "main.split.side.limits.pool-" .. account.name .. "." .. key .. ".head", collapsible = true, collapsed = not open }, body) }
 			if not open then
 				-- Of all of them together, as much as omp has left to move between.
-				local together: { Limit } = {}
+				local together: { Limit }, counts: { number } = {}, {}
 				for _, one in pool do
 					for _, limit in one.limits do
 						local at = nil
@@ -1486,15 +1551,18 @@ local function limits(state: State, mesh: Mesh): { any }
 						end
 						if at then
 							together[at].used += limit.used
+							counts[at] += 1
 						else
 							table.insert(together, { label = limit.label, used = limit.used })
+							table.insert(counts, 1)
 						end
 						shares[limit.label] = (if shares[limit.label] then shares[limit.label] .. ", " else limit.label .. " of all " .. #pool .. " together: ")
 							.. (one.title :: string) .. " " .. math.floor(limit.used * 100 + 0.5) .. "%"
 					end
 				end
-				for _, limit in together do
-					limit.used /= #pool
+				-- Of the accounts that have it: one that only some have is not spread over all.
+				for n, limit in together do
+					limit.used /= counts[n]
 				end
 				bars(card, "together", together, shares)
 			end
@@ -1510,7 +1578,7 @@ local function sub_node(sub: Sub, compact: boolean): any
 	local running = sub.status == "running"
 	local intent = if sub.tool and sub.tool.intent ~= "" then sub.tool.intent else nil
 	return ui.node("agent", {
-		key = "sub-" .. key_of(sub.id), name = sub.id, status = sub.status, depth = sub.depth,
+		key = "sub-" .. key_of(sub.key or sub.id), name = sub.id, status = sub.status, depth = sub.depth,
 		agent = if sub.agent ~= "" and sub.agent ~= "task" then sub.agent else nil,
 		task = if sub.task ~= "" then sub.task else nil,
 		model = if compact then nil else sub.model,
@@ -1582,6 +1650,8 @@ end
 local CARD_MENU = {
 	{ id = "looks", label = "Rename…", icon = "edit" }, { id = "sharing", label = "Share and add agents…", icon = "share" }, { id = "copy", hidden = true },
 }
+-- Of an agent in a tab on this device.
+local CARD_MENU_TAB = { { id = "tab", label = "Go to its tab", icon = "terminal" }, table.unpack(CARD_MENU) }
 
 local function agent_row(mesh: Mesh, agent: Agent, group: string?): any
 	local name = named(agent)
@@ -1594,10 +1664,13 @@ local function agent_row(mesh: Mesh, agent: Agent, group: string?): any
 	local usage, progress = agent.usage, agent.progress
 	local short, tone = shortage(agent)
 	local now = if working then (if doing ~= "" then doing else "Working…") elseif agent.state == "idle" then "Ready for you" elseif has_chat(agent.kind) then "Online" else "Online, reads its mesh inbox"
-	if agent.spawn then
+	local waiting = need(agent)
+	if waiting then
+		now = need_text(waiting)
+	elseif agent.spawn then
 		now = "Asks to start " .. agent.spawn.name
 	end
-	local second: { any } = { one_line({ span(now, if agent.spawn then "warning" elseif working then "accent" else "muted") }, true) }
+	local second: { any } = { one_line({ span(now, if agent.spawn or waiting then "warning" elseif working then "accent" else "muted") }, true) }
 	if progress then
 		table.insert(second, ui.node("meter", { style = "ring", value = progress.done / progress.total, tone = "success" }))
 		table.insert(second, one_line({ span(progress.done .. "/" .. progress.total .. " tasks", "muted") }))
@@ -1610,11 +1683,10 @@ local function agent_row(mesh: Mesh, agent: Agent, group: string?): any
 	elseif usage and usage.tokens and usage.window and usage.window > 0 then
 		table.insert(third, one_line({ span(math.floor(usage.tokens / usage.window * 100 + 0.5) .. "% context", "dim") }))
 	end
-	return ui.node("item", { key = key_of(agent.id), actions = { menu = CARD_MENU, hold = CARD_MENU } }, {
+	local menu = if agent.pane and agent.pane ~= "" then CARD_MENU_TAB else CARD_MENU
+	return ui.node("item", { key = key_of(agent.id), actions = { menu = menu, hold = menu } }, {
 		ui.node("row", { key = "card", gap = "md", align = "start" }, {
-			framed(agent.kind, agent.look, {
-				key = tint(agent), size = "md", status = if working then "pending" elseif agent.state == "idle" then "success" else "muted",
-			}),
+			framed(agent.kind, agent.look, { key = tint(agent), size = "md", status = dot(agent) }),
 			ui.node("col", { key = "about", grow = 1, shrink = 1, gap = "none" }, given(
 				ui.node("row", { key = "top", align = "center", gap = "sm" }, {
 					one_line(if name then { span(name, "strong"), span(if task ~= "" then "  " .. task else "", "muted") }
@@ -1670,7 +1742,7 @@ local function rail(state: State, mesh: Mesh): any
 			table.insert(faces, ui.node("row", { key = if agent.id == state.open then "current" else "other-" .. key_of(agent.id) }, {
 				framed(agent.kind, agent.look, {
 					key = "open-" .. key_of(agent.id), size = "md", title = speaker(agent, agent.kind or "") .. ", " .. about(agent, nil, digits_of(mesh, agent)),
-					status = if agent.state == "working" then "pending" elseif agent.state == "idle" then "success" else "muted", actions = { click = "open" },
+					status = dot(agent), actions = { click = "open" },
 				}),
 			}))
 		end
@@ -1746,7 +1818,7 @@ local function side(state: State, mesh: Mesh): any
 		for _, agent in found.agents do
 			table.insert(cards, agent_row(mesh, agent, if state.by == "folder" or state.by == "repo" then found.title else nil))
 		end
-		table.insert(children, group(state, found.key, found.title, found.icon, found.working, cards, found.device))
+		table.insert(children, group(state, found.key, found.title, found.icon, found.working, cards, found.device, found.needs))
 	end
 	if #mesh.sessions > 0 then
 		local rows = {}
@@ -1962,10 +2034,6 @@ local function log(state: State, program: string, working: boolean, agent: Agent
 		}, { face(program, if agent then agent.look else nil, { size = "xs" }), ui.node("shimmer", { key = "text", text = "Working…" }) }))
 	end
 	return ui.node("scroll", { key = name, grow = 1, basis = 0, stick = "end", gap = "none" }, children)
-end
-
-local function dot(agent: Agent): string
-	return if agent.state == "working" then "pending" elseif agent.state == "idle" then "success" else "muted"
 end
 
 local function head(state: State, title: string, about: string, mark: any, agent: Agent?): any
@@ -2453,10 +2521,23 @@ local function browser(page: Page): any
 	return ui.node("section", { key = "browse", collapsible = true, collapsed = not open, head = { span("Any folder"), span(if seen and seen.path ~= "" then "  " .. short_name(seen.path) else "", "dim") } }, rows)
 end
 
--- Asks the device for the folders in that one. "" is its home folder.
-local function browse_to(state: State, page: Page, path: string)
-	page.browsing, page.asked = true, path
+-- Asks the device for the folders in that one. "" is its home folder. A device on an older
+-- mesh, or one that went away, never answers: then the page says so and can be used again.
+function browse_to(state: State, page: Page, path: string)
+	local n = (page.ask_n or 0) + 1
+	page.browsing, page.asked, page.ask_n = true, path, n
 	tell(state, { browse = { device = page.device, path = path } })
+	tern.timer(12000, function()
+		if state.page == page and page.browsing and page.ask_n == n then
+			local before = page.browse
+			page.browsing = false
+			page.browse = {
+				device = page.device or "", path = path, parent = if before then before.parent else "", folders = if before then before.folders else {},
+				more = 0, roots = if before then before.roots else {}, error = "No answer from " .. (page.device or "that device") .. ". It may need a newer mesh",
+			}
+			state.redraw()
+		end
+	end)
 end
 
 -- What the buttons and rows of the page for a new agent do.
@@ -2661,6 +2742,39 @@ local function spawn_box(agent: Agent, spawn: Spawn, starting: boolean): any
 	})
 end
 
+-- What the agent waits for, with the answers this panel may give. Its own tab answers a question, and also
+-- an approval this panel may not: one of another device, or one that only omp itself may answer.
+local function wait_box(agent: Agent, wait: Wait, more: number): any
+	local approval = wait.kind == "approval"
+	local acts: { any } = {}
+	if agent.pane and agent.pane ~= "" then
+		table.insert(acts, ui.node("button", { key = "tab", text = "Go to its tab", icon = "terminal", variant = "quiet", actions = { click = "tab" } }))
+	end
+	for _, answer in if approval and wait.answers then wait.answers else {} do
+		table.insert(acts, ui.node("button", {
+			key = "wait-" .. answer, text = if answer == "once" then "Allow" elseif answer == "session" then "Allow for this session" else "Deny",
+			variant = if answer == "once" then "primary" else nil, actions = { click = "wait-" .. answer },
+		}))
+	end
+	local where = if agent.device == "this device" then "its tab" else "its tab on " .. agent.device
+	-- omp on this device takes what the user writes here as the answer to its form.
+	local here = agent.device == "this device" and agent.kind == "omp"
+	local about = if approval and wait.answers then "Here, or in " .. where elseif approval then "Allow or deny it in " .. where
+		elseif here then "Write your answer below, or answer in " .. where else "Answer it in " .. where
+	return ui.node("col", { key = "wait", gap = "sm" }, given(
+		ui.node("row", { key = "top", align = "center", gap = "sm" }, {
+			ui.node("icon", { name = if approval then "lock" else "help", tone = "warning" }),
+			one_line({ span(if approval then "Allow this tool call?" else "It asks you", "strong"), span(if more > 0 then "  +" .. more .. " more" else "", "dim") }, true),
+		}),
+		if wait.text ~= "" then ui.node("scroll", { key = "text", max = { h = "6lines" } }, { ui.text({ span(wait.text, if approval then "code" else nil) }) }) else nil,
+		ui.node("row", { key = "end", align = "center", justify = "between", gap = "md", wrap = true }, {
+			one_line({ span(about, "muted") }, true),
+			-- Its key names what the buttons answer.
+			ui.node("row", { key = "acts-" .. key_of(wait.id), gap = "sm" }, acts),
+		})
+	))
+end
+
 -- Nothing of a session leaves this device before the user says so here.
 local function ask_page(ask: Ask): any
 	local name = string.gsub(ask.who, "%-%x%x%x%x$", "")
@@ -2743,6 +2857,10 @@ local function pane(state: State, mesh: Mesh): any
 		end
 		if online and agent.spawn then
 			table.insert(children, spawn_box(agent, agent.spawn, state.starting ~= nil))
+		end
+		local waiting = if online then need(agent) else nil
+		if waiting then
+			table.insert(children, wait_box(agent, waiting, #(agent.waits :: { Wait }) - 1))
 		end
 		local older = if online then outdated(state, agent) else nil
 		if older then
@@ -3027,7 +3145,7 @@ tern.block.define("panel", {
 		local state: State = {
 			setup = false, guide = false, by = if saved and saved.by then saved.by else "repo", folded = if saved and saved.folded then saved.folded else {},
 			slim = saved ~= nil and saved.slim == true,
-			 sent = {}, adding = {}, gone = 0, count = 0, drafts = {}, away = true, chosen = false, opened = os.time(), asked = os.time(),
+			 sent = {}, adding = {}, gone = 0, count = 0, drafts = {}, away = true, chosen = false, opened = os.time(), asked = os.time(), told = {},
 			redraw = function()
 				if running(cx.pane) then
 					cx:render()
@@ -3071,12 +3189,14 @@ tern.block.define("panel", {
 		return { by = state.by, folded = state.folded, slim = state.slim }
 	end,
 	title = function(state: State)
-		local working, subs = 0, 0
+		local working, subs, needs = 0, 0, 0
 		for _, agent in if state.mesh then state.mesh.agents else {} do
 			working += if agent.approved and agent.state == "working" then 1 else 0
 			subs += if agent.approved then subs_at_work(agent) else 0
+			needs += if need(agent) then 1 else 0
 		end
-		local title = if working > 0 then "Agents · " .. working .. " working" else "Agents"
+		local title = (if needs > 0 then "Agents · " .. needs .. (if needs == 1 then " needs you" else " need you") else "Agents")
+			.. (if working > 0 then " · " .. working .. " working" else "")
 		return if subs > 0 then title .. " · " .. subs .. (if subs == 1 then " subagent" else " subagents") else title
 	end,
 	key = function(state: State, key, cx: any): boolean
@@ -3354,6 +3474,29 @@ tern.block.define("panel", {
 			if ask and state.mesh and state.mesh.asks then
 				tell(state, { answer = { id = ask.id, allow = ev.act == "let" } })
 				table.remove(state.mesh.asks, 1)
+			end
+			return
+		elseif ev.act and string.sub(ev.act, 1, 5) == "wait-" and agent then
+			-- The one it shows: another may have come first by the time the click arrives.
+			local waiting = need(agent)
+			local answer = string.sub(ev.act, 6)
+			if waiting and string.find(ev.id, ".acts-" .. key_of(waiting.id) .. ".", 1, true) and waiting.answers and table.find(waiting.answers, answer) then
+				tell(state, { set = { to = agent.id, session = "", approval = { id = waiting.id, answer = answer } } })
+			end
+			return
+		elseif ev.act == "tab" and state.mesh then
+			-- From the menu of a card, it can be another agent than the open one.
+			local id = string.match(ev.id, "%.items%.([^%.]+)$")
+			local shown = if id then nil else agent
+			for _, other in if id then state.mesh.agents else {} do
+				shown = if key_of(other.id) == id then other else shown
+			end
+			if shown and shown.pane and shown.pane ~= "" then
+				tern.process.run({ "tern", "focus", shown.pane }, { timeout_ms = 10000, env = { TERN_PANE = tostring(cx.pane) } }, function(result)
+					if result.status ~= 0 then
+						cx:toast("error", "Mesh", "Its tab is not there any more")
+					end
+				end)
 			end
 			return
 		elseif (ev.act == "allow" or ev.act == "deny") and agent and agent.spawn then
