@@ -139,6 +139,7 @@ export default function mesh(pi: ExtensionAPI) {
     const model = current?.model;
     if (!current || !model) return undefined;
     const context = current.getContextUsage();
+    const { limits: least, accounts } = limits.get(model.provider, model.id);
     return {
       model: model.name || model.id,
       // Rounded: a panel is told only when something it shows changes.
@@ -146,7 +147,8 @@ export default function mesh(pi: ExtensionAPI) {
       window: context?.contextWindow,
       cost: Math.round(current.sessionManager.getUsageStatistics().cost * 100) / 100,
       account: model.provider,
-      limits: limits.get(model.provider, model.id),
+      limits: least,
+      ...(accounts.length ? { accounts } : {}),
     };
   }
 

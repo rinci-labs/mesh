@@ -11,7 +11,7 @@ The panel is part of the [Tern](https://stencil.so/tern) plugin. Open the comman
 
 ## What you see
 
-**On the left,** a card for each agent on all your devices, grouped by repository, with those at work first. It shows what the agent is on, what it does right now, how many of its tasks are done, its branch, its model, and how full its context is. Above the cards are your devices: a light for each that is online, and how many agents run there. Click one to group the cards by device. A device with no agent open shows as online while [`mesh keep`](/docs/sessions/) runs on it. Below the cards are the sessions you shared and the limits of each account your agents use.
+**On the left,** a card for each agent on all your devices, grouped by repository, with those at work first. It shows what the agent is on, what it does right now, how many of its tasks are done, its branch, its model, and how full its context is. Above the cards are your devices: a light for each that is online, and how many agents run there. Click one to group the cards by device. A device with no agent open shows as online while [`mesh keep`](/docs/sessions/) runs on it. Below the cards are the sessions you shared and the limits of each account your agents use. With several Claude accounts in omp, each has a card named after its organization and plan, such as “Mulfu · Team 5x”; omp moves on to the one with most room.
 
 **Subagents** that an omp agent starts show under its card while they work, each with its task, the tool it runs and for how long, and below that how many are done. Above its chat, **Subagents** lists them all, done or not, with their model, context and cost. Each agent's subagents of the last half hour stay there.
 

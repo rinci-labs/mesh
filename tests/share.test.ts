@@ -16,7 +16,7 @@ import { cleanTurns, liveChat, readTranscript, Shelf, shortId, type ShareRecord 
 import { folderKey, newInvite, openInvite, Store } from "../src/store";
 import { ShareSync } from "../src/sync";
 import { remoteName, repoOf } from "../src/repo";
-import { cleanUsage, limitsFrom } from "../src/usage";
+import { cleanUsage, readLimits } from "../src/usage";
 
 const folders: string[] = [];
 const sessions: MeshSession[] = [];
@@ -150,16 +150,20 @@ test("no part of a credential gets through in a command, however it is cut", asy
   expect(shown).not.toContain("correct");
 });
 
-test("limits: of the model in use, and of the account with most room", () => {
+test("limits: of the model in use, of the account with most room, and of each account without its address", () => {
   const limit = (id: string, usedFraction: number, scope = {}) => ({ id, label: id, scope, window: { id: id.split(":")[1], resetsAt: 5 }, amount: { usedFraction } });
   const output = JSON.stringify({ reports: [
-    { provider: "anthropic", limits: [limit("a:5h", 0.9), limit("a:7d", 0.4), limit("a:7d:opus", 1, { tier: "opus" }), limit("a:extra", 0)] },
-    { provider: "anthropic", limits: [limit("a:5h", 0.2), limit("a:7d", 0.5)] },
+    { provider: "anthropic", metadata: { orgName: "Mulfu", subscriptionPlan: "Team 5x", email: "ad@mulfu.id" },
+      limits: [limit("a:5h", 0.9), limit("a:7d", 0.4), limit("a:7d:opus", 1, { tier: "opus" }), limit("a:extra", 0)] },
+    { provider: "anthropic", metadata: { orgName: "me@example.com's Organization", email: "me@example.com" }, limits: [limit("a:5h", 0.2), limit("a:7d", 0.5)] },
     { provider: "openai", limits: [limit("o:5h", 1)] },
   ] });
-  expect(limitsFrom(output, "anthropic", "claude-sonnet")).toEqual([
-    { label: "5 hours", used: 0.2, resetsAt: 5 }, { label: "7 days", used: 0.4, resetsAt: 5 }]);
-  expect(limitsFrom(output, "anthropic", "claude-opus").map(({ label }) => label)).toContain("7 days, opus");
+  const { limits, accounts } = readLimits(output, "anthropic", "claude-sonnet");
+  expect(limits).toEqual([{ label: "5 hours", used: 0.2, resetsAt: 5 }, { label: "7 days", used: 0.4, resetsAt: 5 }]);
+  expect(accounts.map(({ name, plan, limits }) => [name, plan, limits.map(({ used }) => used)])).toEqual([["Mulfu", "Team 5x", [0.9, 0.4]], ["me", "", [0.2, 0.5]]]);
+  expect(JSON.stringify(accounts)).not.toContain("@");
+  expect(readLimits(output, "anthropic", "claude-opus").limits.map(({ label }) => label)).toContain("7 days, opus");
+  expect(readLimits(output, "openai", "gpt").accounts).toEqual([]);
   expect(cleanUsage({ model: "m\u001b[2J", tokens: -1, cost: "x", limits: [{ label: "l", used: 0.5 }, null, { used: NaN }] }))
     .toEqual({ model: "m[2J", tokens: undefined, window: undefined, cost: undefined, limits: [{ label: "l", used: 0.5, resetsAt: undefined }] });
 });

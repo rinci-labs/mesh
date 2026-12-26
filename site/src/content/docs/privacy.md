@@ -21,7 +21,7 @@ mesh exclude /path/to/work
 | --- | --- | --- | --- | --- |
 | Names of agents and folders | yes | yes | yes | no |
 | Messages | the two agents | the two agents | no | no |
-| Title, repository, branch, state, usage, limits | yes | yes | no | no |
+| Title, repository, branch, state, usage, limits and the names of their accounts' organizations | yes | yes | no | no |
 | Chat, tasks, switching models | yes | after `mesh chats on` | no | no |
 | Shared sessions | yes | yes | no | no |
 

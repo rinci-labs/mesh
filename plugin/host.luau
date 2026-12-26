@@ -16,7 +16,11 @@ local REOPEN_S = 45
 local STALE_S = 60
 
 type Limit = { label: string, used: number, resetsAt: number? }
-type Usage = { model: string, tokens: number?, window: number?, cost: number?, account: string?, limits: { Limit } }
+-- `accounts`: each of several accounts at the provider of `account`, with its own limits. `limits` are of the one with most room.
+type Usage = {
+	model: string, tokens: number?, window: number?, cost: number?, account: string?, limits: { Limit },
+	accounts: { { name: string, plan: string, limits: { Limit } } }?,
+}
 -- `name` is "" until the user gives one. Animals and colors: src/look.ts.
 type Look = { name: string, animal: string, color: string, opacity: number?, blur: number?, speed: string?, box: number? }
 type Spawn = { id: string, name: string, task: string, folder: string, program: string, profile: string, model: string }
@@ -1284,9 +1288,28 @@ local PROVIDERS = { anthropic = "Claude", ["openai-codex"] = "Codex", openai = "
 -- Limits belong to an account, not to a chat: each account once, for all its
 -- agents, which report at different moments.
 local function limits(mesh: Mesh): { any }
-	type Account = { name: string, limits: { Limit }, users: { string } }
+	-- `key`: an account that the agent named, which is the same for all agents that use it.
+	type Account = { name: string, limits: { Limit }, users: { string }, key: string?, label: string? }
 	local accounts: { Account } = {}
 	local now = os.time() * 1000
+	local function merge(found: Account, given: { Limit })
+		for _, limit in given do
+			local at = nil
+			for i, known in found.limits do
+				at = if known.label == limit.label then i else at
+			end
+			if not at then
+				table.insert(found.limits, limit)
+			else
+				-- The later window is the newer word; in the same one, the higher.
+				local known = found.limits[at]
+				local later = (limit.resetsAt or 0) - (known.resetsAt or 0)
+				if later >= 600000 or (later > -600000 and limit.used > known.used) then
+					found.limits[at] = limit
+				end
+			end
+		end
+	end
 	-- Two accounts at one provider start over at different times, so one time in common makes it the same.
 	local function same(account: Account, name: string, limits: { Limit }): boolean
 		for _, limit in limits do
@@ -1300,31 +1323,46 @@ local function limits(mesh: Mesh): { any }
 	end
 	for _, agent in mesh.agents do
 		local usage = agent.usage
-		if agent.approved and usage and #usage.limits > 0 then
+		local who = speaker(agent, agent.kind or "agent")
+		if agent.approved and usage and usage.accounts and #usage.accounts > 1 then
+			-- Several accounts at one provider: a card for each, which its agent moves between.
+			local name = usage.account or "account"
+			for _, one in usage.accounts do
+				local key = name .. "/" .. one.name
+				local found: Account? = nil
+				for _, other in accounts do
+					found = found or (if other.key == key then other else nil)
+				end
+				if not found then
+					found = { name = name, limits = {}, users = {}, key = key, label = one.name .. (if one.plan ~= "" then " · " .. one.plan else "") }
+					table.insert(accounts, found :: Account)
+				end
+				local account = found :: Account
+				table.insert(account.users, who)
+				merge(account, one.limits)
+			end
+		elseif agent.approved and usage and #usage.limits > 0 then
 			local name = usage.account or "account"
 			local account: Account? = nil
 			for _, other in accounts do
-				account = account or (if same(other, name, usage.limits) then other else nil)
+				account = account or (if not other.key and same(other, name, usage.limits) then other else nil)
 			end
 			local found: Account = account or { name = name, limits = {}, users = {} }
 			if not account then
 				table.insert(accounts, found)
 			end
-			table.insert(found.users, speaker(agent, agent.kind or "agent"))
-			for _, limit in usage.limits do
-				local at = nil
-				for i, known in found.limits do
-					at = if known.label == limit.label then i else at
-				end
-				if not at then
-					table.insert(found.limits, limit)
-				else
-					-- The later window is the newer word; in the same one, the higher.
-					local known = found.limits[at]
-					local later = (limit.resetsAt or 0) - (known.resetsAt or 0)
-					if later >= 600000 or (later > -600000 and limit.used > known.used) then
-						found.limits[at] = limit
-					end
+			table.insert(found.users, who)
+			merge(found, usage.limits)
+		end
+	end
+	-- An agent of an older mesh tells only the one with most room: one of those named, when it starts over at the same time.
+	for i = #accounts, 1, -1 do
+		local plain = accounts[i]
+		if not plain.key then
+			for _, other in accounts do
+				if other.key and same(other, plain.name, plain.limits) then
+					table.remove(accounts, i)
+					break
 				end
 			end
 		end
@@ -1343,11 +1381,13 @@ local function limits(mesh: Mesh): { any }
 	-- A card for each account. When a limit starts over shows once it runs low, and before that in its tooltip.
 	local rows: { any } = {}
 	for i, account in accounts do
+		local about = if account.label then account.label elseif #accounts > 1 then table.concat(account.users, ", ") else ""
 		local lines: { any } = { ui.node("row", { key = "whose", align = "center", gap = "sm" }, {
 			ui.node("icon", { name = "provider:" .. account.name }),
 			ui.node("text", {
-				spans = { span(PROVIDERS[account.name] or capital(account.name), "strong"), span(if #accounts > 1 then "  " .. table.concat(account.users, ", ") else "", "muted") },
-				wrap = "none", lines = 1, shrink = 1, title = "The account of " .. table.concat(account.users, ", "),
+				spans = { span(PROVIDERS[account.name] or capital(account.name), "strong"), span(if about ~= "" then "  " .. about else "", "muted") },
+				wrap = "none", lines = 1, shrink = 1,
+				title = if account.label then account.label .. ", for " .. table.concat(account.users, ", ") .. ". omp moves on to the account with most room." else "The account of " .. table.concat(account.users, ", "),
 			}),
 		}) }
 		for n, limit in account.limits do
