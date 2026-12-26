@@ -35,7 +35,7 @@ The agent keeps this for its session, also after you close and resume it, and sh
 
 | To | Do this |
 | --- | --- |
-| Start an agent | **New**, then pick the device, one or more repositories, and the program. Or group the list by device and press **+** next to one. [On another device](/docs/devices/#start-agents-there) it has to be allowed there first |
+| Start an agent | **New**, then pick the device, one or more folders or repositories, and the program. **Any folder** looks through the folders of that device, drive by drive: open one, then **Pick this folder**. Or type a path and press Enter. Or group the list by device and press **+** next to one. [On another device](/docs/devices/#start-agents-there) it has to be allowed there first |
 | Write to an agent | Pick its card and type. Enter sends, Shift+Enter makes a new line |
 | Send images and files | Paste them with Ctrl+V, drop them on the panel, or press **+** in the field. On a phone that button opens a small page: tap **+** there for your photos, the camera or a file. Up to four in a message; the text names each, as `[Image #1]` or `[File #2]`, so you can say which one you mean. The agent sees an image. Of a file it only gets where it is on its device, and reads what it needs |
 | Rename an agent | Right-click its card, or hold it on a phone, then **Rename…** |

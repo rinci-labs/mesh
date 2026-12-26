@@ -69,6 +69,8 @@ type Places = {
 	folders: { { folder: string, repo: string, branch: string } }, git: string, github: { string },
 }
 type Program = { label: string, detail: string, command: { string }, program: string, args: { string } }
+-- The folders in one folder of a device, to pick one from. `roots`: its home folder, then its drives or "/".
+type Browsed = { device: string, path: string, parent: string, folders: { { name: string, git: boolean } }, more: number, roots: { string }, error: string }
 -- Asks for a folder, in place of a chat: to start an agent in it, or to keep it out.
 -- `session`: the new agent goes on with this shared one.
 -- With `look` it asks for the look of an agent, and `path` is its name.
@@ -78,6 +80,8 @@ type Page = {
 	device: string?,
 	-- What is on that device, once it said so, and what of it the agent gets: folders, and repositories to clone.
 	places: Places?, picked: { { text: string, clone: boolean } }?, busy: boolean?,
+	-- The folder the user looks through, once the device said what is in it, and whether it is asked for one.
+	browse: Browsed?, browsing: boolean?, asked: string?,
 	-- Groups of repositories the user opened or folded, by key.
 	folds: { [string]: boolean }?,
 	-- It will ask that device again, until agents can start there.
@@ -128,6 +132,16 @@ type State = {
 	reopening: { id: string, device: string, kind: string, known: { [string]: boolean } }?,
 	drafts: { [string]: Draft }, note: { ok: boolean, text: string }?,
 }
+
+-- Whether two paths name one folder: the answer to a question can come after the user asked the next.
+local function same_folder(a: string, b: string): boolean
+	local function plain(path: string): string
+		local slashed = string.gsub(path, "\\", "/")
+		local trimmed = string.gsub(slashed, "(.)/+$", "%1")
+		return string.lower(trimmed)
+	end
+	return plain(a) == plain(b)
+end
 
 -- A list without the empty places among these: Tern shows nothing of what follows one.
 local function given(...: any): { any }
@@ -817,6 +831,11 @@ local function connect(state: State, cx: any)
 				elseif data.places and state.page and state.page.device == data.places.device then
 					state.page.places = data.places
 					check_again(state, state.page)
+				elseif data.browsed and state.page and state.page.act == "new" and state.page.device == data.browsed.device then
+					local page = state.page
+					if page.asked == "" or page.asked == nil or same_folder(page.asked, data.browsed.path) then
+						page.browse, page.browsing = data.browsed, false
+					end
 				elseif data.pasted then
 					if data.pasted.error then
 						cx:toast("error", "Not added", data.pasted.error)
@@ -2221,7 +2240,7 @@ local function shelves(page: Page): { Shelf }
 	local folders: { [string]: boolean } = {}
 	for i, place in if page.places then page.places.folders else {} do
 		folders[place.folder] = true
-		add(here, "monitor", { key = "repo" .. i, text = place.folder, clone = false, title = place.repo, detail = place.branch, about = place.folder })
+		add(here, "monitor", { key = "repo" .. i, text = place.folder, clone = false, title = if place.repo ~= "" then place.repo else short_name(place.folder), detail = place.branch, about = place.folder })
 	end
 	-- Folders open in Tern, which can be anywhere on this device.
 	for i, folder in if page.device == "this device" then page.folders else {} do
@@ -2241,6 +2260,68 @@ local function shelves(page: Page): { Shelf }
 	end
 	return found
 end
+
+-- A folder in that one, with the sign that the path uses.
+local function inside(path: string, name: string): string
+	local sign = if string.find(path, "\\", 1, true) or string.match(path, "^%a:") then "\\" else "/"
+	return (if string.sub(path, -1) == sign then path else path .. sign) .. name
+end
+
+-- Looks through the folders of the device, to pick any of them.
+local function browser(page: Page): any
+	local seen = page.browse
+	local rows: { any } = {}
+	if not seen or page.browsing then
+		table.insert(rows, ui.node("skeleton", { key = "wait", rows = 3 }))
+	else
+		local roots: { any } = {}
+		for i, root in seen.roots do
+			table.insert(roots, ui.node("button", {
+				key = "root-" .. i, size = "sm", variant = "quiet", icon = if i == 1 then "user" else "monitor", on = root == seen.path,
+				text = if i == 1 then "Home" else root, title = root, actions = { click = "root" },
+			}))
+		end
+		local chosen = picked(page, seen.path) ~= nil
+		table.insert(rows, ui.node("row", { key = "at", align = "center", gap = "sm" }, {
+			ui.node("button", { key = "up", icon = "arrow-up", size = "sm", variant = "quiet", title = "The folder above", disabled = if seen.parent == "" then "This is the top" else nil, actions = { click = "up" } }),
+			ui.node("col", { key = "where", grow = 1, shrink = 1 }, { one_line({ span(seen.path, "muted") }, true) }),
+			ui.node("button", {
+				key = "usedir", size = "sm", icon = if chosen then "check" else "plus", variant = if chosen then "default" else "primary",
+				text = if chosen then "Picked" else "Pick this folder", title = seen.path, disabled = if seen.error ~= "" then seen.error else nil, actions = { click = "usedir" },
+			}),
+		}))
+		if #roots > 1 then
+			table.insert(rows, ui.node("row", { key = "roots", gap = "xs", wrap = true }, roots))
+		end
+		if seen.error ~= "" then
+			table.insert(rows, ui.text({ span(seen.error, "warning") }))
+		elseif #seen.folders == 0 then
+			table.insert(rows, ui.text({ span("No folders in here", "dim") }))
+		end
+		for i, folder in seen.folders do
+			local at = picked(page, inside(seen.path, folder.name)) ~= nil
+			-- No mark at its right end: the edge of the list, where its bar is, takes no clicks.
+			table.insert(rows, ui.node("row", { key = "dir-" .. i, align = "center", gap = "md", actions = { click = "into" } }, {
+				ui.node("icon", { name = if at then "check" elseif folder.git then "git-branch" else "folder", tone = if at then "accent" else "muted" }),
+				ui.node("col", { key = "name", grow = 1, shrink = 1 }, { one_line({ span(folder.name, if folder.git then "strong" else nil), span("  ›", "dim") }, true) }),
+			}))
+		end
+		if seen.more > 0 then
+			table.insert(rows, ui.text({ span(seen.more .. " more. Type the path of one above and press Enter.", "dim") }))
+		end
+	end
+	local open = if page.folds and page.folds.browse ~= nil then page.folds.browse else true
+	return ui.node("section", { key = "browse", collapsible = true, collapsed = not open, head = { span("Any folder"), span(if seen and seen.path ~= "" then "  " .. short_name(seen.path) else "", "dim") } }, rows)
+end
+
+-- Asks the device for the folders in that one. "" is its home folder.
+local function browse_to(state: State, page: Page, path: string)
+	page.browsing, page.asked = true, path
+	tell(state, { browse = { device = page.device, path = path } })
+end
+
+-- What the buttons and rows of the page for a new agent do.
+local NEW_ACTS = { where = true, toggle = true, begin = true, command = true, unpick = true, into = true, up = true, root = true, usedir = true }
 
 local SIGN_IN = "gh auth login"
 
@@ -2274,6 +2355,18 @@ local function start_page(page: Page, devices: { string }): any
 	elseif not todo then
 		local all = shelves(page)
 		local cloned = false
+		local searching = string.find(page.path.text, "%S") ~= nil
+		local shown_browser = false
+		local function add_browser()
+			if not shown_browser and not searching then
+				shown_browser = true
+				table.insert(children, browser(page))
+			end
+		end
+		-- Before what is on GitHub: the folders of the device go together.
+		if not all[1] or all[1].icon ~= "monitor" then
+			add_browser()
+		end
 		for _, shelf in all do
 			local rows: { any } = {}
 			for _, one in shelf.items do
@@ -2291,8 +2384,12 @@ local function start_page(page: Page, devices: { string }): any
 			table.insert(children, ui.node("section", {
 				key = shelf.key, collapsible = true, collapsed = not shelf.open, head = { span(shelf.title), span("  " .. #shelf.items, "dim") },
 			}, rows))
+			if shelf.icon == "monitor" then
+				add_browser()
+			end
 		end
-		if #all == 0 then
+		add_browser()
+		if #all == 0 and searching then
 			table.insert(children, ui.text({ span("Nothing here by that name. For another repository, type owner/name or its address and press Enter.", "muted") }))
 		end
 		if places.git == "" then
@@ -2307,7 +2404,7 @@ local function start_page(page: Page, devices: { string }): any
 	for i, program in if places and ready then places.programs else {} do
 		table.insert(bar, ui.node("button", {
 			key = "program-" .. i, text = if program.detail ~= "" then program.label .. ", " .. program.detail else program.label, variant = if i == 1 then "primary" else "default",
-			busy = page.busy == true, disabled = if #(page.picked or {}) == 0 then "Pick a repository first" else nil, actions = { click = "begin" },
+			busy = page.busy == true, disabled = if #(page.picked or {}) == 0 then "Pick a folder first" else nil, actions = { click = "begin" },
 		}))
 	end
 	-- Here too, since the list can be folded or searched.
@@ -2322,14 +2419,14 @@ local function start_page(page: Page, devices: { string }): any
 		ui.node("row", { key = "head", justify = "between", align = "center" }, {
 			ui.lines({
 				ui.text({ span(if page.session then "Continue “" .. page.session.title .. "”" else "New agent", "title") }),
-				ui.text({ span(if todo then "Pick where it runs" else "Pick one or more repositories, then the program", "muted") }),
+				ui.text({ span(if todo then "Pick where it runs" else "Pick one or more folders or repositories, then the program", "muted") }),
 			}),
 			ui.node("button", { key = "close", icon = "x", title = "Close", variant = "quiet", actions = { click = "unguide" } }),
 		}),
 		ui.node("row", { key = "where", gap = "xs", wrap = true }, where),
 		if ready then ui.node("input", {
 			key = "path", icon = "search", text = page.path.text, cursor = units(string.sub(page.path.text, 1, page.path.cursor)),
-			placeholder = "Search, or owner/name, an address" .. (if page.device == "this device" then ", a folder" else ""),
+			placeholder = "Search, or owner/name, an address, the path of a folder",
 		}) else ui.node("row", { key = "none" }, {}),
 		if todo then nothing(todo.icon, todo.title, todo.text, {
 			ui.node("button", { key = "command", icon = "copy", text = todo.command, title = "Copy the command", actions = { click = "command" } }),
@@ -2631,8 +2728,9 @@ end
 
 -- Asks a device what an agent can start in there.
 local function look_at(state: State, page: Page, device: string)
-	page.device, page.places, page.picked, page.busy, page.folds = device, nil, {}, false, nil
+	page.device, page.places, page.picked, page.busy, page.folds, page.browse = device, nil, {}, false, nil, nil
 	tell(state, { places = device })
+	browse_to(state, page, "")
 	tern.timer(12000, function()
 		if state.page == page and page.device == device and not page.places then
 			page.places = { device = device, there = false, allowed = false, programs = {}, folders = {}, git = "", github = {} }
@@ -2667,8 +2765,12 @@ local function pick_typed(page: Page)
 		return
 	end
 	local rest = string.match(text, "^~(.*)$")
-	if page.device == "this device" and rest and (rest == "" or string.match(rest, "^[/\\]")) then
-		text = HOME .. rest
+	if rest and (rest == "" or string.match(rest, "^[/\\]")) then
+		-- The home folder of that device, which it said where to look first.
+		local home = if page.device == "this device" then HOME elseif page.browse then page.browse.roots[1] else nil
+		if home then
+			text = home .. rest
+		end
 	end
 	local folder = string.match(text, "^/") or string.match(text, "^%a:[/\\]")
 	if text ~= "" and page.picked and not picked(page, text) then
@@ -2922,6 +3024,10 @@ tern.block.define("panel", {
 			elseif state.page then
 				local page = state.page
 				local own = string.match(ev.id, "%.log%.([^%.]+)$")
+				if own == "browse" then
+					page.folds = page.folds or {}
+					page.folds.browse = if page.folds.browse == false then true else false
+				end
 				for _, shelf in shelves(page) do
 					if shelf.key == own and page.path.text == "" then
 						page.folds = page.folds or {}
@@ -2976,8 +3082,22 @@ tern.block.define("panel", {
 				(state.page.look :: any)[what] = ev.value
 			end
 			return
-		elseif state.page and state.page.act == "new" and (ev.act == "where" or ev.act == "toggle" or ev.act == "begin" or ev.act == "command" or ev.act == "unpick") then
+		elseif state.page and state.page.act == "new" and NEW_ACTS[ev.act or ""] then
 			local page = state.page
+			local seen = page.browse
+			if seen and (ev.act == "into" or ev.act == "up" or ev.act == "root" or ev.act == "usedir") then
+				local i = tonumber(string.match(ev.id, "%-(%d+)$")) or 0
+				if ev.act == "into" and seen.folders[i] then
+					browse_to(state, page, inside(seen.path, seen.folders[i].name))
+				elseif ev.act == "up" and seen.parent ~= "" then
+					browse_to(state, page, seen.parent)
+				elseif ev.act == "root" and seen.roots[i] then
+					browse_to(state, page, seen.roots[i])
+				elseif ev.act == "usedir" and seen.error == "" then
+					pick(page, seen.path, false)
+				end
+				return
+			end
 			if ev.act == "command" then
 				if page.places then
 					cx:copy(if can_start(page.places) then SIGN_IN else first_do(page, page.places).command)

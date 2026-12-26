@@ -116,6 +116,24 @@
 [data-surface^='plugin.mesh.'] .sf-split .sf-message[data-side='end'] > .sf-msg-body {
 	border-radius: var(--r-panel) !important;
 }
+/* An image in a bubble: rounded as a card, with as much room below it as at its sides. */
+[data-surface^='plugin.mesh.'] .sf-split .sf-msg-body > .sf-image {
+	border-radius: var(--r-card);
+	overflow: hidden;
+}
+[data-surface^='plugin.mesh.'] .sf-split .sf-msg-body > .sf-image > :is(.sf-img-frame, .sf-img-svg) {
+	border-radius: inherit;
+}
+[data-surface^='plugin.mesh.'] .sf-split .sf-message > .sf-msg-body:has(> .sf-image:last-child) {
+	padding-bottom: 14px;
+}
+/* The line of what an agent did: shaded on hover with the corners of a control, its icon in line with the text above. */
+[data-surface^='plugin.mesh.'] .sf-split .sf-trace.summary > .sf-trace-head {
+	box-sizing: border-box;
+	margin-inline: -8px;
+	padding-inline: 8px;
+	border-radius: var(--r-ctl);
+}
 
 /* A phone: larger text, and buttons a finger can hit. */
 @media (max-width: 720px) {
@@ -534,13 +552,13 @@
 }
 
 /* Repositories to pick from, one line each, in groups that fold. */
-[data-surface^='plugin.mesh.'] [data-id*='.log.sg-'] .sf-section-body {
+[data-surface^='plugin.mesh.'] :is([data-id*='.log.sg-'], [data-id$='.log.browse']) .sf-section-body {
 	margin-left: 0;
 	padding-left: 0;
 	gap: 2px;
 	box-shadow: none;
 }
-[data-surface^='plugin.mesh.'] .sf-row:is([data-id*='.choice-'], [data-id*='.chosen-']) {
+[data-surface^='plugin.mesh.'] .sf-row:is([data-id*='.choice-'], [data-id*='.chosen-'], [data-id*='.browse.dir-']) {
 	flex: none;
 	align-self: stretch;
 	width: 100%;
@@ -550,11 +568,15 @@
 	cursor: pointer;
 	transition: background 0.12s ease-out;
 }
-[data-surface^='plugin.mesh.'] .sf-row[data-id*='.choice-']:hover {
+[data-surface^='plugin.mesh.'] .sf-row:is([data-id*='.choice-'], [data-id*='.browse.dir-']):hover {
 	background: var(--fill-1);
 }
 [data-surface^='plugin.mesh.'] .sf-row[data-id*='.chosen-'] {
 	background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+/* Where the user looks, and the drives to begin at: in line with the folders below. */
+[data-surface^='plugin.mesh.'] :is([data-id$='.browse.at'], [data-id$='.browse.roots']) {
+	padding-inline: 4px;
 }
 
 /* The devices, with a light for each that is there. */

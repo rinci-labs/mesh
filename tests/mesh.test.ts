@@ -1,7 +1,7 @@
 /** Real clients against the real relay, run locally by wrangler. */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { MeshClient, type ClientOptions, type Message } from "../src/client";
@@ -851,6 +851,28 @@ describe("agent safety", () => {
     expect(await ask({ t: "begin", program: "omp", repos: [] }, Date.now() - 3_600_000)).toMatchObject({ ok: false, text: expect.stringContaining("too late") });
     expect(await ask({ t: "begin", program: "rm -rf /", repos: [] })).toMatchObject({ ok: false });
     expect(host.receive(from, { t: "chat" }, Date.now())).toBe(false);
+  }, 20_000);
+
+  test("another device looks through folders only once it may, and sees no files, hidden or excluded folders", async () => {
+    const store = new Store(mkdtempSync(join(tmpdir(), "mesh-browse-")));
+    const root = mkdtempSync(join(tmpdir(), "mesh-tree-"));
+    for (const name of ["app", "Notes", ".secret", "client", join("app", ".git")]) mkdirSync(join(root, name));
+    writeFileSync(join(root, "file.txt"), "x");
+    store.update((config) => void (config.excluded = [folderKey(join(root, "client"))]));
+    const said: Record<string, unknown>[] = [];
+    const host = new StartHost(store, async (_to, data) => void said.push(data as Record<string, unknown>));
+    const from = { id: "p", device: "d", fingerprint: "f", name: "panel-1a2b", kind: "monitor", folder: "panel" };
+    const look = async (path: string) => {
+      const before = said.length;
+      expect(host.receive(from, { t: "browse", path }, Date.now())).toBe(true);
+      await until(() => said.length > before);
+      return said.at(-1)!;
+    };
+    expect(await look(root)).toMatchObject({ t: "folders", folders: [], error: expect.stringContaining("mesh starts on") });
+    store.update((config) => void (config.starts = true));
+    expect(await look(root)).toMatchObject({ path: root, folders: [{ name: "app", git: true }, { name: "Notes", git: false }], error: "" });
+    expect(await look(join(root, "missing"))).toMatchObject({ folders: [], error: "There is no such folder" });
+    expect(await look("relative/path")).toMatchObject({ folders: [], error: "Name the whole path" });
   }, 20_000);
 
   test("an image reaches another device whole, and one that was changed does not", async () => {

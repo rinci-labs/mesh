@@ -1,6 +1,7 @@
 /** What every kind of agent gets from the mesh, whichever program hosts it. */
-import { existsSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, resolve } from "node:path";
 import { ActivityFeed, type Activity, type SpawnRequest, type Watched } from "./activity";
 import { KEEPER, MeshClient, MONITOR, type Message, type Peer } from "./client";
 import { cleanName, cleanText, renderMessage, SHORT_ID, WakeBudget } from "./guard";
@@ -185,7 +186,8 @@ export class MeshSession {
     );
     // Before it joins, so that a resumed session has its name from the start.
     await session.recall().catch(() => {});
-    if (options.kind !== KEEPER && existsSync(join(options.cwd, ".git"))) store.keepPlace(options.cwd);
+    // Not the home folder itself, where a program starts when no folder was asked for.
+    if (options.kind !== KEEPER && resolve(options.cwd) !== resolve(homedir())) store.keepPlace(options.cwd);
     session.started = session.lookOwner === "";
     session.client.start();
     return session;

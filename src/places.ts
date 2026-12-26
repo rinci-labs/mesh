@@ -1,11 +1,12 @@
 /**
  * Starting agents from another device. The device they run on decides: it has to
- * be turned on there, and picks the program and folder from its own lists. A
- * command never comes over the mesh.
+ * be turned on there, and picks the program from its own list. The folder is one
+ * that is there, a repository to clone, or one the user found by looking through
+ * the folders there. A command never comes over the mesh.
  */
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { CLOCKS_APART_MS, type Peer } from "./client";
 import { cleanText, redact } from "./guard";
 import { remoteName, repoOf } from "./repo";
@@ -30,6 +31,19 @@ export interface Places {
   github: string[];
 }
 
+/** The folders in one folder, for a panel to look through. */
+export interface Browsed {
+  path: string;
+  /** The folder above, or "" at the top of a drive. */
+  parent: string;
+  folders: { name: string; git: boolean }[];
+  /** More than were sent. */
+  more: number;
+  /** Where to begin looking: the home folder, and the drives or "/". */
+  roots: string[];
+  error: string;
+}
+
 /** What a panel asks for. The agent works in the first repository, and can reach the others. */
 export interface Wish {
   program: string;
@@ -50,16 +64,73 @@ const FRESH_MS = 60_000;
 const CLONE_MS = 5 * 60_000;
 const STARTS_MAX = 20;
 const HOUR_MS = 60 * 60_000;
+/** Folders in one, sent at once. A folder with more is searched by typing its path. */
+const LISTED_MAX = 300;
+/** Asks to look through folders, from another device, in a minute. */
+const BROWSES_MAX = 120;
 
-/** Repositories in the home folder. Those with an agent before come first. */
+/** Where to begin looking for a folder. On Windows, each drive there is. */
+function roots(): string[] {
+  if (process.platform !== "win32") return [homedir(), "/"];
+  const drives: string[] = [];
+  for (let letter = 67; letter <= 90; letter++) {
+    const drive = `${String.fromCharCode(letter)}:\\`;
+    if (existsSync(drive)) drives.push(drive);
+  }
+  return [homedir(), ...drives];
+}
+
+const isFolder = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+
+/** A link to a folder that can be opened. Windows keeps links such as "Application Data" that nobody may open. */
+function isOpenLink(path: string): boolean {
+  try {
+    readdirSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The folders in that one, by name. Hidden ones and those kept out of the mesh are left out. */
+export function browse(store: Store, path: string): Browsed {
+  const at = path ? resolve(path) : homedir();
+  const parent = dirname(at) === at ? "" : dirname(at);
+  const base = { path: at, parent, folders: [], more: 0, roots: roots() };
+  if (!isAbsolute(path || at)) return { ...base, error: "Name the whole path" };
+  let entries;
+  try {
+    entries = readdirSync(at, { withFileTypes: true });
+  } catch {
+    return { ...base, error: isFolder(at) ? "That folder cannot be read" : "There is no such folder" };
+  }
+  const folders: { name: string; git: boolean }[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || entry.name.startsWith("$")) continue;
+    const folder = join(at, entry.name);
+    // A link to a folder, such as a junction on Windows, is one too.
+    if (!(entry.isDirectory() || (entry.isSymbolicLink() && isOpenLink(folder))) || store.isExcluded(folder)) continue;
+    folders.push({ name: entry.name, git: false });
+  }
+  folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
+  const shown = folders.slice(0, LISTED_MAX);
+  for (const folder of shown) folder.git = existsSync(join(at, folder.name, ".git"));
+  return { ...base, folders: shown, more: folders.length - shown.length, error: "" };
+}
+
+/** Folders agents worked in before, then repositories in the home folder. A folder that is no repository has no `repo`. */
 function repositories(store: Store): Place[] {
   const found = new Map<string, Place>();
-  const add = (folder: string) => {
-    if (found.size >= FOLDERS_MAX || found.has(folder) || store.isExcluded(folder) || !existsSync(join(folder, ".git"))) return;
+  const add = (folder: string, plain = false) => {
+    if (found.size >= FOLDERS_MAX || found.has(folder) || store.isExcluded(folder)) return;
+    if (!existsSync(join(folder, ".git"))) {
+      if (plain && isFolder(folder)) found.set(folder, { folder, repo: "", branch: "" });
+      return;
+    }
     const repo = repoOf(folder, (other) => !store.isExcluded(other));
     if (repo) found.set(folder, { folder, repo: repo.name, branch: repo.branch ?? "" });
   };
-  store.config().places.forEach(add);
+  for (const folder of store.config().places) add(folder, true);
   let level = [homedir()];
   let looks = 0;
   for (let depth = 0; depth < DEPTH_MAX; depth++) {
@@ -155,11 +226,27 @@ export class StartHost {
 
   /** True when it was about this. Only approved devices get here. */
   receive(from: Peer, data: unknown, sentAt: number): boolean {
-    const { t } = (data ?? {}) as { t?: unknown };
+    const { t, path } = (data ?? {}) as { t?: unknown; path?: unknown };
+    if (t === "browse") {
+      void this.answer(from, { t: "folders", ...this.browse(typeof path === "string" ? path : "") }).catch(() => {});
+      return true;
+    }
     if (t !== "places" && t !== "begin" && t !== "reopen") return false;
     const work = t === "places" ? this.tell(from) : t === "begin" ? this.begin(from, data as Record<string, unknown>, sentAt) : this.reopen(from, data as Record<string, unknown>, sentAt);
     void work.catch((error: unknown) => this.answer(from, { t: t === "reopen" ? "reopened" : "begun", ok: false, text: error instanceof Error ? error.message : String(error) })).catch(() => {});
     return true;
+  }
+
+  private browses: number[] = [];
+
+  /** For another device: only where it may start agents, and not without end. */
+  private browse(path: string): Browsed {
+    const nothing = { path, parent: "", folders: [], more: 0, roots: [] };
+    if (!this.store.config().starts) return { ...nothing, error: "That device does not let others start agents: run `mesh starts on` there" };
+    this.browses = this.browses.filter((at) => Date.now() - at < 60_000);
+    if (this.browses.length >= BROWSES_MAX) return { ...nothing, error: "Too many at once. Try again in a minute." };
+    this.browses.push(Date.now());
+    return browse(this.store, path);
   }
 
   async places(): Promise<Places> {
@@ -176,18 +263,18 @@ export class StartHost {
     return places;
   }
 
-  /** The folder to start in, and what to run there. `own`: the panel of this device can name any folder. */
-  async prepare(wish: Record<string, unknown>, own: boolean): Promise<{ folder: string; command: string[] }> {
+  /** The folder to start in, and what to run there. A folder is any that is there, as one found by looking through them. */
+  async prepare(wish: Record<string, unknown>): Promise<{ folder: string; command: string[] }> {
     const chosen = startable().find(({ program, args }) => [program, ...args].join(" ") === wish.program);
     if (!chosen) throw new Error("That program is not there any more");
     const repos = (Array.isArray(wish.repos) ? wish.repos : []) as ({ folder?: unknown; clone?: unknown } | null)[];
-    if (repos.length > REPOS_MAX) throw new Error(`Pick at most ${REPOS_MAX} repositories`);
-    const known = own ? null : new Set(repositories(this.store).map(({ folder }) => folder));
+    if (repos.length > REPOS_MAX) throw new Error(`Pick at most ${REPOS_MAX} folders`);
     // All of them first, so that nothing is cloned for a wish that cannot be met.
     for (const repo of repos) {
       const folder = repo?.folder;
       if (typeof folder !== "string") continue;
-      if (!(known ? known.has(folder) : isAbsolute(folder) && existsSync(folder))) throw new Error(`There is no such folder: ${folder}`);
+      // Not an option of the program, which a folder can be after --add-dir.
+      if (!isAbsolute(folder) || !isFolder(folder) || folder.startsWith("-")) throw new Error(`There is no such folder: ${folder}`);
       if (this.store.isExcluded(folder)) throw new Error("That folder is kept out of the mesh");
     }
     const folders: string[] = [];
@@ -196,7 +283,7 @@ export class StartHost {
       else if (typeof repo?.clone === "string") folders.push(await clone(this.store, repo.clone));
     }
     const [folder, ...others] = folders;
-    if (!folder) throw new Error("Pick a repository first");
+    if (!folder) throw new Error("Pick a folder first");
     this.known = null;
     const { session } = wish;
     const prompt = typeof session === "string" && /^[a-f0-9]{4,16}$/.test(session) ? [`Read the shared session ${session} with mesh_sessions and continue its work.`] : [];
@@ -239,7 +326,7 @@ export class StartHost {
     this.busy = true;
     this.starts.push(Date.now());
     try {
-      const { folder, command } = await this.prepare(wish, false);
+      const { folder, command } = await this.prepare(wish);
       const { ok, output } = await run([tern, "new", "tab", "--json", "--cwd", folder, "--", ...command], folder, 20_000);
       if (!ok) throw new Error(`Tern could not open a tab there: ${cleanText(output).split("\n")[0]}`);
       await this.answer(from, { t: "begun", ok: true, text: `Starting in ${folder}` });
@@ -250,6 +337,19 @@ export class StartHost {
 }
 
 /** From another device, so it is only what a panel can show. */
+export function cleanBrowsed(value: unknown): Browsed {
+  const { path, parent, folders, more, roots: tops, error } = (value ?? {}) as Record<string, unknown>;
+  const text = (part: unknown, max: number) => cleanText(typeof part === "string" ? part : "").replace(/\s+/g, " ").slice(0, max);
+  const list = Array.isArray(folders) ? folders.slice(0, LISTED_MAX).filter((one) => typeof one === "object" && one !== null) as Record<string, unknown>[] : [];
+  return {
+    path: text(path, 400), parent: text(parent, 400),
+    folders: list.map(({ name, git }) => ({ name: text(name, 120), git: git === true })).filter(({ name }) => name && !/[/\\]/.test(name)),
+    more: typeof more === "number" && Number.isFinite(more) && more > 0 ? Math.min(Math.floor(more), 1e6) : 0,
+    roots: strings(tops).slice(0, 30).map((one) => text(one, 400)),
+    error: text(error, 200),
+  };
+}
+
 export function cleanPlaces(value: unknown): Places {
   const { allowed, programs, folders, git, github } = (value ?? {}) as Record<string, unknown>;
   const text = (part: unknown, max: number) => cleanText(typeof part === "string" ? part : "").replace(/\s+/g, " ").slice(0, max);
