@@ -12,7 +12,7 @@
     "deploy": "bun run build && wrangler deploy"
   },
   "dependencies": {
-    "@rinci/brand": "^0.1.0",
+    "@rinci/brand": "^0.2.0",
     "astro": "^7.5.3"
   },
   "devDependencies": {

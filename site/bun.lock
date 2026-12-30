@@ -5,7 +5,7 @@
     "": {
       "name": "rinci-mesh-site",
       "dependencies": {
-        "@rinci/brand": "^0.1.0",
+        "@rinci/brand": "^0.2.0",
         "astro": "^7.5.3",
       },
       "devDependencies": {
@@ -272,7 +272,7 @@
 
     "@poppinss/exception": ["@poppinss/exception@1.2.3", "", {}, "sha512-dCED+QRChTVatE9ibtoaxc+WkdzOSjYTKi/+uacHWIsfodVfpsueo3+DKpgU5Px8qXjgmXkSvhXvSCz3fnP9lw=="],
 
-    "@rinci/brand": ["@rinci/brand@0.1.0", "", { "peerDependencies": { "astro": ">=5", "react": ">=18", "tailwindcss": ">=4" }, "optionalPeers": ["astro", "react", "tailwindcss"] }, "sha512-umjt8mR30QfFnOeY5VyDZvLvh5IZYZuRB7B83ulhQ9KzMlhezHjW7fcanv76g9scRYzBJefvgQBaOhupPs7A6g=="],
+    "@rinci/brand": ["@rinci/brand@0.2.0", "", { "peerDependencies": { "astro": ">=5", "react": ">=18", "tailwindcss": ">=4" }, "optionalPeers": ["astro", "react", "tailwindcss"] }, "sha512-xQxvNxcH0VToAM5QBX+9Mu3SESHsLnMoxwcoNwKCg17joToMdEDgkaiBRDEUmv9X0tkIoc1DVs2ITeaWuKjIDA=="],
 
     "@rolldown/binding-android-arm-eabi": ["@rolldown/binding-android-arm-eabi@1.5.1", "", { "os": "android", "cpu": "arm" }, "sha512-ZGJ1GJMeVhFHiNbnHbct7YzanG2lBXfP1hiKVck278QOe2jQhPttXQ+euA1UbwrR9QgL057bMzJZVICpFnbXAQ=="],
 
